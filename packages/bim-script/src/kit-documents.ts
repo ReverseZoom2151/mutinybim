@@ -2651,7 +2651,7 @@ function previewScheduleCsvLines(ctx: ScriptContext, schedule: string, spec: Sch
   if (!spec || typeof spec !== "object" || isReadonlyArray(spec)) throw new ScriptRunError("Give the CSV dry run as { csv, match, columns }.");
   if ("apply" in spec) throw new ScriptRunError("documents.previewScheduleCsv writes nothing, so it takes no apply list. Pass its ready lines, or some of them, as apply to documents.editScheduleCells.");
   assertCsvOptions(spec, CSV_CHECK_OPTIONS, "documents.previewScheduleCsv", "documents.previewScheduleCsv");
-  return onCsvSchedule(ctx, "documents.previewScheduleCsv", schedule, (session) => checkScheduleCsv(session, spec));
+  return onCsvSchedule(ctx, "documents.previewScheduleCsv", schedule, (session) => checkScheduleCsv(session, spec, sliceOf(ctx)?.scheduleLockedIds));
 }
 
 /**
@@ -2663,7 +2663,7 @@ function previewScheduleCsvLines(ctx: ScriptContext, schedule: string, spec: Sch
 function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvFillSpec): ScheduleCellEditResult {
   if (!spec || typeof spec !== "object") throw new ScriptRunError("Give a list of cell edits or a CSV fill.");
   assertCsvOptions(spec, CSV_FILL_OPTIONS, "documents.editScheduleCells", "documents.editScheduleCells CSV");
-  const staged = onCsvSchedule(ctx, "documents.editScheduleCells", schedule, (session) => stageScheduleCsvFill(session, spec));
+  const staged = onCsvSchedule(ctx, "documents.editScheduleCells", schedule, (session) => stageScheduleCsvFill(session, spec, sliceOf(ctx)?.scheduleLockedIds));
   applyScheduleCells(ctx, staged.commands);
   return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
 }

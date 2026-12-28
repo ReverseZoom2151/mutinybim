@@ -229,13 +229,14 @@ function readValue(text: string, unit: string | null, column: RowSetColumn): num
  * row's one element. Throws `ScheduleCsvError` only for a CSV or mapping it
  * can't read at all.
  */
-export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsvFillSpec): ScheduleCsvFill {
-  return evaluateScheduleCsv(session, spec, "stage");
+export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsvFillSpec, lockedIds?: readonly string[]): ScheduleCsvFill {
+  return evaluateScheduleCsv(session, spec, "stage", lockedIds);
 }
 
 // The dry run and the writer share one parse, match and cell validation path.
 // Keep each line's write plan just long enough to validate atomicity.
-function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec, mode: "stage" | "check"): ScheduleCsvFill {
+function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec, mode: "stage" | "check", lockedIds?: readonly string[]): ScheduleCsvFill {
+  const held = new Set(lockedIds);
   if (!spec || typeof spec !== "object") fail("Give the CSV fill as { csv, match, columns, apply }.");
   if (!spec.match || typeof spec.match.csv !== "string" || typeof spec.match.column !== "string") fail("Say which CSV heading holds the key and which schedule column it must equal: match: { csv, column }.");
   if (!isReadonlyArray(spec.columns) || spec.columns.length === 0) fail("Map at least one CSV heading to a schedule column (columns).");
@@ -335,11 +336,16 @@ function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec
       if (!text) return { ...reviewed, status: "blank" };
       const value = readValue(text, cell.unit, column);
       if (typeof value === "object") return { ...reviewed, status: "invalid", reason: value.reason };
+      if (held.size && held.has(set.elementIds[match.index]!)) {
+        const reason = "This item is locked. Unlock it first.";
+        if (mode === "stage" && chosen.has(r.line)) fail(reason);
+        return { ...reviewed, value, status: "invalid", reason };
+      }
       const plan = session.planEdit({ rowKey, columnId: column.id, value });
       if (!plan.ok) {
         // A refused parameter in an explicit write still aborts the batch.
         // During review, isolate the bad line so other lines can be selected.
-        if (mode === "stage" && chosen.has(r.line) && plan.parameterRefusal) fail(plan.reason);
+        if (mode === "stage" && chosen.has(r.line) && plan.writeRefusal) fail(plan.reason);
         return { ...reviewed, value, status: "invalid", reason: plan.reason };
       }
       if (plan.scope !== "instance" || plan.confirm || plan.affectedElementIds.length !== 1 || plan.affectedElementIds[0] !== set.elementIds[match.index]) {
@@ -407,10 +413,10 @@ export interface ScheduleCsvCheck {
  * read and matched exactly as a fill would, and nothing is staged. Lines that
  * would write are `ready`, so a person can pick from them before the real fill.
  */
-export function checkScheduleCsv(session: ScheduleSession, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
+export function checkScheduleCsv(session: ScheduleSession, spec: ScheduleCsvCheckSpec, lockedIds?: readonly string[]): ScheduleCsvCheck {
   if (!spec || typeof spec !== "object") fail("Give the CSV check as { csv, match, columns }.");
   if ("apply" in spec) fail("A dry run writes nothing, so it takes no apply list. Pass its ready lines, or some of them, as apply to the fill.");
-  const staged = evaluateScheduleCsv(session, { ...spec, apply: [] }, "check");
+  const staged = evaluateScheduleCsv(session, { ...spec, apply: [] }, "check", lockedIds);
   const lines = staged.receipt.lines.map((line): ScheduleCsvCheckLine => {
     if (line.status === "applied") return { ...line, status: "ready" };
     if (line.status === "not_selected") throw new Error(`Line ${line.line} was chosen for the dry run and still reads as not selected.`);

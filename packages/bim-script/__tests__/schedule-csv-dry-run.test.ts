@@ -5,7 +5,7 @@
  * matches every line as editScheduleCells would, writes nothing, and lists the
  * lines that would write so a script can choose from them.
  */
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { executeCommand, commandSchema, withUpgradePolicy, DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, documents, equipment, parts, runScript, sliceModel, units, type ScheduleCellEditResult, type ScheduleCsvCheck, type ScheduleCsvCheckSpec, type ScriptDefinition } from "../src";
@@ -159,4 +159,19 @@ it("rejects out-of-range parameters before selecting lines and fills the valid r
   expect(done?.csv?.lines.filter((line) => line.status === "applied").map((line) => line.line)).toEqual([3]);
   expect(values(after, "p1")).toEqual(values(model, "p1"));
   expect(values(after, "p3")).toMatchObject({ run_length: 2000, note: "ok" });
+});
+
+it("previews only unlocked lines even when the script does not read organization records", async () => {
+  const lock = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({
+    type: "set_element_locks", ids: ["p2"], locked: true,
+  })));
+  if (!lock.ok) throw new Error(lock.error.message);
+  const spec = { ...SPEC, csv: "Mark,Length,Unit,Note\nB-2,2,m,held\nB-3,3,m,free" };
+  expect((await run(model, spec)).check?.ready).toEqual([2, 3]);
+  const { check, error, after } = await run(lock.model, spec, true);
+  expect(error).toBeUndefined();
+  expect(check?.lines[0]?.cells[0]?.reason).toMatch(/locked/);
+  expect(check?.ready).toEqual([3]);
+  expect(values(after, "p2")).toEqual(values(model, "p2"));
+  expect(values(after, "p3")).toMatchObject({ run_length: 3000, note: "free" });
 });
