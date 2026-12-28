@@ -1,4 +1,4 @@
-import { optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -1758,7 +1758,7 @@ export const civil = {
   reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision {
     const helper = "civil.reviewCadUtilityRevision";
     assertKnownOptions(spec, CAD_REVISION_OPTIONS, helper);
-    if (!Array.isArray(spec.bindings)) throw new ScriptRunError(`${helper} needs bindings: one { segment, layer, z } per pipe.`);
+    if (!isReadonlyArray(spec.bindings)) throw new ScriptRunError(`${helper} needs bindings: one { segment, layer, z } per pipe.`);
     for (const binding of spec.bindings) assertKnownOptions(binding, CAD_BINDING_OPTIONS, `${helper} binding`);
     return ctx.read("civil.cad_utility_revision", {
       beforeId: spec.before,
