@@ -2392,6 +2392,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["reference case", "checked against", "hand check", "worked example", "calc references", "ctx.calcs", "calc verification", "which calcs are checked"],
   },
   {
+    name: "seismic-base-shear",
+    title: "Seismic base shear (ASCE 7-22 equivalent lateral force)",
+    builds: "Runs struct.asce7_seismic_base_shear with ctx.calc on a synthetic 100 ft frame: the period, Cs and the limit that sets it, and V = Cs·W. Every site or table value goes in with its source; without S1 its floor reads not checked. Then places the same calc as a live block on a new sheet (Showcase S-701).",
+    topics: ["structural calc", "seismic", "base shear", "equivalent lateral force", "elf", "asce 7", "cs", "period", "lateral load", "calc block", "S-701"],
+  },
+  {
     name: "load-calculation-report",
     title: "Load calculation report on a sheet",
     fixture: "showcase",

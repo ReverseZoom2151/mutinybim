@@ -2706,6 +2706,22 @@ export default defineScript({
     ]);
   }, 120_000);
 
+  it("seismic-base-shear works the ASCE 7-22 base shear, says the S1 floor is not checked without S1, and places the live block", async () => {
+    const result = await run("seismic-base-shear");
+    // Hand check: Ta = 0.028 × 100^0.8 = 1.1147 s; Cs = min(1.0/8 = 0.125, 0.6/(1.1147 × 8) = 0.067283), above 0.044; V = 0.067283 × 6,000 = 403.70 kip.
+    expect(result.report).toEqual([
+      { label: "Seismic base shear (ASCE 7-22 §12.8)", value: { t: "1.1147 s", cs: "0.067283", cs_governs: "Eq. 12.8-3", base_shear: "403.7 kip", s1_floor: "not applicable (S1 < 0.6g)", reference_cases: 3, warnings: [] } },
+      { label: "Without S1", value: [expect.stringMatching(/^Not checked: S1 was not given/)] },
+    ]);
+    const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-791");
+    expect(sheet).toBeDefined();
+    const block = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && field<string>(e, "shape") === "field_block");
+    expect(field<{ calc?: { template: string; options: Record<string, unknown> } }>(block, "block")?.calc).toMatchObject({ template: "struct.asce7_seismic_base_shear", options: { r: 8, r_source: "ASCE 7-22 Table 12.2-1, steel special moment frame (example value)", hn_ft: 100 } });
+    const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("403.696");
+    expect(svg).toContain("SETS Cs");
+  }, 120_000);
+
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
     const result = await run("inverse-trig-part-formulas");
     expect(result.report).toEqual([{
