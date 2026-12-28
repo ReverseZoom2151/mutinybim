@@ -2716,6 +2716,17 @@ export default defineScript({
     expect(result.label).toBe("Show the synthetic deliverable matrix");
   }, 120_000);
 
+  it("review-assignments: keeps the reviewer on revision 2 and moves the old answer to history", async () => {
+    const result = await run("review-assignments");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-966"]);
+    expect(result.label).toBe("Show the reviewer on the revised plan");
+    const text = JSON.stringify(result.model.elements);
+    expect(text).toContain("Revision 1 — accepted (lead reviewer, sample-design-team)");
+    expect(text).toContain("Revision 2 — awaiting-response (lead reviewer, sample-design-team)");
+    expect(text).toContain("History: revision 1 accepted on 2026-03-03 — earlier-revision");
+  }, 120_000);
+
   it("wall-junctions CLI reports plan coverage and its repair, then a wall clear under an off-centre gable ridge", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-out-"));
     try {

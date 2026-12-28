@@ -3823,6 +3823,13 @@ export default defineScript({
     topics: ["phase readiness", "freeze", "prerequisite", "blocked", "handoff", "path to readiness"],
   },
   {
+    name: "documents.reviewAssignments",
+    summary: "Show who reviews each declared deliverable, when each revision of the file reached them and what they answered (accepted, changes-requested, declined). A new revision keeps the reviewer and moves the old answer to history. Two different answers on the same day stay unresolved. Answers from anyone but the named person, including a named delegate, are listed but not counted. Read only: sends nothing, grants nothing.",
+    signature: "reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[]; readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport",
+    example: kitExampleSource("review-assignments"),
+    topics: ["review assignment", "reviewer", "deliverable", "revision", "stale review", "response", "transmittal", "who is reviewing"],
+  },
+  {
     name: "documents.issuedDeliverableReceipt",
     summary: "Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet. Being issued does not mean signed.",
     signature: "issuedDeliverableReceipt(scope: DeliverableScope, manifest: IssuedDeliverableSheetManifest, file: { readonly modelId: string; readonly sheetId: string; readonly digest: string }): DeliverableReceipt",

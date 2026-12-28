@@ -54,6 +54,7 @@ import {
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
+  buildReviewAssignments,
   buildPhaseReadiness,
   buildSheetSceneFor,
   buildViewScene,
@@ -187,6 +188,9 @@ import {
   type DeliverableEvidence,
   type DeliverableMatrix,
   type DeliverableTemplate,
+  type ReviewAssignment,
+  type ReviewAssignmentEvidence,
+  type ReviewAssignmentsReport,
   type DetailAssemblyDef,
   type CaptureDetailOptions,
   captureDetailAssembly,
@@ -297,6 +301,8 @@ import {
 } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
+export type { ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
+  ReviewChoice, ReviewHistoryEntry, ReviewHistoryReason, ReviewResponse } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
   nativeStageDateRebaseInput,
@@ -3614,6 +3620,14 @@ export const documents = {
     readonly deliveries?: DeliverableEvidence; readonly readiness?: PhaseReadinessEvidence }): PhaseReadinessReport {
     return onWorking(ctx, "documents.phaseReadiness", (model) => buildPhaseReadiness(
       buildDeliverableMatrix(model, args.template, args.deliveries), args.plan, args.readiness,
+    ));
+  },
+
+  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing and checks no delegate. */
+  reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
+    readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
+    return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(
+      buildDeliverableMatrix(model, args.template, args.deliveries), args.assignments, args.evidence,
     ));
   },
 

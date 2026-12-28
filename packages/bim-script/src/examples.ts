@@ -1057,6 +1057,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["phase readiness and exact handoff", "phase readiness", "prerequisite", "handoff", "blocked", "freeze"],
   },
   {
+    name: "review-assignments",
+    title: "Who is reviewing each deliverable",
+    builds: "Names one reviewer for a synthetic plan, records that revision 1 reached them and was accepted, then shows revision 2 arriving: the reviewer stays and the old answer moves to history. Lays out a synthetic notes sheet. Nothing is sent.",
+    topics: ["review assignment", "reviewer", "revision", "stale review", "deliverable"],
+  },
+  {
     name: "deliverable-matrix",
     title: "Declared deliverables by phase and discipline",
     builds: "Expands a permit template into expected sheets, calculations, reports and editable files, then lays out a synthetic review sheet. Exact receipts, a scoped waiver and matching review evidence stay distinct. Nothing is issued.",

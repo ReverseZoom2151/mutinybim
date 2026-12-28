@@ -5755,6 +5755,33 @@ export interface DeliverableRow extends DeliverableScope {
   readonly staleReviewRefs: readonly string[]; readonly waiver?: { readonly decisionRef: string; readonly reason: string };
   readonly approval?: { readonly approvalRef: string; readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string } };
 }
+/** A person by account id. kind must be "person" for a reviewer or an answer. */
+export interface ReviewPersonRef { readonly provider: string; readonly subject: string; readonly kind: "person" | "agent" | (string & {}); readonly displayName?: string }
+export interface ReviewAssignment {
+  readonly id: string; readonly scope: DeliverableScope; readonly reviewerOrganizationId: string; readonly reviewerRole: string;
+  readonly reviewer: ReviewPersonRef; readonly assignedOn: string;
+}
+export interface ReviewArrival { readonly id: string; readonly assignmentId: string; readonly artifact: DeliverableArtifact; readonly arrivedOn: string }
+export type ReviewChoice = "accepted" | "changes-requested" | "declined";
+export interface ReviewResponse {
+  readonly id: string; readonly assignmentId: string; readonly arrivalId: string; readonly responder: ReviewPersonRef;
+  readonly decidedOn: string; readonly choice: ReviewChoice; readonly delegationRef?: string;
+}
+export interface ReviewAssignmentEvidence { readonly arrivals?: readonly ReviewArrival[]; readonly responses?: readonly ReviewResponse[] }
+export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "not-the-reviewer" | "delegate-not-checked";
+export type ReviewHistoryEntry =
+  | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
+  | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };
+export type ReviewAssignmentState = "not-required" | "awaiting-file" | "awaiting-response" | "accepted" | "changes-requested" | "declined" | "unresolved";
+export interface ReviewAssignmentRow {
+  readonly assignment: ReviewAssignment; readonly artifact: DeliverableArtifact | null; readonly state: ReviewAssignmentState;
+  readonly arrival: ReviewArrival | null; readonly response: ReviewResponse | null;
+  readonly conflicting: readonly ReviewResponse[]; readonly history: readonly ReviewHistoryEntry[];
+}
+export interface ReviewAssignmentsReport {
+  readonly modelId: string; readonly modelRevision: number; readonly rows: readonly ReviewAssignmentRow[];
+  readonly counts: Readonly<Record<ReviewAssignmentState, number>>;
+}
 export interface DesignFactKey { readonly subjectKind: string; readonly subjectId: string | null; readonly key: string; }
 export interface DesignFactPin {
   readonly id: string; readonly version: number; readonly fact: DesignFactKey; readonly status: string;
