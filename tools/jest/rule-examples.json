@@ -507,8 +507,5 @@
   ],
   "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
     "architecture.opening_rating_below_wall"
-  ],
-  "packages/bim-first-party/__tests__/showcase-rating-swap.test.ts": [
-    "architecture.opening_rating_below_wall"
   ]
 }
