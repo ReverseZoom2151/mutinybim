@@ -26,6 +26,7 @@
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
  * the page which.
  */
+import { disposableDemo, screenReceipt } from "./screen-qc";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -74,6 +75,8 @@ const port = Number(process.env.BIM_DEV_PORT ?? 3095);
 let boundPort = port;
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
+// Only an expressly disposable, loopback Showcase may issue screen-check receipts.
+const screenRun = disposableDemo(process.env) ? randomUUID() : null;
 const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
 const localLibraryHandler = createLocalLibraryHandler(LOCAL_LIBRARY_DIR);
 const localSiteContextHandler = createLocalSiteContextHandler();
@@ -119,7 +122,7 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
 }
 
 // Opt-in add-ons (#447) the demo was started with: models that pin them can use them, and the Showcase seeds their sheets.
-const optInAddOns = await loadLocalOptInAddOns();
+const optInAddOns = screenRun ? [] : await loadLocalOptInAddOns();
 if (optInAddOns.length) installOptInPacks(optInAddOns);
 
 const startingModel =
@@ -150,7 +153,7 @@ const startingModel =
 const localMerges = process.env.BIM_DEV_AUTHORITY_URL ? null : new LocalMerges(startingModel.modelId);
 /** The model's mesh files on this computer (`mesh-files.ts`), once the editor is served. */
 let meshFiles: import("./mesh-files").LocalMeshFiles | null = null;
-const ownFigures = process.env.MUTINYBIM_FIGURES_DIR ? figureFolder(process.env.MUTINYBIM_FIGURES_DIR) : null;
+const ownFigures = !screenRun && process.env.MUTINYBIM_FIGURES_DIR ? figureFolder(process.env.MUTINYBIM_FIGURES_DIR) : null;
 const figures = await figuresFrom(ownFigures, withPeople(ownFigures ?? undefined));
 const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, localMerges, {
   // Somebody placed by name brings a file, kept with this computer's other mesh files.
@@ -201,6 +204,7 @@ function helloModelId(raw: string): string | null | undefined {
   return null;
 }
 
+const initialScreenRevision = screenRun ? (await sequencer.head()).revision : null;
 const editorMode = process.env.BIM_DEV_EDITOR ?? (process.env.BIM_DEV_MODEL && process.env.BIM_DEV_MODEL !== "showcase" ? "lazy" : "eager");
 if (!["eager", "lazy", "off"].includes(editorMode)) {
   console.error(`[bim-devserver] BIM_DEV_EDITOR="${editorMode}" is not one of eager, lazy, off`);
@@ -353,6 +357,17 @@ type LinkedModelsHandler = ReturnType<import("./linked-models").LocalLinkedModel
 
 async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null, proposeChanges: LinkedModelsHandler | null) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  if (screenRun) {
+    const host = `127.0.0.1:${boundPort}`;
+    if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || url.host !== host ||
+        (req.headers.origin && req.headers.origin !== `http://${host}`)) return send(res, 403, "text/plain", "Local demo only.");
+    res.setHeader("Content-Security-Policy", `connect-src 'self' ws://${host} blob: data:; frame-src 'none'; form-action 'none'`);
+    if (req.method === "GET" && url.pathname === "/debug/showcase-qc") {
+      const head = await sequencer.head();
+      const proof = screenReceipt(screenRun, initialScreenRevision, head, hub.connectionCount(), url.searchParams.get("sheet"));
+      return send(res, proof ? 200 : 409, "application/json", JSON.stringify(proof));
+    }
+  }
   if (url.pathname === "/api/part-preview") {
     res.setHeader("cache-control", "no-store");
     res.setHeader("content-type", "application/json");
@@ -407,8 +422,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     }
   }
   if (firmParts && ["/api/bim/library/part-types", "/api/bim/library/pictures"].includes(url.pathname)) return serveFirmParts(req, res, url, firmParts);
-  if (await localLibraryHandler(req, res, url)) return;
-  if (await localSiteContextHandler(req, res, url)) return;
+  if (!screenRun && await localLibraryHandler(req, res, url)) return;
+  if (!screenRun && await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (linkedModels && await linkedModels(req, res, url)) return;
   if (proposeChanges && await proposeChanges(req, res, url)) return;
@@ -723,23 +738,23 @@ async function main() {
   let viewerBuild: Promise<string> | undefined;
   const clientJs = () => viewerBuild ??= rebuildViewer().finally(() => { viewerBuild = undefined; });
 
-  const catalogPath = process.env.BIM_DEV_FIRM_PARTS_DB;
+  const catalogPath = screenRun ? undefined : process.env.BIM_DEV_FIRM_PARTS_DB;
   const firmParts = catalogPath && !externalAuthority ? new (await import("./firm-parts")).LocalFirmParts(catalogPath) : null;
   // Keep the standalone project's saved sets across starts, separate from other checkouts' demos.
   const drawingSetsDir = process.env.BIM_DEV_DRAWING_SETS_DIR ?? path.join(tmpdir(), "mutinybim-drawing-sets", createHash("sha256").update(root).digest("hex").slice(0, 16));
-  const drawingSets = editor && !externalAuthority
+  const drawingSets = editor && !screenRun && !externalAuthority
     ? (await import("./drawing-sets")).localDrawingSets(drawingSetsDir, mainModelId, (id) => models.open(id))
     : null;
   // Linked IFC files and their 3D conversions, kept in one folder per checkout (BIM_DEV_LINKED_DIR to choose it).
   const linkedDir = process.env.BIM_DEV_LINKED_DIR ?? path.join(tmpdir(), "mutinybim-linked-models", createHash("sha256").update(root).digest("hex").slice(0, 16));
-  const linkedStore = editor && !externalAuthority
+  const linkedStore = editor && !screenRun && !externalAuthority
     ? new (await import("./linked-models")).LocalLinkedModels({ dir: linkedDir, servesProject: (id) => id === mainModelId })
     : null;
   // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
   const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
   if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
   // Mesh files (an imported object's exact shape) beside the linked files, served to the editor by digest.
-  meshFiles = editor && !externalAuthority ? (await import("./mesh-files")).localMeshFiles(linkedDir) : null;
+  meshFiles = editor && !screenRun && !externalAuthority ? (await import("./mesh-files")).localMeshFiles(linkedDir) : null;
   // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
   const proposeChanges = linkedStore && linkedModels
     ? new (await import("./local-proposals")).LocalProposals({
@@ -816,7 +831,7 @@ async function main() {
 
   server.on("close", () => firmParts?.close());
   // Docker forwards the host's loopback port to the editor's container interface.
-  const listenHost = process.env.BIM_DEV_BIND_HOST ?? (nativeSignIn || firmParts ? "127.0.0.1" : undefined);
+  const listenHost = screenRun ? "127.0.0.1" : process.env.BIM_DEV_BIND_HOST ?? (nativeSignIn || firmParts ? "127.0.0.1" : undefined);
   server.listen({ port, host: listenHost }, () => {
     const address = server.address();
     const listenPort = typeof address === "object" && address ? address.port : port;
