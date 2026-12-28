@@ -142,6 +142,8 @@ describe("checkReport on a reconciliation (#2302)", () => {
   const tolerance = usd(100);
 
   it("carries each report's arithmetic beside standings that are the same as without it", () => {
+    const misspelled = { roundingTolerance: tolerance, checkReports: true };
+    expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), misspelled)).toThrow(/checkReports.*checkReport/);
     const plain = reconcileCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance });
     const checked = reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance, checkReport: true });
     const { reportChecks, ...standings } = checked;
