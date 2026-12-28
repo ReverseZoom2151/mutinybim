@@ -116,8 +116,17 @@ save lane does.
 `node --test packages/bim-formal/protocol/screen-session.test.mjs` needs no
 Java. It checks that the model defines every rule, mutant and witness the lane
 runs, that each rule has one mutant, that claim 12 asks for those witnesses,
-and that the chart above names every action. With `TLA_TOOLS_JAR` set it also
-runs the TLC lane.
+and that the chart above names every action. This portable suite also checks
+that the report rejects missing witness evidence.
+
+Run the full model check separately with Java and the reviewed JAR from above.
+
+```sh
+TLA_TOOLS_JAR=/path/to/tla2tools.jar node --test packages/bim-formal/protocol/screen-session.tlc.mjs
+```
+
+The explicit integration test fails if the JAR is unavailable. Setting the
+variable alone never starts a long model check during the portable tests.
 
 ## Connection to the implementation
 

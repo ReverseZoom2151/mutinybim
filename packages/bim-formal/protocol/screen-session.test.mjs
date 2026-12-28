@@ -1,6 +1,5 @@
 /** Checks that need no Java: the screen session model, its lane in verify.mjs, its claim and its README chart agree. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -96,16 +95,4 @@ test("the report counts the screen session claim only with every witness", async
   const row = short.find(({ number }) => number === screen.claimItem);
   assert.equal(row.status, "not-checked");
   assert.deepEqual(row.coverage[0].missing.map(({ path }) => path), [screen.moduleName + "-" + screen.witnesses.at(-1) + "/tlc.log"]);
-});
-
-// The model check itself needs Java and the TLA+ tools JAR named in the README.
-const jar = process.env.TLA_TOOLS_JAR;
-test("TLC holds every rule, breaks every mutant and reaches every witness", { skip: jar ? false : "set TLA_TOOLS_JAR to run TLC" }, async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), "mutiny-screen-session-tlc-"));
-  t.after(() => rm(parent, { recursive: true, force: true }));
-  const out = join(parent, "evidence");
-  const run = spawnSync(process.execPath, [join(here, "verify.mjs"), "--only", "screen", "--tlc", jar, "--out", out], { encoding: "utf8", timeout: 600_000 });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  const report = summarize(await readPacket(join(out, "evidence.json")));
-  assert.equal(report.find(({ number }) => number === screen.claimItem).status, "model-checked");
 });
