@@ -5,8 +5,10 @@
  * section is measured on corners that sit on its curve, so a gap is a range:
  * the least the real gap can be, and the gap measured on the corners.
  */
-import { componentPlanOutline, elementValues, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { aabbOfPoints, clearanceGap, facetDepthMm, growAabb, leastGapMm, measurePair, straightRunOverlap, type Aabb, type Convex } from "./geometry/convex";
+import { componentPlanOutline, elementValues, isAnalyticalStandIn, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { aabbOfPoints, clearanceGap, facetDepthMm, growAabb, leastGapMm, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
+import { measureSlabPair } from "./geometry/slab-overlap";
+import { measureBodyPair, type MeasuredBody } from "./measure-bodies";
 import { elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { bodyJoint, coexist } from "./body-pairs";
@@ -177,8 +179,8 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
 
 /**
  * How the soft clash check could read one pair: `measured` on both bodies' solids, `broad_phase_only` where a body is
- * known only by its box, `unread` where a body's solid could not be worked out, and `unsupported` where the check does
- * not measure the pair at all.
+ * known only by its box or by an envelope round it, `unread` where a body's solid could not be worked out, and
+ * `unsupported` where the check does not measure the pair at all.
  */
 export type ClearanceEvidenceStatus = "measured" | "broad_phase_only" | "unread" | "unsupported";
 
@@ -190,10 +192,11 @@ export interface ClearanceEvidenceBody {
   readonly role: "structure" | "service" | null;
   /**
    * `exact`: its solids are its surface. `sampled`: a round or oval section, measured on corners on its curve, whose
-   * flat sides fall up to `facetMm` short of it. `mesh`: hulls of an imported mesh. `box`: only its box is known.
-   * `unread`: its body could not be worked out. `none`: it has no body the check measures.
+   * flat sides fall up to `facetMm` short of it. `mesh`: hulls of an imported mesh. `envelope`: an envelope round
+   * its lofts (no solid engine), which the real part stands inside. `box`: only its box is known. `unread`: its body
+   * could not be worked out. `none`: it has no body the check measures.
    */
-  readonly read: "exact" | "sampled" | "mesh" | "box" | "unread" | "none";
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
   /** With `sampled`: how far the real surface can stand outside the corners, mm. */
   readonly facetMm?: number;
 }
@@ -204,7 +207,10 @@ export interface ClearanceEvidence {
   readonly second: ClearanceEvidenceBody;
   /** The clearance the soft clash check holds this pair to (to structure, else between services); null when not measured. */
   readonly clearanceMm: number | null;
-  /** `measured`: the gap on the solids, the most the real gap can be. `broad_phase_only`: the gap between boxes, the least it can be. */
+  /**
+   * `measured`: the gap on the solids, the most the real gap can be. `broad_phase_only`: the gap between boxes or
+   * envelopes, the least it can be. Full precision: round it only to print it.
+   */
   readonly gapMm?: number;
   /** `measured`: the least the real gap can be; equal to `gapMm` when both bodies are exact. */
   readonly leastMm?: number;
@@ -223,8 +229,10 @@ function boxGapMm(a: Aabb, b: Aabb): number {
 /**
  * The numbers behind one pair's clearance, read the way the soft clash check reads it: what each body was measured
  * on, and the gap. It tests no clearance: `clearanceMm` is the one the check would hold the pair to. A body known only
- * by its box gives the gap between boxes, which the real gap can only exceed. Pieces joined end to end, elements in
- * phases that never stand together, and an element with no body are not measured (`unsupported`).
+ * by its box, or by an envelope round its lofts, gives the gap to that, which the real gap can only exceed. A slab cut
+ * into pieces is measured as one slab, as the check measures it. Pieces joined end to end, elements in phases that
+ * never stand together, an analytical stand-in (the linked element is the solid) and an element with no body are not
+ * measured (`unsupported`).
  */
 export function clearanceEvidence(elements: Elements, firstId: string, secondId: string, options: ClearanceReadingOptions = {}): ClearanceEvidence {
   const soft = options.softClearanceMm ?? 25.4;
@@ -266,8 +274,9 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     if (pieces === "unread") return { id, name, role, read: "unread" };
     const basis = partShapeBasis(pieces);
     if (basis === "features") return { id, name, role, read: "box", box: boxOf(id) };
+    if (basis === "loft envelopes") return { id, name, role, read: "envelope", box: boxOf(id), pieces };
     const facet = facetDepthMm(pieces);
-    return { id, name, role, read: basis === "mesh" ? "mesh" : facet > 0 ? "sampled" : "exact", ...(facet > 0 ? { facetMm: Math.round(facet * 100) / 100 } : {}), pieces };
+    return { id, name, role, read: basis === "mesh" ? "mesh" : facet > 0 ? "sampled" : "exact", ...(facet > 0 ? { facetMm: facet } : {}), pieces };
   };
   const first = describe(firstId), second = describe(secondId);
   const plain = ({ box: _box, pieces: _pieces, ...body }: typeof first): ClearanceEvidenceBody => body;
@@ -275,26 +284,48 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     ({ status, first: plain(first), second: plain(second), clearanceMm: null, ...more, note });
   if (firstId === secondId) return out("unsupported", "The same element twice: there is no pair to measure.");
   for (const b of [first, second]) if (b.read === "none") return out("unsupported", `${b.name} has no body the clash check measures.`);
+  for (const [id, b] of [[firstId, first], [secondId, second]] as const) {
+    if (isAnalyticalStandIn(elements[id])) return out("unsupported", `${b.name} is an analytical stand-in for a linked element, so the clash check leaves it out: the linked element is the solid.`);
+  }
   if (!coexist(model, firstId, secondId)) return out("unsupported", "The two are in phases that never stand together, so the check does not compare them.");
   for (const b of [first, second]) if (b.read === "unread") return out("unread", `${b.name}'s body could not be worked out, so the gap is not known. It is not clear.`);
   const clearanceMm = first.role === "structure" || second.role === "structure" ? structure : soft;
   if (joined(firstId, secondId)) return out("unsupported", "The two are joined end to end, so the clash check leaves the pair out.");
+  const r = (v: number) => Math.round(v * 100) / 100;
   if (!first.pieces || !second.pieces) {
     const boxed = [first, second].filter((b) => !b.pieces).map((b) => b.name).join(" and ");
     const a = boxOf(firstId), b = boxOf(secondId);
-    const gapMm = a && b ? Math.round(boxGapMm(a, b) * 100) / 100 : undefined;
+    const gapMm = a && b ? boxGapMm(a, b) : undefined;
     return out("broad_phase_only", `Only the box of ${boxed} is known, so the gap is between boxes: the real gap is at least that.`, { clearanceMm, ...(gapMm !== undefined ? { gapMm } : {}) });
   }
-  const a = first.pieces, b = second.pieces;
-  const hit = straightRunOverlap(a, b);
-  const m = hit?.kind === "overlap" ? hit : measurePair(a, b, Infinity);
+  // As the clash check (`measureNeighbor`): a slab cut into pieces is the second body, measured as one slab.
+  const slabOf = (id: string, b: typeof first) => {
+    const el = elements[id];
+    const box = boxOf(id);
+    return el?.kind === "slab" && b.pieces && b.pieces.length > 1 && box ? { el, box } : undefined;
+  };
+  const swap = slabOf(firstId, first) !== undefined && slabOf(secondId, second) === undefined;
+  const [nearId, farId, a, b] = swap ? [secondId, firstId, second.pieces, first.pieces] : [firstId, secondId, first.pieces, second.pieces];
+  const slab = slabOf(farId, swap ? first : second);
+  const record = (id: string, pieces: readonly Convex[]): MeasuredBody | undefined => {
+    const box = boxOf(id);
+    return box ? { elementId: id, box, pieces: () => pieces } : undefined;
+  };
+  const nearBody = record(nearId, a), farBody = record(farId, b);
+  if (!nearBody || !farBody) return out("unread", "Where one of the two stands could not be worked out, so the gap is not known. It is not clear.");
+  const m: PairMeasure = slab ? measureSlabPair(a, b, slab.el, slab.box, Infinity) : measureBodyPair({ elements }, nearBody, farBody, Infinity);
+  const envelope = [first, second].filter((x) => x.read === "envelope").map((x) => x.name).join(" and ");
+  if (envelope) {
+    // An envelope encloses the part: a gap to it is the least the real gap can be, and an overlap with it proves none.
+    const gapMm = m.kind === "overlap" ? 0 : m.gapMm;
+    return out("broad_phase_only", `${envelope} is measured on an envelope round its lofts, which the real part stands inside, so the real gap is at least ${r(gapMm)} mm.`, { clearanceMm, gapMm });
+  }
   if (m.kind === "overlap") {
-    const overlapMm = Math.round(m.depthMm * 100) / 100;
-    return out("measured", overlapMm > 0 ? `The solids overlap by ${overlapMm} mm.` : "The solids touch.", { clearanceMm, gapMm: 0, leastMm: 0, ...(overlapMm > 0 ? { overlapMm } : {}) });
+    const overlapMm = m.depthMm;
+    return out("measured", overlapMm > 0 ? `The solids overlap by ${r(overlapMm)} mm.` : "The solids touch.", { clearanceMm, gapMm: 0, leastMm: 0, ...(overlapMm > 0 ? { overlapMm } : {}) });
   }
   const slack = facetDepthMm(a) + facetDepthMm(b);
-  const least = leastGapMm(a, b, m.gapMm, clearanceMm, slack);
-  const r = (v: number) => Math.round(v * 100) / 100;
+  const least = leastGapMm(a, b, m.gapMm, clearanceMm, slack, slab ? (x, y, reach) => measureSlabPair(x, y, slab.el, slab.box, reach, 0) : undefined);
   const exact = slack <= 0;
-  return out("measured", exact ? "Measured on both solids: the gap is exact." : "A round or oval section is measured on corners on its curve, so the real gap is between the least and the measured gap.", { clearanceMm, gapMm: r(m.gapMm), leastMm: r(least) });
+  return out("measured", exact ? "Measured on both solids: the gap is exact." : "A round or oval section is measured on corners on its curve, so the real gap is between the least and the measured gap.", { clearanceMm, gapMm: m.gapMm, leastMm: least });
 }

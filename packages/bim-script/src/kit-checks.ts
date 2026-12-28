@@ -77,6 +77,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
+import { lengthOptionIn } from "./length-option";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
@@ -1712,8 +1713,8 @@ export interface ClearanceEvidenceBody {
   readonly name: string;
   /** "structure" (architecture, structure, roofs) or "service"; null when the body was not read. */
   readonly role: "structure" | "service" | null;
-  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. box: only its box. unread: not worked out. none: no body the check measures. */
-  readonly read: "exact" | "sampled" | "mesh" | "box" | "unread" | "none";
+  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. envelope: an envelope round its lofts, which the real part stands inside. box: only its box. unread: not worked out. none: no body the check measures. */
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
   /** With `sampled`: how far its real surface can stand outside the corners. */
   readonly facet?: Measure;
 }
@@ -1725,7 +1726,7 @@ export interface ClearanceEvidence {
   readonly second: ClearanceEvidenceBody;
   /** The clearance the soft clash check holds this pair to; null when it was not measured. */
   readonly clearance: Measure | null;
-  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes, the least it can be. */
+  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes or envelopes, the least it can be. */
   readonly gap?: Measure;
   /** measured: the least the real gap can be; equal to `gap` when both bodies are exact. */
   readonly least?: Measure;
@@ -1735,6 +1736,21 @@ export interface ClearanceEvidence {
 }
 
 const evidenceLength = (mm: number): Measure => measure("length", mm, "mm");
+
+/** A clearance given as a length measure only, like `units.in(1)`: no bare number, no second unit label to misread. */
+function clearanceOptionMm(value: Measure | undefined, name: "softClearance" | "structureClearance"): number | undefined {
+  if (value === undefined) return undefined;
+  const what = `checks.clearanceEvidence: ${name}`;
+  if (!value || typeof value !== "object" || (value as { kind?: unknown }).kind !== "length") throw new ScriptBuildError(`${what} must be a length, like units.in(1).`);
+  let mm: number;
+  try {
+    mm = lengthOptionIn(value, "mm", what);
+  } catch (e) {
+    throw new ScriptBuildError(e instanceof Error ? e.message : String(e));
+  }
+  if (!(mm >= 0)) throw new ScriptBuildError(`${what} must be a length of 0 or more.`);
+  return mm;
+}
 
 function evidenceOf(e: LintClearanceEvidence): ClearanceEvidence {
   const body = (b: LintClearanceEvidence["first"]): ClearanceEvidenceBody => {
@@ -1964,10 +1980,11 @@ export const checks = {
   /**
    * The numbers behind one pair's clearance (#2316), read the way the soft clash check reads it: what each body was
    * measured on, the clearance the check holds the pair to, and the gap. `status`: `measured` on both bodies' solids;
-   * `broad_phase_only` when a body is known only by its box (`gap` is then between boxes, the least the real gap can
-   * be); `unread` when a body's solid could not be worked out (not clear); `unsupported` when the check does not
-   * measure the pair (the same element, pieces joined end to end, phases that never stand together, or an element
-   * with no body). A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
+   * `broad_phase_only` when a body is known only by its box or by an envelope round its lofts (`gap` is then to that,
+   * the least the real gap can be); `unread` when a body's solid could not be worked out (not clear); `unsupported`
+   * when the check does not measure the pair (the same element, pieces joined end to end, phases that never stand
+   * together, an analytical stand-in, or an element with no body). A slab cut into pieces is measured as one slab.
+   * Give a clearance as a length, like `units.in(1)`. A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
    * real gap is between them. It tests no clearance and changes nothing. Needs `reads: { all: true }`.
    */
   clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence {
@@ -1976,11 +1993,8 @@ export const checks = {
     for (const key of ["first", "second"] as const) {
       if (typeof spec[key] !== "string" || !spec[key].trim()) throw new ScriptBuildError(`checks.clearanceEvidence needs ${key}: an element id.`);
     }
-    const softClearanceMm = spec.softClearance === undefined ? undefined : measureIn(spec.softClearance, "mm");
-    const structureClearanceMm = spec.structureClearance === undefined ? undefined : measureIn(spec.structureClearance, "mm");
-    for (const [name, v] of [["softClearance", softClearanceMm], ["structureClearance", structureClearanceMm]] as const) {
-      if (v !== undefined && !(Number.isFinite(v) && v >= 0)) throw new ScriptBuildError(`checks.clearanceEvidence: ${name} must be a length of 0 or more.`);
-    }
+    const softClearanceMm = clearanceOptionMm(spec.softClearance, "softClearance");
+    const structureClearanceMm = clearanceOptionMm(spec.structureClearance, "structureClearance");
     return onCompleteWorking(ctx, "checks.clearanceEvidence", (model) => {
       for (const id of [spec.first, spec.second]) {
         const el = model.elements[id];

@@ -10159,8 +10159,8 @@ export interface ClearanceEvidenceBody {
   readonly id: string;
   readonly name: string;
   readonly role: "structure" | "service" | null;
-  /** exact | sampled (round or oval on 12 corners on its curve) | mesh | box (box only) | unread | none (no body). */
-  readonly read: "exact" | "sampled" | "mesh" | "box" | "unread" | "none";
+  /** exact | sampled (round or oval on 12 corners on its curve) | mesh | envelope (round its lofts) | box (box only) | unread | none (no body). */
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
   /** With sampled: how far its real surface can stand outside the corners. */
   readonly facet?: Measure;
 }
@@ -10171,7 +10171,7 @@ export interface ClearanceEvidence {
   readonly second: ClearanceEvidenceBody;
   /** The clearance the soft clash check holds this pair to; null when not measured. */
   readonly clearance: Measure | null;
-  /** measured: on the solids, the most the real gap can be. broad_phase_only: between boxes, the least it can be. */
+  /** measured: on the solids, the most the real gap can be. broad_phase_only: between boxes or envelopes, the least it can be. */
   readonly gap?: Measure;
   /** measured: the least the real gap can be; equal to gap when both bodies are exact. */
   readonly least?: Measure;

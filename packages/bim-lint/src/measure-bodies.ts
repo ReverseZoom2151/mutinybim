@@ -32,7 +32,7 @@ export function boxGap(a: BodyRecord["box"], b: BodyRecord["box"]): number {
 /** Native primitives and fixed extrusion assemblies include the placed
  * intake accessories in their bounds, so those bounds can prove separation.
  * A cut can take material away but cannot add to those bounds. */
-function hasExtrusionBounds(model: ModelState, body: BodyRecord): boolean {
+function hasExtrusionBounds(model: Pick<ModelState, "elements">, body: Pick<BodyRecord, "elementId">): boolean {
   const part = body.elementId && model.elements[body.elementId];
   if (!part || part.kind !== "part") return false;
   const type = model.elements[part.typeId];
@@ -43,7 +43,10 @@ function hasExtrusionBounds(model: ModelState, body: BodyRecord): boolean {
 }
 
 /** The clash rules and direct inspection must use the same separation proof. */
-export function measureBodyPair(model: ModelState, body: BodyRecord, other: BodyRecord, far: number, enoughMm = Infinity): PairMeasure {
+/** What `measureBodyPair` reads of a body. */
+export type MeasuredBody = Pick<BodyRecord, "elementId" | "box" | "pieces">;
+
+export function measureBodyPair(model: Pick<ModelState, "elements">, body: MeasuredBody, other: MeasuredBody, far: number, enoughMm = Infinity): PairMeasure {
   const a = body.pieces();
   const b = other.pieces();
   const hit = straightRunOverlap(a, b);

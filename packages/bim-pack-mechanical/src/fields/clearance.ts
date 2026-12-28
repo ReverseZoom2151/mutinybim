@@ -8,6 +8,7 @@ function bodyWords(b: ClearanceEvidenceBody, units: UnitSystem): string {
     case "exact": return `${b.name} exact`;
     case "sampled": return `${b.name} on 12 corners (its curve up to ${fineLengthText(b.facetMm ?? 0, units)} outside them)`;
     case "mesh": return `${b.name} on mesh hulls`;
+    case "envelope": return `${b.name} on an envelope round its lofts`;
     case "box": return `${b.name} by its box only`;
     case "unread": return `${b.name} not read`;
     case "none": return `${b.name} has no body`;
