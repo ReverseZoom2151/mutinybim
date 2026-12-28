@@ -2,7 +2,7 @@
 import { costSourceFromTable, measureDefs, priceTakeoff, type Command, type CostRateTableImport, type ModelState, type PricedTakeoff } from "@permitzip/bim-kernel";
 
 /**
- * G-915: unit rates from a pasted table (#2305), imported with every unit checked and every rejected row listed,
+ * G-953: unit rates from a pasted table (#2305), imported with every unit checked and every rejected row listed,
  * then used to price the campus model's own quantities.
  *
  * The invented table below is the one the rate-table-pricing example imports: one unit ("SY") that isn't a code
@@ -10,7 +10,7 @@ import { costSourceFromTable, measureDefs, priceTakeoff, type Command, type Cost
  * report and which codes the table priced and which the model measures with no rate. No amount prints, and no
  * money is stored in the model: the price list lives only while the Showcase is built, as in a reader's process.
  */
-export const RATE_TABLE_SHEET = "sheet-g915-rate-table";
+export const RATE_TABLE_SHEET = "sheet-g953-rate-table";
 
 /** Fictional rates, not from any published rate book. */
 export const SHOWCASE_RATE_TABLE = [
@@ -27,7 +27,7 @@ export const SHOWCASE_RATE_TABLE = [
 
 const READER = "gc-1";
 
-/** The import and the pricing G-915 prints, worked when the Showcase is built. */
+/** The import and the pricing G-953 prints, worked when the Showcase is built. */
 export function showcaseRateTable(model: ModelState): { readonly imported: CostRateTableImport; readonly priced: PricedTakeoff } {
   const imported = costSourceFromTable(SHOWCASE_RATE_TABLE, {
     id: "gc-unit-rates", party: { kind: "gc", id: READER, label: "Example GC" }, basis: "estimate", currency: "USD",
@@ -39,7 +39,7 @@ export function showcaseRateTable(model: ModelState): { readonly imported: CostR
   return { imported, priced };
 }
 
-/** Sheet G-915: the import report, then the codes the table priced on the campus model and those it has no rate for. */
+/** Sheet G-953: the import report, then the codes the table priced on the campus model and those it has no rate for. */
 export function showcaseRateTableSheet(model: ModelState): Command[] {
   const { imported, priced } = showcaseRateTable(model);
   const { report } = imported;
@@ -47,9 +47,9 @@ export function showcaseRateTableSheet(model: ModelState): Command[] {
   const pricedCodes = [...new Set(priced.lines.map((l) => `${csi(l.system, l.code)} | ${l.measure} | ${l.per}`))].sort();
   const noRate = [...new Map(priced.noRate.filter((l) => l.system === "firm:csi_2018").map((l) => [l.code, l])).values()].sort((a, b) => a.code.localeCompare(b.code));
   return [
-    { type: "create_sheet", sheetId: RATE_TABLE_SHEET, number: "G-915", name: "UNIT RATES FROM A PASTED TABLE", discipline: "general", group: "General", sortOrder: 915, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: RATE_TABLE_SHEET, number: "G-953", name: "UNIT RATES FROM A PASTED TABLE", discipline: "general", group: "General", sortOrder: 953, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g915-rate-table", ownerId: RATE_TABLE_SHEET, at: { x: 19, y: 21 }, width: 300, textSize: 2.5,
+      type: "create_text_note", itemId: "note-g953-rate-table", ownerId: RATE_TABLE_SHEET, at: { x: 19, y: 21 }, width: 300, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "A PRICE LIST FROM A PASTED TABLE OF UNIT RATES   (FICTIONAL RATES)", bold: true }] },
         { runs: [{ text: "An estimator's table (code, item, measure, unit, rate) read into a private price list. Every unit is checked against the measure it prices; LF, CY and EA are read only through the caller's own spellings. A row it can't use is listed by row number and left out, never priced at zero." }] },
@@ -58,7 +58,7 @@ export function showcaseRateTableSheet(model: ModelState): Command[] {
       ],
     },
     {
-      type: "add_field_block", itemId: "block-g915-import", sheetId: RATE_TABLE_SHEET, at: { x: 19, y: 64 }, textSize: 2.4,
+      type: "add_field_block", itemId: "block-g953-import", sheetId: RATE_TABLE_SHEET, at: { x: 19, y: 64 }, textSize: 2.4,
       block: {
         title: "IMPORT REPORT", graphics: { maxWidthMm: 300 },
         template: [

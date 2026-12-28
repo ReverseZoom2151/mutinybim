@@ -2292,7 +2292,7 @@ A private price list from a pasted table of unit rates: CSV or tab-separated tex
 sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport
 ```
 
-Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated, spreadsheet, import, unit spellings, LF, SF, estimate, G-915
+Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated, spreadsheet, import, unit spellings, LF, SF, estimate, G-953
 
 <details><summary>Example script</summary>
 
@@ -2304,7 +2304,7 @@ Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated
  * `cost.sourceFromTable` reads CSV or tab-separated text with a header row into a private price list. Every unit is
  * checked against the measure it prices, a spelling like "LF" is read only through your own `unitSpellings`, and
  * every row it can't use is listed with its row number and why. The table is pinned by its digest; nothing is
- * written to the model. Then `cost.price` prices as with any other book. Showcase sheet G-915 shows the same table.
+ * written to the model. Then `cost.price` prices as with any other book. Showcase sheet G-953 shows the same table.
  *
  * Run: npm run example -- rate-table-pricing
  */

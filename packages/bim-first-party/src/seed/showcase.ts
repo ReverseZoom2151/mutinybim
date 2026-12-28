@@ -8959,7 +8959,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, [
     ...activityMapShowcaseCommands(m),
     ...showcaseBudgetReview(m),
-    // G-915: an invented table of unit rates pasted as text, imported with every unit checked and every rejected row
+    // G-953: an invented table of unit rates pasted as text, imported with every unit checked and every rejected row
     // listed, then used to price the campus codes. Codes and rows only, no amounts; nothing is stored in the model.
     ...showcaseRateTableSheet(m),
     soffitTakeoffStudy(),
