@@ -1119,6 +1119,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["estimate", "bill of quantities", "arithmetic", "subtotal", "deduction", "cost"],
   },
   {
+    name: "rate-table-pricing",
+    title: "Price with a pasted table of unit rates",
+    builds: "Reads an invented CSV table of unit rates into a private price list with cost.sourceFromTable: every unit checked against its measure, LF, CY and EA read through the script's own spellings, a blank rate and an unknown unit listed by row, the table pinned by its digest. Then prices the model with it and lists the codes it has no rate for. Writes nothing.",
+    topics: ["cost", "unit rates", "price list", "rate table", "CSV", "spreadsheet", "import", "estimate", "price book"],
+  },
+  {
     name: "power-variant-paths",
     title: "Power variant paths",
     builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",

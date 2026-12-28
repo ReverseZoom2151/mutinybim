@@ -952,6 +952,13 @@ export default defineScript({
     example: kitExampleSource("budget-reconciliation"),
   },
   {
+    name: "cost.sourceFromTable",
+    summary: "A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description and currency columns. target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind. Every unit must be a bim-units code that fits the measure, or one of your own unitSpellings ({ LF: \"ft\", SF: \"ft2\" }); nothing else is guessed. A blank or non-numeric rate, an unknown or wrong-kind unit, a row in another currency, or one code and measure with two different rates is listed in report.rejected by row number and why, and left out (never priced at $0). Rates are read to whole minor units, half away from zero (report.rounded counts them). report.digest pins the table (sha384); pass it back as digest to refuse a changed table. Nothing is stored in the model: price with cost.price(ctx, source.id, reader, { sources: [source] }), whose noRate lists the codes the table has no row for.",
+    signature: "sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport",
+    topics: ["cost", "unit rates", "rate table", "price list", "price book", "CSV", "tab-separated", "spreadsheet", "import", "unit spellings", "LF", "SF", "estimate", "G-915"],
+    example: kitExampleSource("rate-table-pricing"),
+  },
+  {
     name: "cost.checkReport",
     summary: "Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report; cost.reconcile is unchanged.",
     signature: "checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck",

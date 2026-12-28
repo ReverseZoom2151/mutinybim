@@ -1826,6 +1826,7 @@ describe("createShowcaseDemoModel", () => {
       "G-912",
       "G-913",
       "G-914",
+      "G-915",
       "G-916",
       "G-917",
       "G-918",
@@ -2826,6 +2827,10 @@ describe("createShowcaseDemoModel", () => {
         // A small cropped ceiling plan: RS-1's two holes ringed live and listed in a live block (no hand-drawn rings).
         expect(scene.primitives.filter((p) => p.kind === "text" && /^A[12]$/.test(p.text))).toHaveLength(2);
         expect(scene.textBlocks?.some((block) => block.itemId === "block-e105-anchor-points")).toBe(true);
+      } else if (sh.number === "G-915") {
+        // A note and one block: a pasted rate table's import report and the codes it priced, no amounts.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g915-rate-table")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-906") {
         // A note and one table: a synthetic estimate's arithmetic findings by source row, no amounts.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g906-estimate-arithmetic")).toBe(true);
@@ -3207,6 +3212,12 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Remove chilled-water header");
         expect(plainSvg).toContain("-$4,800.00");
         for (const text of ["SLATTED SOFFIT", "WASTE (10%)", "20 slats", "60 m", "6 m", "66 m", "22 pieces", "16 slats", "48 m", "4.8 m", "52.8 m", "18 pieces", "54 m"]) expect(plainSvg).toContain(text);
+      }
+      if (sh.number === "G-915") {
+        const plainSvg = svg.replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
+        for (const text of ["UNIT RATES FROM A PASTED TABLE", "8 rows read, 6 accepted, 2 rejected, 1 rate rounded", "rate is blank",
+          'unit "SY" isn\'t a bim-units code', "Coverage of the campus model: partial", "05 12 00", "qto.volume", "23 64 26"]) expect(plainSvg).toContain(text);
+        expect(plainSvg).not.toMatch(/\$\d/);
       }
       if (sh.number === "G-906") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

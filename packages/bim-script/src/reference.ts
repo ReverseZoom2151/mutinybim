@@ -15280,6 +15280,40 @@ export interface CostSourceDef {
   rates(): readonly CostRate[];
 }
 export type ReaderCostSources = readonly CostSourceDef[];
+/** cost.sourceFromTable: the table's column names for each field. description and currency are optional. */
+export interface CostRateTableColumns { readonly code: string; readonly measure: string; readonly per: string; readonly rate: string; readonly description?: string; readonly currency?: string }
+/** What the code column holds: codes in one classification system, or one native selector's values. */
+export type CostRateTableTarget = { readonly system: string } | { readonly selector: "classId" | "groupKey" | "typeId" | "sizeGroup" | "systemKind" };
+export interface CostRateTableSpec {
+  readonly id: string; readonly party: CostParty; readonly basis: string; readonly basisLevel?: string;
+  /** ISO 4217, like USD. Rates are read to its minor units. */
+  readonly currency: string;
+  /** ISO 8601 date, like 2027-03-01. */
+  readonly effectiveDate: string;
+  readonly visibility: { readonly kind: "party_only" } | { readonly kind: "shared_with"; readonly parties: readonly string[] };
+  readonly columns: CostRateTableColumns; readonly target: CostRateTableTarget;
+  /** Your own spellings for units, mapped to bim-units codes ({ LF: "ft", SF: "ft2" }). Nothing else is guessed. */
+  readonly unitSpellings?: Readonly<Record<string, string>>;
+  /** "comma" or "tab". Left out: tab when the header row has a tab, else comma. */
+  readonly delimiter?: "comma" | "tab";
+  /** A digest recorded earlier (sha384: or sha512: and lowercase hex). A table that doesn't match is refused. */
+  readonly digest?: string;
+}
+/** A row left out, by its row number in the table (the header is row 1), and why. */
+export interface CostRateTableRejection { readonly row: number; readonly code: string; readonly why: string }
+export interface CostRateTableReport {
+  readonly rows: number; readonly accepted: number;
+  /** Accepted rates with more decimals than the currency's minor unit, rounded half away from zero. */
+  readonly rounded: number;
+  readonly delimiter: "comma" | "tab";
+  /** sha384: of the table text, line endings made \n, a byte-order mark and trailing newlines removed. */
+  readonly digest: string;
+  readonly rejected: readonly CostRateTableRejection[];
+  /** Rows that repeat an earlier row's code, measure and rate exactly: left out, the earlier row prices. */
+  readonly repeated: readonly { readonly row: number; readonly sameAs: number }[];
+  readonly spellings: readonly { readonly from: string; readonly to: string; readonly rows: readonly number[] }[];
+}
+export interface CostRateTableImport { readonly source: CostSourceDef; readonly report: CostRateTableReport }
 /** Which rooms cost.roomWallFinishes measures. Default: every room. */
 export interface RoomWallFinishesSpec {
   readonly spaceIds?: readonly string[];
