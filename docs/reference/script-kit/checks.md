@@ -7,6 +7,7 @@ Checks a script runs on its own output before a person sees it.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`checks.sprinklered`](#checkssprinklered): Read the model sprinklered decision and inherit its evidence state on dependent code notes.
+- [`checks.articulatedYard`](#checksarticulatedyard): Check a caller-declared articulated chassis with changing hinge and signed front-axle speed.
 - [`checks.assemblyFireEvidence`](#checksassemblyfireevidence): Fire evidence for an engineering handoff, one row per assembly (wall, floor, roof, penetration, glazing, protection or join).
 - [`checks.heldTrack`](#checksheldtrack): Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn.
 - [`checks.loadedHandover`](#checksloadedhandover): Check declared holder intervals and capacities in newtons.
@@ -104,6 +105,55 @@ export default defineScript({
     } else {
       documents.sheet(ctx, { id: sheetId, number: "G-165", name: "STATION 0 CODE REVIEW", discipline: "general" });
       ctx.edit({ type: "create_text_note", itemId, ownerId: sheetId, at: { x: 41, y: 58 }, width: 650, paragraphs });
+    }
+  },
+});
+```
+
+</details>
+
+## checks.articulatedYard
+
+Check a caller-declared articulated chassis with changing hinge and signed front-axle speed. Coordinates and axle spans in mm, hinge controls in milliradians, leg duration in ms, speed controls in mm/s. Quadratic Bernstein controls are not interpolated samples. Front axle starts at (0,0), +X; rectangles are relative to the hinge, each in its own frame. Both lateral midpoint guards constrain the independent steady turning-circle proof. Pass { witness } to replay the stored SHA-384 receipt against the same declaration; an invalid/stale receipt is rejected and never freshly solved. Reports the checked prefix and witnessed contact, not first contact or actual site clearance, load, traction, equipment safety or steering actuator limits. No model/terrain/link read.
+
+```ts
+articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }>
+```
+
+Topics: articulated loader, unequal axle spans, changing hinge, yard vehicle, swept clearance, turning circle, checks.articulatedYard, G-473, replay
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** G-473: caller-declared rectangles, not inferred model clearance. */
+import { checks, defineScript, type ArticulatedYardInput } from "@permitzip/bim-script";
+
+const chassis = {
+  frontMm: 600, rearMm: 900, front: [140, 950, -150, 150], rear: [-1160, -160, -155, 155],
+  limitMrad: 600, maxDiameterMm: 6000, budget: 256,
+  legs: [
+    { ms: 1500, mrad: [0, 600, 600], mmPerSec: [350, 900, 750] },
+    { ms: 2000, mrad: [600, 600, 600], mmPerSec: [750, 800, 650] },
+    { ms: 1500, mrad: [600, 50, -350], mmPerSec: [650, 450, 0] },
+    { ms: 1000, mrad: [-350, -200, 0], mmPerSec: [0, -600, -450] },
+  ], posts: [],
+} satisfies ArticulatedYardInput;
+export const ARTICULATED_YARD_CASES = [
+  { label: "Left: remote bollard", input: { ...chassis, posts: [{ id: "remote", rect: [-820, -780, 580, 620] }] } },
+  { label: "Right: rear sweep bollard", input: { ...chassis, posts: [{ id: "strike", rect: [-700, -660, -220, -180] }] } },
+] as const satisfies readonly { label: string; input: ArticulatedYardInput }[];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay changing articulation in the declared yard." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    for (const { label, input } of ARTICULATED_YARD_CASES) {
+      const { witness } = await checks.articulatedYard(input);
+      const { check } = await checks.articulatedYard(input, { witness });
+      ctx.report(label, check);
     }
   },
 });

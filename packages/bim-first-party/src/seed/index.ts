@@ -44,3 +44,5 @@ export { IMPORTED_STAIR, LINKED_STAIRS_SHOWCASE, linkedStairSource, showcaseLink
 export { HIDDEN_LINKED_SHOWCASE_GLOBAL_ID, HIDDEN_LINKED_SHOWCASE_LINK, HIDDEN_LINKED_SHOWCASE_NEIGHBOUR, HIDDEN_LINKED_SHOWCASE_SHEET, HIDDEN_LINKED_SHOWCASE_VIEWS } from "./showcase-hidden-linked-elements";
 export { doorAnswers, type HardwareAnswer } from "./showcase-door-hardware-parts";
 export { DOOR_HAND, HARDWARE_LIST as DOOR_HARDWARE_LIST } from "./showcase-door-hardware";
+
+export { ARTICULATED_YARD_SHOWCASE, showcaseArticulatedYardSheet } from "./showcase-articulated-yard";

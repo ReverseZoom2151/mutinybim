@@ -1283,7 +1283,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.compileEpJson",
-    summary: "Check `summary.valid` and `summary.validationErrors` before simulation. A valid document can still omit openings or equipment. Check `warnings` for a partial model and use `reads: { all: true }` on the whole model for building totals. Adjacent vertices less than 10 mm apart can collapse a surface in EnergyPlus. Validation follows EnergyPlus vertex removal order. A surface that cannot retain three distinct vertices fails validation. Other short edges produce warnings. Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). On a cooling design day and in a weather-file run, people, lights and equipment follow the operating schedule of the unit the room's zone names; without one they run all day. Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A room on a unit's zone with an exhaust grille, and no supply diffuser while the unit's diffusers are in other rooms, gets no supply air: it is in the row's `exhaustOnlyZoneNames`, not `zoneNames`, keeps its own loads with no thermostat or design load, and a warning names it. Its exhaust and transfer air are not modelled. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A part is a unit by its sections, air connectors, ratings, or heating or cooling curves (a fan curve alone is not enough), not by a name it shares with one: a curb or a flexible connector marked for its unit is a row of kind `other`, with why in `unmapped` and in one warning per reason. A real unit listed there needs its ratings (`PartBuilder.hvacRatings`) or the zone's `servedBy`. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `\"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `\"zone\"` (the room's sensible load only).",
+    summary: "For a direct DX heat-pump DOAS use hvacMode auto and hvacOptions.doasControls keyed by part id. Provide airflowM3s, selectionAirflowM3s, supplyC, dewPointC, coolingW (gross rated), sensibleHeatRatio, lowSpeedFraction, reheatLimitW, recoveryFraction, heatPumpW, heatingCop, heatingBelowC, compressorLockoutC and trimW. Reheat transfers condenser heat without consuming fuel. Read the coil’s Recovered Heat Rate in watts separately from purchased energy. Check `summary.valid` and `summary.validationErrors` before simulation. A valid document can still omit openings or equipment. Check `warnings` for a partial model and use `reads: { all: true }` on the whole model for building totals. Adjacent vertices less than 10 mm apart can collapse a surface in EnergyPlus. Validation follows EnergyPlus vertex removal order. A surface that cannot retain three distinct vertices fails validation. Other short edges produce warnings. Set infiltrationAch (0–50 air changes per hour) for a trial envelope rate, or omit it to preserve space values. Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). On a cooling design day and in a weather-file run, people, lights and equipment follow the operating schedule of the unit the room's zone names; without one they run all day. Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period. `summary.hvacTopology.equipment` lists every air handler and zone unit with the zones it went to: those it serves (links, `servedBy`, connected diffusers), else, for a zone unit, the room it sits in. A ducted DX unit serving several zones (a split, an RTU) is ONE `AirLoopHVAC` with one `AirLoopHVAC:UnitarySystem` and a constant-volume terminal per zone; a packaged terminal unit (PTAC, VPAK) is `ZoneHVAC:PackagedTerminalHeatPump` only when its data says heat pump, else `ZoneHVAC:PackagedTerminalAirConditioner` with its stated heat. Each row has `systemObject`, `terminals`, `controlZone` (and why), `heating`, and `sizing`: whether capacity, airflow and efficiency are hard-sized from product data (`PartBuilder.hvacRatings`) or autosized. A room on a unit's zone with an exhaust grille, and no supply diffuser while the unit's diffusers are in other rooms, gets no supply air: it is in the row's `exhaustOnlyZoneNames`, not `zoneNames`, keeps its own loads with no thermostat or design load, and a warning names it. Its exhaust and transfer air are not modelled. A unit it can't map, or whose heating is unknown, has `unmapped` with why. A part is a unit by its sections, air connectors, ratings, or heating or cooling curves (a fan curve alone is not enough), not by a name it shares with one: a curb or a flexible connector marked for its unit is a row of kind `other`, with why in `unmapped` and in one warning per reason. A real unit listed there needs its ratings (`PartBuilder.hvacRatings`) or the zone's `servedBy`. A window across a room line is written once per room, the part on each room's wall; one reaching past its wall surface (above a ceiling) is cut to fit. Each such part is a row of `summary.openingFits` and a warning: none is dropped. A room split into sub-rooms is written as its sub-rooms' zones only, never as a zone beside them: `summary.splitRooms` lists each with the zones that hold it, and `counts.zones` leaves it out. Each zone's design outdoor air is the governing ventilation result (Voz) when the ventilation calculation has one: `summary.designOutdoorAir` lists the flow and its `source` per zone. `summary.nativeLoadBasis` says what a native run of the document returns: `\"coil_with_ventilation\"` (a design-day run in `ideal_loads` mode: coil loads with outdoor air and a latent load solved at `indoorRelativeHumidity`, default 0.5) or `\"zone\"` (the room's sensible load only).",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north", "zone mapping", "vpak", "ptac", "pthp", "unitary system", "air loop", "hard-sized", "autosize", "unmapped equipment", "exhaust only room", "restroom", "transfer air", "outdoor air", "ventilation", "voz", "loadBasis", "indoor humidity"],
     searchPhrases: ["energyplus short edge", "coincident vertices", "degenerate surface", "interzone wall", "interzone walls", "infiltration", "air changes per hour", "infiltration ACH", "zero infiltration", "window larger than wall", "window across two rooms", "opening too much area for base surface", "split room zones", "room split into sub-rooms energy model", "parent room counted twice", "outdoor air in the energy model", "DesignSpecification:OutdoorAir"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
@@ -6274,11 +6274,14 @@ export interface RoomConstraintsResult { readonly space: string; readonly number
   readonly doors: readonly RoomConstraintsDoor[]; readonly windows: readonly RoomConstraintsWindow[]; readonly obstructions: readonly RoomConstraintsObstruction[];
   readonly keepOut: readonly RoomConstraintsKeepOut[]; readonly unread: readonly string[]; readonly complete: boolean }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
-export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
+/** area is horizontal plan area. surfaceArea: on a sloped slab's face. outline: the true region when it is not the min to max box (diagonal edges). */
+export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly surfaceArea?: Measure; readonly roomIds: readonly string[]; readonly outline?: readonly PlanPoint[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
+/** floorArea is the slab outline less its openings, in plan. slabSurface: the same areas on a sloped slab's face. */
 export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
-  | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
+  | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas;
+    readonly slabSurface?: { readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimedArea: Measure; readonly overlapArea: Measure } };
 export interface RoomAssemblySpec {
   readonly spaceId: string;
   readonly at: PlanPoint;
@@ -7907,6 +7910,10 @@ export interface VerticalViewSpec {
   crop?: { from: PlanPoint; to: PlanPoint };
   headExt?: Measure; tailExt?: Measure; splitGap?: boolean;
   levelLeftExtMm?: number; levelRightExtMm?: number;
+  /** Parent plan ID. By default other eligible plans also show the mark. */
+  referencingView?: string;
+  /** Show the mark only on the parent plan. Requires referencingView. */
+  markOnSourceOnly?: boolean;
   showInDisciplines?: readonly string[];
   level?: string; markerLevelId?: string; discipline?: string; scale?: number; hide?: string[]; id?: string;
 }
@@ -9754,6 +9761,19 @@ export interface SectionalDuctCheck {
 export interface SavedSliderRead {
   readonly status: SavedSliderStatus; readonly basis: { readonly modelId: string; readonly revision: number }; readonly check: SliderCheck | null;
 }
+/** Declared planar chassis. Coordinates and spans are mm, speed controls mm/s, hinge mrad, leg duration ms. */
+export interface ArticulatedYardInput {
+  readonly frontMm: number; readonly rearMm: number;
+  readonly front: readonly [number, number, number, number]; readonly rear: readonly [number, number, number, number];
+  readonly limitMrad: number; readonly maxDiameterMm: number; readonly budget: number;
+  readonly legs: readonly { readonly ms: number; readonly mrad: readonly [number, number, number]; readonly mmPerSec: readonly [number, number, number] }[];
+  readonly posts: readonly { readonly id: string; readonly rect: readonly [number, number, number, number] }[];
+}
+export type ArticulatedYardCheck =
+  | { readonly ok: true; readonly verdict: "Clear" | "Blocked" | "Not proven"; readonly clearMs: readonly number[] | null;
+      readonly turning: "met" | "short" | "not proven"; readonly minimumMm: readonly [number, number];
+      readonly hit: { readonly ms: number; readonly body: "front" | "rear"; readonly post: string; readonly pointMm: readonly [number, number] } | null }
+  | { readonly ok: false; readonly reason: "shape" | "rejected" };
 export interface HeldTrackInput {
   /** Dimensionless tangent-half-angle, not degrees. Supported quarter-turn from 0 to 1. */
   readonly range: readonly [number, number];
@@ -14169,7 +14189,7 @@ export interface CivilSanitaryHydraulicsSpec {
 export interface CivilSiteDiagnosticsSpec {
   /** Measure cover to this grading surface only. Default: the proposed surfaces, else the existing ones, else the rest. Where they overlap, the first one counts. */
   readonly surfaceId?: string;
-  /** For storm pipes with no minimum cover of their own or their system's. Default 2 ft. */
+  /** For storm pipes with no minimum cover of their own or their system's. Default 2.5 ft. */
   readonly minCoverFt?: number;
   /** Clear height where a storm pipe crosses another system's run. Default 18 in. */
   readonly minVerticalClearanceIn?: number;
@@ -14232,6 +14252,35 @@ export type CivilSiteZonePurpose =
   | "civil.esc_lod" | "civil.esc_stockpile" | "civil.esc_seeding_zone" | "civil.landscape_bed";
 /** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
 export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
+/** What civil.utilityGroundProfile samples: one grading surface above 1 to 16 straight pipes, at most 512 stations. */
+export interface CivilUtilityGroundProfileSpec {
+  readonly surface: string;
+  readonly segments: readonly string[];
+  /** Most distance between stations, 50 mm to 100 m; a bare number is mm. Stations fall evenly, both ends included. */
+  readonly spacing: Measure | number;
+  /** Stated vertical uncertainty of the ground, either side. Absent: unknown, and no cover range is given. */
+  readonly verticalUncertainty?: Measure | number;
+}
+/** One station. Elevations in mm; ground and cover are null where the surface has no face. */
+export interface CivilGroundProfileStation {
+  /** Start a new ground line here when the interval crosses missing or conflicting terrain. */
+  readonly breakBefore?: true;
+  readonly stationMm: number; readonly pointMm: { readonly x: number; readonly y: number };
+  readonly groundMm: number | null; readonly crownMm: number; readonly invertMm: number;
+  readonly coverMm: number | null; readonly coverRangeMm: { readonly low: number; readonly high: number } | null;
+}
+export type CivilGroundProfileSegment =
+  | { readonly id: string; readonly state: "not_read"; readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length"; readonly message: string }
+  | { readonly id: string; readonly state: "read"; readonly lengthMm: number; readonly outerDiameterMm: number;
+      readonly diameterBasis: "recorded_outer_diameter" | "pipe_table"; readonly invertBasis: "recorded_inverts" | "pipe_geometry";
+      readonly samples: readonly CivilGroundProfileStation[];
+      readonly coverage: { readonly requested: number; readonly known: number; readonly missingStationsMm: readonly number[] } };
+export interface CivilUtilityGroundProfile {
+  readonly surfaceId: string; readonly spacingMm: number; readonly verticalUncertaintyMm: number | null;
+  readonly segments: readonly CivilGroundProfileSegment[];
+  /** Sampled stations are not continuous ground and not a minimum-cover decision. */
+  readonly note: string;
+}
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
@@ -14819,11 +14868,14 @@ export interface CivilSweptPathTerrain extends CivilSweptPathLimits {
 }
 /** Custom read-time vehicle dimensions in feet, steering angle in degrees.
  * Width and wheelbase: 0.1–100 ft. Overhangs: 0–100 ft. Steer: 3–80° inclusive.
- * Trailer kingpin offset is signed (positive forward), ±100 ft. */
+ * Trailer kingpin offset is signed (positive forward), ±100 ft.
+ * trackWidthFt is the wheel spacing, center to center, from 0.1 ft to the body width.
+ * It defaults to 0.88 of the body width. */
 export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
   readonly id: string;
   readonly name: string;
   readonly widthFt: number;
+  readonly trackWidthFt?: number;
   readonly wheelbaseFt: number;
   readonly frontOverhangFt: number;
   readonly rearOverhangFt: number;
@@ -14834,6 +14886,7 @@ export interface CivilDesignVehicleSpec extends CivilSweptPathLimits {
     readonly frontOverhangFt: number;
     readonly rearOverhangFt: number;
     readonly widthFt: number;
+    readonly trackWidthFt?: number;
   };
 }
 export interface CivilSweptPathSpec {
@@ -15862,6 +15915,24 @@ export interface BidPackageSplit {
   readonly measuredElements: number; readonly spacesLeftOut: number;
 }
 export interface BidPackagesBlock { readonly template: string; readonly options: Readonly<Record<string, string>> }
+export interface GateSummary {
+  readonly id: string; readonly stageId: string; readonly label: string; readonly purpose: string; readonly lineageId: string;
+  readonly revision: number; readonly frozenBy: string; readonly frozenAt: string; readonly digest: string; readonly intact: boolean; readonly quantityLines: number;
+}
+export interface GateLineChange {
+  readonly group: string; readonly label: string; readonly measure: string; readonly unit: string;
+  readonly before: number; readonly after: number; readonly delta: number;
+  readonly byBasis: readonly { readonly basis: string; readonly before: number; readonly after: number }[];
+}
+export interface GateCostChange { readonly basis: string; readonly currency: string; readonly before: number | null; readonly after: number | null }
+export interface GateRecordComparison {
+  readonly from: GateSummary; readonly to: GateSummary; readonly sameLineage: boolean;
+  readonly lines: readonly GateLineChange[]; readonly cost: readonly GateCostChange[]; readonly unpriced?: readonly string[];
+}
+export interface GatePriceSpec { readonly sourceId: string; readonly reader: ReaderParty; readonly sources?: ReaderCostSources }
+export interface CompareGatesSpec { readonly from: string; readonly to: string; readonly price?: GatePriceSpec }
+export interface GateComparisonBlockSpec { readonly from: string; readonly to: string }
+export interface GateComparisonBlock { readonly template: string; readonly options: Readonly<Record<string, string>> }
 export interface VersionDeltaSpec { readonly from?: string; readonly to?: string }
 export interface VersionDelta {
   readonly fromVersion: string; readonly toVersion: string; readonly fromName: string; readonly toName: string;
@@ -16063,6 +16134,31 @@ export interface CoordinationTraceWithFindings extends ElementCoordinationTrace 
   readonly unreadableDecisions: number;
   /** Why the findings are empty: the script read part of the model. */
   readonly findingsNotRead?: string;
+}
+/** documents.addSubmittal: what a submittal or one of its items is offered for. */
+export interface SubmittalBasisSpec { readonly elementIds?: readonly string[]; readonly typeIds?: readonly string[]; readonly requirementRefs?: readonly string[]; }
+/** documents.submittalCoverage scope: what should be submitted (#2303). Any mix; at least one list. Categories and classes read an element with a type by its type. A requirement is met only by a submittal naming the key itself. */
+export interface SubmittalCoverageScope { readonly typeIds?: readonly string[]; readonly elementIds?: readonly string[]; readonly categories?: readonly string[]; readonly classes?: readonly string[]; readonly requirementRefs?: readonly string[]; }
+export type SubmittalCoverageRef = { readonly typeId: string } | { readonly elementId: string } | { readonly requirementRef: string };
+/** One current submittal item naming an in-scope entry. itemId is absent when the submittal as a whole names it. */
+export interface SubmittalCoverageNaming { readonly submittalId: string; readonly title: string; readonly revision: string; readonly itemId?: string; readonly label: string; readonly state: string; readonly via: "type" | "element" | "requirement"; }
+/** One in-scope type, element or requirement. covered: named by a current submittal, only by an approved substitution, or null. approved: a naming item is approved (as noted), or a substitution names it. */
+export interface SubmittalCoverageEntry { readonly ref: SubmittalCoverageRef; readonly label: string; readonly elementIds: readonly string[]; readonly covered: "submittal" | "divergence" | null; readonly submittals: readonly SubmittalCoverageNaming[]; readonly divergenceIds: readonly string[]; readonly approved: boolean; }
+/** A submittal (no itemId) or item naming ids the model doesn't have, or nothing in scope. */
+export interface SubmittalNotInDesign { readonly submittalId: string; readonly revision: string; readonly itemId?: string; readonly label: string; readonly names: SubmittalBasisSpec; readonly missing: readonly string[]; readonly why: "not_in_model" | "not_in_scope"; readonly words: string; }
+export interface SubmittalNotReviewed { readonly submittalId: string; readonly title: string; readonly revision: string; readonly itemId: string; readonly label: string; readonly state: string; }
+/** Sent back (revise and resubmit, rejected) on one revision; no later revision of the chain has an item for the same design basis. */
+export interface SubmittalDroppedItem { readonly submittalId: string; readonly fromRevision: string; readonly itemId: string; readonly label: string; readonly lastState: string; readonly laterSubmittalIds: readonly string[]; readonly toRevision: string; readonly names: SubmittalBasisSpec; }
+/** A sent-back item matched on a later revision by a shared type or requirement only: a person checks the mapping. */
+export interface SubmittalResubmittalToCheck { readonly submittalId: string; readonly fromRevision: string; readonly itemId: string; readonly laterSubmittalId: string; readonly toRevision: string; readonly laterItemId: string; readonly matchedBy: "type" | "requirement"; }
+/** documents.submittalCoverage: which in-scope products and requirements have a submittal, and which items are open, out of the design or dropped. Reads only. */
+export interface SubmittalCoverage {
+  readonly totals: { readonly inScope: number; readonly submitted: number; readonly approved: number; readonly open: number; readonly notSubmitted: number };
+  readonly entries: readonly SubmittalCoverageEntry[]; readonly notSubmitted: readonly SubmittalCoverageEntry[];
+  readonly notInDesign: readonly SubmittalNotInDesign[]; readonly notReviewed: readonly SubmittalNotReviewed[];
+  readonly droppedOnResubmittal: readonly SubmittalDroppedItem[]; readonly resubmittalsToCheck: readonly SubmittalResubmittalToCheck[];
+  /** Submittals a later revision supersedes (a supersedes link). Their items count only while no later revision resends them. */
+  readonly supersededIds: readonly string[]; readonly scopeNotInModel: readonly string[];
 }
 /** A question or determination a finding links to: \`cited\` in its decision's reason, \`linked\` by a typed link, or a determination that \`answers\` a cited question. */
 export interface FindingRecordLink { readonly kind: "question" | "determination"; readonly id: string; readonly label: string; readonly status: string; readonly how: "cited" | "linked" | "answers"; }
