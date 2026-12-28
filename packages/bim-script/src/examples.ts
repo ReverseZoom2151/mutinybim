@@ -963,6 +963,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["installed", "install status", "progress", "4d", "construction stage", "late", "percent complete", "inspected", "site", "live block"],
   },
   {
+    name: "install-status-filter",
+    title: "Installed-status view filter: the classes the editor colours by",
+    builds: "Draws four walls, puts three in a construction stage due done by 2027-01-29, records one installed and inspected and the fourth (in no stage) installed, then reads schedule.installStatusFilter on 2027-01-31: one inspected, one installed, two late. The editor's Colour by installed status colours the same classes. Places the key on a new sheet as a live block.",
+    topics: ["installed", "install status", "view filter", "colour by status", "color by status", "late", "4d", "site", "legend"],
+  },
+  {
     name: "install-sheet",
     title: "Install sheet for one assembly",
     builds: "Places a rooftop unit on its curb with a supply duct, a disconnect and a condensate trap, writes three install steps (each naming its elements and an instruction), reads them with documents.installSequence (each step's parts list; the trap is reported as in no step) and puts them on a new sheet M-731 with documents.installSheet: a live block and one isometric per step.",

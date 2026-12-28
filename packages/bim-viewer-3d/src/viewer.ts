@@ -139,6 +139,7 @@ import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, ke
 import { CropCaps } from "./crop-caps";
 import { facingRay, SurfacePicker, toSurfaceHit, type SceneSurfaceHit, type SurfaceHit, type SurfaceQuery } from "./surface-pick";
 import { SeeThrough } from "./see-through";
+import { ElementTints, type ElementTint } from "./element-tints";
 import { solidRotation } from "./solid-pose";
 import { nativeHiddenByLinked } from "./hover-occlusion";
 import { uniquePlanPicks } from "./overlap-picks";
@@ -824,6 +825,9 @@ export class ModelViewer3D {
   private readonly proposedGoesRoot = new THREE.Group();
   private readonly proposedComesRoot = new THREE.Group();
   private readonly redlineBefore: SeeThrough;
+  /** "Colour by" view filters (installed status): colours laid over elements, never picked. */
+  private readonly tintRoot = new THREE.Group();
+  private readonly tints: ElementTints;
   private readonly redlineAfter: SeeThrough;
   private readonly proposedGoes: SeeThrough;
   private readonly proposedComes: SeeThrough;
@@ -953,6 +957,7 @@ export class ModelViewer3D {
     this.elevations = options.elevations ?? DEFAULT_ELEVATIONS;
     this.palette = new ViewerPalette(options.colors);
     const redraw = () => this.requestRedraw();
+    this.tints = new ElementTints(this.tintRoot, redraw);
     this.redlineBefore = new SeeThrough(this.redlineBeforeRoot, this.palette.redlineBefore, this.palette.redlineBeforeFill, 20, redraw);
     this.redlineAfter = new SeeThrough(this.redlineAfterRoot, this.palette.redlineAfter, this.palette.redlineAfterFill, 21, redraw);
     this.proposedGoes = new SeeThrough(this.proposedGoesRoot, this.palette.redlineBefore, this.palette.redlineBeforeFill, 20, redraw);
@@ -1109,7 +1114,7 @@ export class ModelViewer3D {
     // The scene and the model's drawings stay where they are put, so a frame doesn't work out thousands of places again.
     this.scene.matrixAutoUpdate = this.nativeRoot.matrixAutoUpdate = false;
     this.visualAssetRoot.name = "visual-asset-root";
-    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.tufts.group, this.nearFiles.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.walkPlay.root, this.avatars.group, this.marks.group, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.proposedGoesRoot, this.proposedComesRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.referencePickRoot, this.originAxes, this.origin);
+    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.tufts.group, this.nearFiles.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.walkPlay.root, this.avatars.group, this.marks.group, this.travelGhostRoot, this.tintRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.proposedGoesRoot, this.proposedComesRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.referencePickRoot, this.originAxes, this.origin);
 
     const { width, height } = this.size();
     this.perspective = new THREE.PerspectiveCamera(45, width / height, CLOSEST_NEAR_M, 3000);
@@ -2015,6 +2020,7 @@ export class ModelViewer3D {
     const provisional = new Set<ElementId>();
     for (const [id, el] of elementEntries(view.elements)) if (accepted.elements[id] !== el) provisional.add(el.id);
     const tones = this.resolveDisplay(view);
+    this.tints.redraw(this.tintSolidsOf);
     this.lightingController?.coverAgain();
     const skip = (s: Solid) => this.hiddenGroups.has(s.group) || this.hiddenElements.has(s.elementId);
     // All of it, also what the scene gets later: a floor is as dark under a table that isn't made yet.
@@ -2473,6 +2479,24 @@ export class ModelViewer3D {
     this.invalidateShadows();
   }
 
+
+  /**
+   * Lay a colour over each set of elements: a "colour by" view filter, such
+   * as colouring by installed status. The model's own look is untouched and
+   * comes back exactly when cleared (null). Hidden elements stay hidden, and
+   * the colours follow edits. Colours are `#rrggbb`, from the host's theme.
+   */
+  setElementTints(tints: readonly ElementTint[] | null): void {
+    this.tints.set(tints, this.tintSolidsOf);
+  }
+
+  /** Element ids tinted, per colour, once drawn. */
+  tintedElements(): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+    return this.tints.drawn();
+  }
+
+  private readonly tintSolidsOf = (id: string): readonly Solid[] =>
+    this.hiddenElements.has(id) ? [] : (this.solidsById.get(id) ?? []).filter((s) => !this.hiddenGroups.has(s.group));
 
   /** Draw historical outlines & translucent ghosts outside live batches, picking, extents and placement previews. */
   setRedlineComparison(sides: { readonly before: readonly Solid[]; readonly after: readonly Solid[] } | null): void {
@@ -6813,6 +6837,7 @@ export class ModelViewer3D {
   }
 
   dispose() {
+    this.tints.dispose();
     if (this.planFootprintsIdle) {
       if (this.planFootprintsIdle.idle) window.cancelIdleCallback(this.planFootprintsIdle.id);
       else window.clearTimeout(this.planFootprintsIdle.id);

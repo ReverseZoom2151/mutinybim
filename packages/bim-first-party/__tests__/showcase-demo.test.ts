@@ -1871,6 +1871,7 @@ describe("createShowcaseDemoModel", () => {
       "G-982",
       "G-985",
       "G-986",
+      "G-987",
       "G-988",
       "G-990",
       "G-995",
@@ -2905,6 +2906,10 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["Starter metrics, 4 of 5 computed", "Slab plan area", "Open questions", "NOT AVAILABLE", "Values digest sha512:"]) {
           expect(printed).toContain(text);
         }
+      } else if (sh.number === "G-987") {
+        // One live block: the installed-status filter's key (showcase-install-progress.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("KEY");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-988") {
         // One live block: installed progress against the 4D plan (showcase-install-progress.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);

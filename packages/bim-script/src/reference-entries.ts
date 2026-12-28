@@ -230,6 +230,20 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
     example: kitExampleSource("install-progress"),
   },
   {
+    name: "schedule.installStatusFilter",
+    summary: "The installed-status view filter on a day (on, YYYY-MM-DD; never the clock): the classes the editor colours the live model by, in legend order (inspected, installed, late, not_started, unreadable), each with its element ids. Only elements in a construction stage or with an installed record are classed; the rest keep their own look. late: the stage's planned finish has passed by the day (finish day included) with no install counted. A step recorded after the day doesn't count yet. A record it can't read is its own class, named in problems. Needs reads: { all: true }.",
+    signature: "installStatusFilter(ctx: ScriptContext, options: { on: string }): InstallStatusFilter",
+    topics: ["installed", "install status", "view filter", "colour by status", "color by status", "4d", "late", "site", "progress", "legend"],
+    example: kitExampleSource("install-status-filter"),
+  },
+  {
+    name: "schedule.installStatusKeyBlock",
+    summary: "A live key for the installed-status filter on a sheet: pass template and options to documents.placeCalcBlock. It prints each class (inspected, installed, late, not installed yet, record can't be read) with its element count on the day, and the late and unreadable ones by id. Paper stays black on white: classes are named, never coloured. It stores only the day and reads the model on every draw, so a status edit or its undo reprints it.",
+    signature: "installStatusKeyBlock(options: { on: string }): ProgressBlock",
+    topics: ["installed", "install status", "key", "legend", "live block", "calc block", "sheet", "colour by status"],
+    example: kitExampleSource("install-status-filter"),
+  },
+  {
     name: "schedule.progressBlock",
     summary: "A live installed-progress block for a sheet: pass template and options to documents.placeCalcBlock. It stores only the day (and stages, disagreeOver when given) and reads the stages and records again on every draw, so a status edit or its undo reprints it. Same table as schedule.progress.",
     signature: "progressBlock(options: ScheduleProgressOptions): ProgressBlock",
