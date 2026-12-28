@@ -38,6 +38,7 @@ import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { hostedGuestLink } from './guest-links'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 import { hostedReviewPreferences } from './review-preferences'
+import { hostedHrefFor } from './saved-version-links'
 
 interface PageData {
   readonly modelId: string
@@ -150,6 +151,7 @@ const host = {
     ...(!data.mergeReviews ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
+  links: { hrefFor: hostedHrefFor(localHost.links.hrefFor, data.modelId, data.access) },
   preferences: hostedReviewPreferences(localHost.preferences, {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
   }),
