@@ -2,6 +2,7 @@
 import { SaxesParser } from "saxes";
 import { isIfcGuid } from "./guid";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "./read";
+import { isRootedEntity } from "./schema-ifc4x3-rooted";
 
 /**
  * Check IFC STEP text against a buildingSMART IDS 1.0 document, for the rule shapes this reader supports (#408, #2146).
@@ -315,7 +316,8 @@ function evaluate(step: StepFile, rule: IdsRule, limit: number): IfcIdsCheck {
     const propertyOf = rule.facet === "property" ? propertyIndex(step) : undefined;
     for (const entity of step.entities.values()) {
       const guid = entity.args[0];
-      if (guid?.kind === "string" && isIfcGuid(guid.value)) {
+      // Only IfcRoot entities carry a GlobalId. A material or person whose first string looks like one is not a duplicate.
+      if (isRootedEntity(entity.type) && guid?.kind === "string" && isIfcGuid(guid.value)) {
         if (idsSeen.has(guid.value)) duplicates.add(guid.value);
         idsSeen.add(guid.value);
       }

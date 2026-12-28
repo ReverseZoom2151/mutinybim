@@ -88,6 +88,17 @@ it("distinguishes a missing Name from an unreadable or ambiguous STEP record", (
   expect(check(encode(text.replace("FILE_SCHEMA(('IFC4X3_ADD2'))", "FILE_SCHEMA(('IFC4'))")))).toMatchObject({ status: "not-checked", code: "unsupported-ifc" });
 });
 
+it("counts a repeated GlobalId only on entities that carry one", () => {
+  const issued = issueSyntheticIfc(["Entrée & Est"]);
+  const globalId = issued.report.globalIds["door-0"];
+  if (!globalId) throw new Error("expected the door's GlobalId");
+  const add = (record: string) => encode(issued.text.replace(/^(#\d+=IFCDOOR\(.*;)$/m, (door) => `${door}\n${record}`));
+  // IfcMaterial starts with its Name, not a GlobalId, so a material named like the door is not a second door id.
+  expect(check(add(`#99910=IFCMATERIAL('${globalId}',$,$);`))).toMatchObject({ status: "pass", checked: 1, failed: 0 });
+  // A property set is an IfcRoot entity: the same GlobalId there makes the door ambiguous.
+  expect(check(add(`#99911=IFCPROPERTYSET('${globalId}',$,'Pset_Other',$,());`))).toMatchObject({ status: "not-checked", code: "unreadable-ifc", reason: expect.stringContaining("GlobalId") });
+});
+
 it("refuses a second exchange or a repeated schema even when the matching door and both file pins are valid", () => {
   const { text } = issueSyntheticIfc(["Entrée & Est"]);
   const other = issueSyntheticIfc(["Wrong name"]).text;
