@@ -1,4 +1,4 @@
-import { checkRuleOverridesSchema, linkedServiceKind, type LinkedStraightBody, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { CHECK_STAGES, checkRuleOverridesSchema, linkedServiceKind, type CheckRuleStageFloors, type CheckStage, type LinkedStraightBody, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { Aabb, Convex, P3 } from "./geometry/convex";
 import { RULESETS } from "./rulesets";
@@ -86,13 +86,18 @@ export const lintConfigSchema = z
     snapshot: z.enum(SNAPSHOT_MODES).default("off"),
     disabled_rules: z.array(z.string().min(1).max(60)).max(40).default([]),
     rule_overrides: checkRuleOverridesSchema.optional(),
+    /** The stage this check runs at ("author", "review", "issue"): each rule's stored floor for it applies. Absent: no floor. */
+    stage: z.enum(CHECK_STAGES).optional(),
   })
   .strict();
+export type { CheckRuleStageFloors, CheckStage };
+export { CHECK_STAGES };
 /** One rule's setting in a session's settings: the same shape the model stores (`checkRuleOverrideSchema`), read-only. */
 export interface LintRuleOverride {
   readonly enabled?: boolean;
   readonly severity?: Severity;
   readonly params?: Readonly<Record<string, number | string | boolean | readonly string[]>>;
+  readonly stages?: CheckRuleStageFloors;
   readonly note?: string;
 }
 export type LintConfig = Omit<z.infer<typeof lintConfigSchema>, "rule_overrides"> & { readonly rule_overrides?: Readonly<Record<string, LintRuleOverride>> };

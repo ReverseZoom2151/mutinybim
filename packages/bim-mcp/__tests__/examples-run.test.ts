@@ -3341,6 +3341,15 @@ export default defineScript({
     expect(after?.findings[0]).toMatch(/^clearance-intrusion: .* into AIR-1's outdoor air hood \(3'-0" front\)$/);
   }, 120_000);
 
+  it("check-rule-stages raises label collisions to an error only at issue, and refuses a project asking for less (#2387)", async () => {
+    const { report, model } = await run("check-rule-stages");
+    expect(report?.find((r) => r.label === "Label collisions by stage")?.value).toEqual({ none: ["warning"], author: ["warning"], review: ["warning"], issue: ["error"] });
+    expect(report?.find((r) => r.label === "A project asking for less at issue")?.value).toMatch(/the firm's floor for labels-collide-on-sheet at issue is "error"; a project can raise it but not lower it to "warning"/);
+    expect(report?.find((r) => r.label === "The rule at issue")?.value).toEqual({ id: "labels-collide-on-sheet", defaultSeverity: "warning", severity: "error", stages: { review: "warning", issue: "error" }, setBy: ["firm"] });
+    const firm = ofKind(model, "service_catalog").find((e) => e.id === "etype:lint:FIRM");
+    expect(field(firm, "entry")).toEqual({ type: "lint_settings", name: "Firm", note: "Sample firm standard", rules: { "labels-collide-on-sheet": { stages: { review: "warning", issue: "error" } } } });
+  }, 120_000);
+
   it("design-risk-report puts each clash and open question once in its room, else its level, and hatches the plan by density (#2282)", async () => {
     const { report, model } = await run("design-risk-report");
     const risk = report?.find((r) => r.label === "Where findings cluster")?.value as { totals: Record<string, number>; buckets: { roomNumber?: string; levelName: string; total: number; area: number | null; counts: Record<string, number>; density: Record<string, number> | null }[]; unlocated: { total: number } };

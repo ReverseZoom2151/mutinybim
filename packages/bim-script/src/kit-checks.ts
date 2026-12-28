@@ -17,7 +17,7 @@ import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
-import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, CHECK_STAGES, type CheckRuleStageFloors, type CheckStage, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -322,6 +322,12 @@ export interface ClashCheckSpec {
    * A rule or parameter that doesn't exist, or a value of the wrong type or out of range, is refused.
    */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  /**
+   * The stage this check runs at: "author" (while people model), "review" or "issue" (before a sheet is issued).
+   * Each rule's stored floor for that stage applies (`checks.configureRules` with `stages`): a finding is at least
+   * that serious, and says so in `severityFrom` and `setBy`. Absent: no floor, every rule as its settings say.
+   */
+  readonly stage?: CheckStage;
 }
 
 /** `checks.doorClearance`: which doors' clear floor to check, and how deep the landing is. */
@@ -382,6 +388,7 @@ export interface RawClashReportOptions {
   readonly skipRules?: readonly string[];
   readonly onlyRules?: readonly string[];
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
+  readonly stage?: CheckStage;
 }
 
 /** One check rule as `checks.rules` lists it: what it is, what it ships with, and what is in force on this model. */
@@ -413,6 +420,10 @@ export interface CheckRuleInfo {
   readonly parameters: readonly RuleParamEntry[];
   /** Where the limits it checks against are set when they are not its own parameters (another rule's settings, a script read), in plain words. */
   readonly limits?: string;
+  /** Severity floors by stage, the firm's and the project's together (the stricter wins). Present when either sets one. */
+  readonly stages?: CheckRuleStageFloors;
+  /** With `stage` asked: the floor that raised `severity` at that stage. Absent when the floor didn't raise it. */
+  readonly stageFloor?: Severity;
 }
 
 export interface CheckRulesSpec {
@@ -426,6 +437,8 @@ export interface CheckRulesSpec {
   readonly ids?: readonly string[];
   /** Only rules the model's stored settings change. */
   readonly changedOnly?: boolean;
+  /** Work out `severity` at this stage ("author", "review", "issue"), with each rule's stored floor for it. */
+  readonly stage?: CheckStage;
 }
 
 export interface CompactClashFinding {
@@ -534,7 +547,7 @@ function rulesetsByRule(): ReadonlyMap<string, readonly Ruleset[]> {
 export function listCheckRules(model: Pick<ModelState, "elements">, spec: CheckRulesSpec = {}): readonly CheckRuleInfo[] {
   const words = (spec.search ?? "").toLowerCase().split(/\s+/).filter((w) => w.length > 0);
   const sets = rulesetsByRule();
-  const session = readLintConfig({ ruleset: spec.ruleset ?? "default" });
+  const session = readLintConfig({ ruleset: spec.ruleset ?? "default", ...(spec.stage !== undefined ? { stage: checkStageOf(spec.stage, "checks.rules") } : {}) });
   const builtin = new Set(ALL_RULES.map((r) => r.id));
   const sources = ruleSettingSources(model, session);
   const only = spec.ids && spec.ids.length > 0 ? new Set(spec.ids) : null;
@@ -565,6 +578,8 @@ export function listCheckRules(model: Pick<ModelState, "elements">, spec: CheckR
       setBy: e.setBy ?? [],
       parameters: e.parameters,
       ...(e.limits ? { limits: e.limits } : {}),
+      ...(e.stages ? { stages: e.stages } : {}),
+      ...(e.stageFloor ? { stageFloor: e.stageFloor } : {}),
     });
   }
   return out;
@@ -796,6 +811,7 @@ function* scopedClashSteps(
     ...(options.structureClearanceIn !== undefined ? { structure_clearance_in: options.structureClearanceIn } : {}),
     ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}),
     ...(options.ruleParams ? { rule_overrides: sessionRuleParams(options.ruleParams) } : {}),
+    ...(options.stage !== undefined ? { stage: checkStageOf(options.stage, "checks.clashes") } : {}),
   });
   const rules = allowedRules(options.types);
   const idSet = ids?.length ? new Set(ids) : null;
@@ -1271,7 +1287,14 @@ function toRawOptions(spec: ClashReportSpec): RawClashReportOptions {
     ...(spec.skipRules ? { skipRules: spec.skipRules } : {}),
     ...(spec.onlyRules ? { onlyRules: spec.onlyRules } : {}),
     ...(spec.ruleParams ? { ruleParams: spec.ruleParams } : {}),
+    ...(spec.stage !== undefined ? { stage: checkStageOf(spec.stage, "checks.clashes") } : {}),
   };
+}
+
+/** A stage as a check takes it, or a refusal that lists the stages. */
+function checkStageOf(stage: unknown, helper: string): CheckStage {
+  if ((CHECK_STAGES as readonly unknown[]).includes(stage)) return stage as CheckStage;
+  throw new ScriptBuildError(`${helper}: stage is ${CHECK_STAGES.map((s) => `"${s}"`).join(", ")}; ${JSON.stringify(stage)} isn't one.`);
 }
 
 export type ElementSnapshotMap = Readonly<Record<string, BimElement | null | undefined>>;
@@ -1594,7 +1617,7 @@ export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
 const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]>>({
   types: true, minSeverity: true, scope: true, level: true, ids: true, involving: true,
   idPrefix: true, includeLinked: true, tolerance: true, softClearance: true, structureClearance: true,
-  skipRules: true, onlyRules: true, ruleParams: true,
+  skipRules: true, onlyRules: true, ruleParams: true, stage: true,
 });
 const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true, changes: true });
 const RISK_CHANGE_OPTIONS = knownOptionKeys<Omit<RiskChangeInput, "completeRead">>({ label: true, elementIds: true, changedCount: true });

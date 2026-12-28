@@ -1,5 +1,5 @@
-import { MAX_CHECK_RULE_OVERRIDES, isReadonlyArray, lintSettingsElementId, lintSettingsEntrySchema, storedCheckRuleOverrides, type BimElement, type LintSettingsEntry, type LintSettingsLayer } from "@permitzip/bim-kernel";
-import type { LintConfig, Severity } from "./types";
+import { CHECK_STAGES, MAX_CHECK_RULE_OVERRIDES, isReadonlyArray, lintSettingsElementId, lintSettingsEntrySchema, storedCheckRuleOverrides, type BimElement, type LintSettingsEntry, type LintSettingsLayer } from "@permitzip/bim-kernel";
+import type { CheckRuleStageFloors, CheckStage, LintConfig, Severity } from "./types";
 import { citesCodeClause, inspectLintRules, mergeRuleOverrides, ruleOverrideProblems, severityLowered, type RuleDef, type RuleOverride, type RuleOverrideMap, type RuleParamValue, type RuleSettingSource } from "./rules/registry";
 
 /**
@@ -20,6 +20,11 @@ import { citesCodeClause, inspectLintRules, mergeRuleOverrides, ruleOverrideProb
  * off. It never adds a rule to a ruleset that doesn't include it: stored
  * `enabled: true` reads as "as the ruleset says". Only a session's own
  * `enabled: true` forces a rule to run.
+ *
+ * A rule's `stages` are severity floors for a check run at a named stage
+ * ("author", "review", "issue"). Floors from every layer add up and the
+ * stricter wins, so a project can raise the firm's floor but never lower it;
+ * the planner refuses, in words, a project floor below the firm's.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -89,6 +94,8 @@ export interface RuleSettingPatch {
   readonly enabled?: boolean | null;
   readonly severity?: Severity | null;
   readonly params?: Readonly<Record<string, RuleParamValue | null>>;
+  /** Severity floors by stage ("author", "review", "issue"); `null` removes this layer's floor for that stage, or all of them. */
+  readonly stages?: Readonly<Partial<Record<CheckStage, Severity | null>>> | null;
   /**
    * Why the rule departs from how it ships: the approval, variance or standard.
    * Required when a rule whose title cites a code clause is turned off or made
@@ -125,12 +132,53 @@ const noteTooLong = (value: string | null | undefined): boolean =>
   typeof value === "string" && !lintSettingsEntrySchema.shape.note.safeParse(value).success;
 const SEVERITIES: ReadonlySet<string> = new Set(["error", "warning", "info"]);
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const STAGES: ReadonlySet<string> = new Set(CHECK_STAGES);
+const RANK: Readonly<Record<Severity, number>> = { error: 2, warning: 1, info: 0 };
+
+/** Why `stages` can't be stored for `ruleId`, in words; null when it can. */
+function stagesProblem(ruleId: string, stages: unknown): string | null {
+  if (stages === null || stages === undefined) return null;
+  if (!isSettingsMap(stages)) return `${ruleId} stages is an object such as { review: "warning", issue: "error" }, or null`;
+  for (const [stage, floor] of Object.entries(stages as Record<string, unknown>)) {
+    if (!STAGES.has(stage)) return `${ruleId} has no stage "${stage}" (use ${CHECK_STAGES.join(", ")})`;
+    if (floor !== null && floor !== undefined && !SEVERITIES.has(floor as string)) return `${ruleId} floor at ${stage} is "error", "warning", "info" or null; "${String(floor)}" was given`;
+  }
+  return null;
+}
+
+/**
+ * Why a project setting would weaken what the firm set on the same rule: a
+ * floor below the firm's at some stage, or the rule turned off while the
+ * firm keeps floors on it. Null when it doesn't.
+ */
+function weakensFirm(ruleId: string, firm: { readonly stages?: CheckRuleStageFloors } | undefined, project: { readonly enabled?: boolean; readonly stages?: CheckRuleStageFloors }): string | null {
+  const floors = firm?.stages;
+  if (!floors) return null;
+  const set = CHECK_STAGES.filter((stage) => floors[stage] !== undefined);
+  if (set.length === 0) return null;
+  if (project.enabled === false) {
+    return `the firm keeps a severity floor on ${ruleId} (${set.map((stage) => `${stage}: ${floors[stage]}`).join(", ")}); a project can't turn it off`;
+  }
+  for (const stage of set) {
+    const firmFloor = floors[stage] as Severity;
+    const own = project.stages?.[stage];
+    if (own !== undefined && RANK[own] < RANK[firmFloor]) {
+      return `the firm's floor for ${ruleId} at ${stage} is "${firmFloor}"; a project can raise it but not lower it to "${own}"`;
+    }
+  }
+  return null;
+}
 
 function patched(prior: RuleOverride | undefined, patch: RuleSettingPatch): RuleOverride | undefined {
   const params: Record<string, RuleParamValue> = { ...(prior?.params ?? {}) };
   for (const [name, value] of Object.entries(patch.params ?? {})) {
     if (value === null) delete params[name];
     else params[name] = value;
+  }
+  const stages: { -readonly [K in CheckStage]?: Severity } = patch.stages === null ? {} : { ...(prior?.stages ?? {}) };
+  for (const [stage, floor] of Object.entries(patch.stages ?? {}) as [CheckStage, Severity | null | undefined][]) {
+    if (floor === null) delete stages[stage];
+    else if (floor !== undefined) stages[stage] = floor;
   }
   const enabled = patch.enabled === null ? undefined : (patch.enabled ?? prior?.enabled);
   const severity = patch.severity === null ? undefined : (patch.severity ?? prior?.severity);
@@ -142,6 +190,7 @@ function patched(prior: RuleOverride | undefined, patch: RuleSettingPatch): Rule
     ...(enabled !== undefined ? { enabled } : {}),
     ...(severity !== undefined ? { severity } : {}),
     ...(Object.keys(params).length > 0 ? { params } : {}),
+    ...(Object.keys(stages).length > 0 ? { stages } : {}),
   };
   // A note alone sets nothing.
   if (Object.keys(next).length > 0 && note) return { ...next, note };
@@ -179,8 +228,10 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
       continue;
     }
     if (!isSettingsMap(patch)) return { ok: false, problem: `${ruleId} takes { enabled?, severity?, params?, note? } or null` };
-    const unknown = Object.keys(patch).find((key) => key !== "enabled" && key !== "severity" && key !== "params" && key !== "note");
-    if (unknown !== undefined) return { ok: false, problem: `${ruleId} has no setting "${unknown}" (use enabled, severity, params or note)` };
+    const unknown = Object.keys(patch).find((key) => key !== "enabled" && key !== "severity" && key !== "params" && key !== "stages" && key !== "note");
+    if (unknown !== undefined) return { ok: false, problem: `${ruleId} has no setting "${unknown}" (use enabled, severity, params, stages or note)` };
+    const badStages = stagesProblem(ruleId, patch.stages);
+    if (badStages) return { ok: false, problem: badStages };
     if (patch.note !== undefined && patch.note !== null && typeof patch.note !== "string") return { ok: false, problem: `${ruleId} note must be text` };
     if (noteTooLong(patch.note)) return { ok: false, problem: `${ruleId} note can have at most 240 characters` };
     if (patch.params !== undefined && !isSettingsMap(patch.params)) return { ok: false, problem: `${ruleId} params must be an object keyed by parameter name` };
@@ -195,6 +246,8 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
       delete next[ruleId];
       continue;
     }
+    const weaker = change.layer === "Project" ? weakensFirm(ruleId, storedCheckRuleOverrides(model.elements, "Firm")[ruleId], merged) : null;
+    if (weaker) return { ok: false, problem: weaker };
     const departs = merged.enabled === false || severityLowered(rule.severity, merged.severity);
     if (departs && !merged.note && citesCodeClause(rule.title)) {
       return {
@@ -216,6 +269,7 @@ export function planRuleSettings(model: { readonly elements: Elements }, rules: 
       ...(override.enabled !== undefined ? { enabled: override.enabled } : {}),
       ...(override.severity !== undefined ? { severity: override.severity } : {}),
       ...(override.params ? { params: Object.fromEntries(Object.entries(override.params).map(([k, v]) => [k, isReadonlyArray(v) ? [...v] : v])) } : {}),
+      ...(override.stages ? { stages: { ...override.stages } } : {}),
       ...(override.note ? { note: override.note } : {}),
     };
   }
@@ -277,8 +331,8 @@ export function rulesTurnedOff(model: { readonly elements: Elements }, config: L
   return out;
 }
 
-/** True when `source` sets a severity on `ruleId` (a layer that only sets parameters didn't change a finding's severity). */
-export function severitySetBy(source: RuleSettingSource, ruleId: string, model: { readonly elements: Elements }, config: Pick<LintConfig, "rule_overrides">): boolean {
-  if (source === "session") return config.rule_overrides?.[ruleId]?.severity !== undefined;
-  return storedRuleOverrides(model)[source][ruleId]?.severity !== undefined;
+/** True when `source` sets a severity on `ruleId`, or a floor for the stage the check runs at (a layer that only sets parameters didn't change a finding's severity). */
+export function severitySetBy(source: RuleSettingSource, ruleId: string, model: { readonly elements: Elements }, config: Pick<LintConfig, "rule_overrides" | "stage">): boolean {
+  const setting = source === "session" ? config.rule_overrides?.[ruleId] : storedRuleOverrides(model)[source][ruleId];
+  return setting?.severity !== undefined || (config.stage !== undefined && setting?.stages?.[config.stage] !== undefined);
 }

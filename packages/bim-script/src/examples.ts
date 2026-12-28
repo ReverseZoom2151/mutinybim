@@ -703,6 +703,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
   },
   {
+    name: "check-rule-stages",
+    title: "Check rule severity by stage",
+    builds: "Two rooms whose labels print on the same spot, then a firm setting that makes that check a warning at review and an error at issue. Checks the sample sheet with no stage and at each stage, and shows a project asking for less at issue being refused.",
+    topics: ["lint", "checks", "rule settings", "stage", "stages", "severity floor", "review stage", "issue stage", "author stage", "firm standard", "project can't lower firm", "configure rules"],
+  },
+  {
     name: "asset-generation",
     title: "One design basis for two different assets",
     builds: "A synthetic growing hall and transfer depot from one generator. Verify grids, elevations, grades, cross sections and reference-only omissions before authoring model geometry.",

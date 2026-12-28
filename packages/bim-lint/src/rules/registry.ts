@@ -1,7 +1,7 @@
 import { recordsOfKinds, sha384Digest, type BimElement, type Component, type ADDON_HOSTED_ELEMENT_KINDS, type ElementKind, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { Aabb, PairMeasure } from "../geometry/convex";
-import { isKnownRulePack, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
+import { CHECK_STAGES, isKnownRulePack, type CheckRuleStageFloors, type CheckStage, type ConstructabilityCategory, type Finding, type LintConfig, type LinkedGap, type LinkedModelIndex, type LinkedRef, type RulePack, type Ruleset, type Severity } from "../types";
 import type { BodyRecord, IndexState, Surface } from "../index-state";
 import type { Steps } from "../turns";
 
@@ -310,6 +310,8 @@ export interface RuleOverride {
   readonly enabled?: boolean;
   readonly severity?: Severity;
   readonly params?: Readonly<Record<string, RuleParamValue>>;
+  /** Severity floors for a check run at a named stage; they only raise. */
+  readonly stages?: CheckRuleStageFloors;
   /** Why the rule departs from how it ships. */
   readonly note?: string;
 }
@@ -319,6 +321,8 @@ export type RuleOverrideMap = Readonly<Record<string, RuleOverride>>;
 
 /** Extended configuration view that optionally carries per-rule overrides alongside standard LintConfig fields. */
 export interface ExtensibleRuleConfig extends Pick<LintConfig, "ruleset" | "disabled_rules"> {
+  /** The stage the check runs at: each rule's floor for it applies. */
+  readonly stage?: CheckStage;
   readonly rule_overrides?: RuleOverrideMap;
 }
 
@@ -355,12 +359,37 @@ export interface RuleConfigEntry {
   readonly limits?: string;
   /** The layers that set something on this rule, lowest first. Present when the caller says where settings came from (`inspectLintRules` with layers). */
   readonly setBy?: readonly RuleSettingSource[];
+  /** Severity floors by stage, every layer's together (the stricter wins). Present when a layer sets one. */
+  readonly stages?: CheckRuleStageFloors;
+  /** The floor that raised `severity` at the stage the config names. Present only when it raised it. */
+  readonly stageFloor?: Severity;
 }
 
 /** Whether a rule ships with the built-in kernel or comes from an add-on pack. */
 export function ruleSourceOf(rule: Pick<RuleDef, "id" | "pack">, builtinIds?: ReadonlySet<string>): "kernel" | "addon" {
   if (builtinIds) return builtinIds.has(rule.id) ? "kernel" : "addon";
   return isKnownRulePack(rule.pack) ? "kernel" : "addon";
+}
+
+const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 2, warning: 1, info: 0 };
+
+/** The more serious of two severities; `b` absent keeps `a`. */
+export function moreSerious(a: Severity, b: Severity | undefined): Severity {
+  return b !== undefined && SEVERITY_RANK[b] > SEVERITY_RANK[a] ? b : a;
+}
+
+/** Two layers' stage floors: each stage keeps the stricter. A higher layer adds floors and raises them, never lowers one. */
+export function mergeStageFloors(lower: CheckRuleStageFloors | undefined, higher: CheckRuleStageFloors | undefined): CheckRuleStageFloors | undefined {
+  if (!lower) return higher;
+  if (!higher) return lower;
+  const out: { -readonly [K in CheckStage]?: Severity } = {};
+  for (const stage of CHECK_STAGES) {
+    const a = lower[stage];
+    const b = higher[stage];
+    const floor = a === undefined ? b : moreSerious(a, b);
+    if (floor !== undefined) out[stage] = floor;
+  }
+  return out;
 }
 
 /** Merge layered rule overrides (e.g. firm defaults overridden by project settings) without mutating inputs. */
@@ -375,10 +404,12 @@ export function mergeRuleOverrides(base?: RuleOverrideMap, patch?: RuleOverrideM
       merged[ruleId] = next;
     } else {
       const params = prev.params || next.params ? { ...(prev.params ?? {}), ...(next.params ?? {}) } : undefined;
+      const stages = mergeStageFloors(prev.stages, next.stages);
       merged[ruleId] = {
         ...prev,
         ...next,
         ...(params ? { params } : {}),
+        ...(stages ? { stages } : {}),
       };
     }
   }
@@ -479,7 +510,9 @@ export function resolveRuleConfig(
   const override = config.rule_overrides?.[rule.id];
   const enabled =
     override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(rule.id);
-  const severity = override?.severity ?? rule.severity;
+  const set = override?.severity ?? rule.severity;
+  const floor = config.stage ? override?.stages?.[config.stage] : undefined;
+  const severity = moreSerious(set, floor);
   const params = effectiveRuleParams(rule, override?.params);
   const parameters = Object.entries(rule.params ?? {}).map(([name, def]): RuleParamEntry => {
     const value = params[name] ?? def.default;
@@ -489,6 +522,7 @@ export function resolveRuleConfig(
     override !== undefined &&
     (override.enabled !== undefined ||
       override.severity !== undefined ||
+      (override.stages !== undefined && Object.keys(override.stages).length > 0) ||
       (override.params !== undefined && Object.keys(override.params).length > 0));
   return {
     id: rule.id,
@@ -506,6 +540,8 @@ export function resolveRuleConfig(
     parameters,
     ...(rule.limits ? { limits: rule.limits } : {}),
     ...(setBy && setBy.length > 0 ? { setBy } : {}),
+    ...(override?.stages && Object.keys(override.stages).length > 0 ? { stages: override.stages } : {}),
+    ...(severity !== set ? { stageFloor: severity } : {}),
   };
 }
 
@@ -530,9 +566,12 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
     const enabled = override?.enabled !== undefined ? override.enabled : inRuleset && !off.has(r.id);
     if (!enabled) continue;
     // A rule can escalate a finding above its declared severity. An explicit setting also covers those findings.
-    const severityOverride = override?.severity;
+    // A stage floor only raises: with a setting, the stricter of the two; alone, each finding at least the floor.
+    const floor = config.stage ? override?.stages?.[config.stage] : undefined;
+    const severityOverride = override?.severity !== undefined ? moreSerious(override.severity, floor) : undefined;
+    const raiseTo = severityOverride === undefined && floor !== undefined && floor !== "info" ? floor : undefined;
     const withParams = r.params !== undefined || override?.params !== undefined;
-    if (!severityOverride && !withParams) {
+    if (!severityOverride && !raiseTo && !withParams) {
       out.push(r);
       continue;
     }
@@ -546,6 +585,10 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
           ...ctx,
           ...(params ? { params } : {}),
           ...(severityOverride ? { emit: (f) => ctx.emit({ ...f, severity: severityOverride, ...(f.severity !== severityOverride ? { severityFrom: f.severity } : {}) }) } : {}),
+          ...(raiseTo ? { emit: (f) => {
+            const severity = moreSerious(f.severity, raiseTo);
+            ctx.emit(severity === f.severity ? f : { ...f, severity, severityFrom: f.severity });
+          } } : {}),
         };
         derived.set(ctx, own);
       }
@@ -553,7 +596,7 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
     };
     out.push({
       ...r,
-      ...(severityOverride ? { severity: severityOverride } : {}),
+      ...(severityOverride ? { severity: severityOverride } : raiseTo ? { severity: moreSerious(r.severity, raiseTo) } : {}),
       run: (ctx, el) => r.run(contextFor(ctx), el),
       ...(r.settles ? { settles: (ctx, obstacle, el, measure) => r.settles?.(contextFor(ctx), obstacle, el, measure) ?? false } : {}),
       ...(r.runOnModel ? { runOnModel: (ctx: RuleContext) => r.runOnModel?.(contextFor(ctx)) } : {}),

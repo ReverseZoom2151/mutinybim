@@ -136,11 +136,31 @@ export type CheckRuleSeverity = (typeof CHECK_RULE_SEVERITIES)[number];
 /** A rule parameter as stored: a number, a word, a switch or a short list of words. What each one means is the rule's own declaration. */
 export const checkRuleParamValueSchema = z.union([z.number().finite(), z.string().max(200), z.boolean(), z.array(z.string().max(120)).max(50)]);
 
+/** The stages a check can run at: while people model, when the work is reviewed, and before a sheet is issued. */
+export const CHECK_STAGES = ["author", "review", "issue"] as const;
+export type CheckStage = (typeof CHECK_STAGES)[number];
+
+/**
+ * Severity floors by stage: at that stage a finding of the rule is at least this
+ * serious. A floor only raises: a rule more serious already keeps its own.
+ * A check that names no stage ignores them.
+ */
+export const checkRuleStageFloorsSchema = z
+  .object({
+    author: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    review: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    issue: z.enum(CHECK_RULE_SEVERITIES).optional(),
+  })
+  .strict();
+export type CheckRuleStageFloors = z.infer<typeof checkRuleStageFloorsSchema>;
+
 /** One rule's stored setting: off or on, how serious, and its parameters. Every part optional: an absent part leaves the rule as it ships. */
 export const checkRuleOverrideSchema = z
   .object({
     enabled: z.boolean().optional(),
     severity: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    /** Severity floors for checks run at a named stage. A project's floors add to the firm's; the stricter applies. */
+    stages: checkRuleStageFloorsSchema.optional(),
     params: z.record(z.string().min(1).max(60), checkRuleParamValueSchema).optional(),
     /** Why this rule departs from how it ships: the approval, variance or standard that allows it. Required when a rule that cites a code clause is turned off or made less serious. */
     note: z.string().trim().min(1).max(240).optional(),

@@ -23,6 +23,8 @@ export {
   type FindingGroup,
   inspectLintRules,
   mergeRuleOverrides,
+  mergeStageFloors,
+  moreSerious,
   resolveRuleConfig,
   resolveRuleParams,
   citesCodeClause,
