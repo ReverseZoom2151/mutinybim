@@ -35,6 +35,7 @@ export interface LayoutPointsSpec {
   readonly include: readonly LayoutPointInclude[];
 }
 const LAYOUT_POINTS_OPTIONS = knownOptionKeys<LayoutPointsSpec>({ level: true, include: true });
+const WALL_OPTIONS = knownOptionKeys<Extract<LayoutPointInclude, { readonly walls: readonly string[] }>>({ walls: true, at: true });
 
 /** One point: `local` in model millimetres, `site` in the saved CRS unit (null when the model has no survey basis). */
 export interface LayoutPointRow {
@@ -75,8 +76,13 @@ export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): Layout
     if (item === "grid_intersections") gridIntersections = true;
     else if (item === "sleeves") sleeves = true;
     else if (item === "anchors") allAnchors = true;
-    else if (item && typeof item === "object" && "walls" in item && isReadonlyArray(item.walls) && item.walls.every(id => typeof id === "string" && id.trim()) && (item.at === undefined || item.at === "corners")) wallCorners.push(...item.walls);
-    else if (item && typeof item === "object" && "parts" in item && ids(item.parts) && Object.keys(item).length === 1) parts.push(...item.parts);
+    else if (item && typeof item === "object" && "walls" in item) {
+      assertKnownOptions(item, WALL_OPTIONS, "documents.layoutPoints wall selector");
+      if (!ids(item.walls) || (item.at !== undefined && item.at !== "corners")) {
+        throw new ScriptRunError('documents.layoutPoints needs wall ids in { walls: [ids], at: "corners" }. Put parts and anchors in separate include items.');
+      }
+      wallCorners.push(...item.walls);
+    } else if (item && typeof item === "object" && "parts" in item && ids(item.parts) && Object.keys(item).length === 1) parts.push(...item.parts);
     else if (item && typeof item === "object" && "anchors" in item && ids(item.anchors) && Object.keys(item).length === 1) anchorSupports.push(...item.anchors);
     else throw new ScriptRunError(`documents.layoutPoints can't include ${JSON.stringify(item)}: use "grid_intersections", "sleeves", "anchors", { walls: [ids], at: "corners" }, { parts: [ids] } or { anchors: [support ids] }.`);
   }

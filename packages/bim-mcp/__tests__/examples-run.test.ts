@@ -4837,6 +4837,32 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 1, part: 1 } });
   }, 120_000);
 
+  it("refuses mixed wall selectors and writes wall, part and anchor rows from separate selectors", async () => {
+    const source = `import { defineScript, documents } from "@permitzip/bim-script";
+export default defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+  const wall = { walls: ["w-l1-core"], at: "corners" };
+  const parts = { parts: ["hp1-saddle"] };
+  const anchors = { anchors: ["hp1-saddle"] };
+  for (const other of [parts, anchors]) {
+    try {
+      documents.layoutPoints(ctx, { level: "L1", include: [{ ...wall, ...other }] });
+    } catch (error) {
+      ctx.report(Object.keys(other)[0], String(error));
+    }
+  }
+  const points = documents.layoutPoints(ctx, { level: "L1", include: [wall, parts, anchors, anchors] });
+  documents.exportModel(ctx, { format: "layout-points-csv", points, fileName: "combined.csv" });
+} });`;
+    const { report, exported } = await runExample(source, { repoRoot: REPO_ROOT, start: freshShowcase() });
+    for (const key of ["parts", "anchors"]) {
+      expect(report?.find((r) => r.label === key)?.value).toEqual(expect.stringContaining(`wall selector option "${key}"`));
+    }
+    const file = exported?.[0];
+    expect(file?.metadata).toMatchObject({ counts: { points: 5, wall: 2, part: 1, anchor: 2 } });
+    const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["w-l1-core-S", "w-l1-core-E", "RS-1", "RS-1-A1", "RS-1-A2"]);
+  }, 120_000);
+
   it("anchor-layout-points on a model with no run supports says so and writes no file", async () => {
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "anchors-none", start: "starter" });
     expect(exported).toBeUndefined();
