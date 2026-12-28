@@ -14341,6 +14341,38 @@ export interface CivilUtilityGroundProfile {
   /** Sampled stations are not continuous ground and not a minimum-cover decision. */
   readonly note: string;
 }
+/** One pipe bound to one CAD layer: the layer holds exactly one 3D line for it in each revision; z says what the line's height marks. */
+export interface CivilCadUtilityBinding { readonly segment: string; readonly layer: string; readonly z: "invert" | "centerline" | "crown" }
+/** What civil.reviewCadUtilityRevision compares: two linked CAD revisions, one grading surface, 1 to 16 pipes. The unit must be stated. */
+export interface CivilCadUtilityRevisionSpec {
+  readonly before: string; readonly after: string; readonly surface: string;
+  readonly unit: "mm" | "cm" | "m" | "in" | "ft";
+  readonly bindings: readonly CivilCadUtilityBinding[];
+}
+/** One revision's line for a pipe. Elevations in mm; pairs are [pipe start, pipe end]; slope is rise over run, negative falls to the end. */
+export type CivilCadRevisionLine =
+  | { readonly state: "not_read"; readonly reason: "no_line" | "several_lines" | "flat_line" | "cannot_orient"; readonly lines: number; readonly message: string }
+  | { readonly state: "read"; readonly reversed: boolean;
+      readonly endsMm: readonly [{ readonly x: number; readonly y: number }, { readonly x: number; readonly y: number }];
+      readonly invertsMm: readonly [number, number]; readonly slope: number;
+      readonly planShiftMm: readonly [number, number]; readonly invertShiftMm: readonly [number, number];
+      readonly endCoverMm: readonly [number | null, number | null] };
+export type CivilCadRevisionRow =
+  | { readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"]; readonly state: "not_read";
+      readonly reason: "not_found" | "not_a_straight_pipe" | "no_level" | "outer_diameter_unknown" | "half_recorded_inverts" | "no_plan_length"; readonly message: string }
+  | { readonly segment: string; readonly layer: string; readonly z: CivilCadUtilityBinding["z"]; readonly state: "read"; readonly outerDiameterMm: number;
+      readonly saved: { readonly invertBasis: "recorded_inverts" | "pipe_geometry"; readonly invertsMm: readonly [number, number]; readonly slope: number; readonly endCoverMm: readonly [number | null, number | null] };
+      readonly before: CivilCadRevisionLine; readonly after: CivilCadRevisionLine;
+      /** After minus before at start and end, when both revisions were read. */
+      readonly revisionInvertShiftMm: readonly [number, number] | null };
+export interface CivilCadUtilityRevision {
+  readonly before: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly after: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly surfaceId: string; readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly rows: readonly CivilCadRevisionRow[];
+  /** A read: nothing is changed or connected. */
+  readonly note: string;
+}
 
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
