@@ -1,14 +1,16 @@
 /**
  * @jest-environment node
  *
- * IFC of chosen pieces (#2382): an `elements` scope writes exactly the chosen slabs and run segments, their storeys
- * and the site, read back by the importer's own reader, and a whole-model export through the format point stays
- * byte-identical to `exportIfc`. Anything the slice can't write is refused in words before a byte is written.
+ * IFC of chosen pieces (#2382): an `elements` scope writes exactly the chosen slabs, walls with what is cut in them,
+ * parts, run segments and fittings, their storeys and the site, read back by the importer's own reader, and a
+ * whole-model export through the format point stays byte-identical to `exportIfc`. Anything the selection can't write
+ * is refused in words before a byte is written.
  *
- * Fails on main: the IFC target takes the whole model only, so every `elements` scope is refused.
+ * The walls, parts and fittings cases fail without the second step: the IFC target refused every id but a slab's or a
+ * run segment's.
  */
 import { IFC_CHOSEN_SAMPLES, createShowcaseDemoModel, showcaseIfcChosenRows } from "@permitzip/bim-first-party/seed";
-import { activeClassRegistry, asElementId, typicalOfGroup, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, asElementId, hostIdOf, hostVoidsOf, typicalOfGroup, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
 import { modelInForce, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { ExportTargetError, exportTo } from "@permitzip/bim-kernel/formats";
 import { IFC_EXPORT_TARGET, danglingReferences, entityCounts, exportIfc, exportIfcSelection, readIfcSource, readStep, rootedEntities } from "../src";
@@ -40,23 +42,32 @@ it.each(IFC_CHOSEN_SAMPLES.map((s) => [s.name, s] as const))("writes the %s samp
   const counts = entityCounts(file);
   expect(counts.IFCSITE).toBe(1);
   expect(counts.IFCBUILDINGSTOREY).toBe(1);
-  expect(counts.IFCSLAB).toBe(1);
   expect(counts.IFCSPACE ?? 0).toBe(0);
-  expect(counts.IFCWALL ?? 0).toBe(0);
-  // The products are the chosen ones, with the GlobalIds a whole-model export gives them. A segment brings its two
-  // ports and the group it belongs to; neither is a product of the building.
+  // The products are the chosen ones, with the GlobalIds a whole-model export gives them. A segment or fitting brings
+  // its two ports and the group it belongs to, and a window the hole it fills; none is a product of the building.
   const ids = full.report.globalIds;
-  const products = rootedEntities(file).filter((e) => !/^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|REL.*|.*TYPE|PROPERTYSET|ELEMENTQUANTITY|COVERING|DISTRIBUTIONPORT|GROUP)$/.test(e.type));
+  const products = rootedEntities(file).filter((e) => !/^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|REL.*|.*TYPE|PROPERTYSET|ELEMENTQUANTITY|COVERING|DISTRIBUTIONPORT|GROUP|OPENINGELEMENT)$/.test(e.type));
   expect(products.map((e) => e.globalId).sort()).toEqual(sample.elements.map((id) => ids[id]).sort());
-  if (sample.name === "studio") {
-    expect(counts.IFCDUCTSEGMENT).toBe(1);
+  if (sample.name === "studio-fit-out") {
+    expect(counts.IFCSLAB ?? 0).toBe(0);
+    expect(counts.IFCWALL).toBe(1);
+    expect(counts.IFCWINDOW).toBe(1);
+    // The window's hole is cut in the wall it fills, as in a whole-model file.
+    expect(counts.IFCOPENINGELEMENT).toBe(1);
+    expect(counts.IFCRELVOIDSELEMENT).toBe(1);
+    expect(counts.IFCRELFILLSELEMENT).toBe(1);
+    expect(counts.IFCDUCTFITTING).toBe(1);
     expect(counts.IFCCOVERING).toBe(1);
+    expect(counts.IFCDISTRIBUTIONPORT).toBe(2);
+    expect(out.row.summary).toMatch(/^4 chosen products and 1 covering they carry on 1 storey, with the site/);
   } else {
-    expect(counts.IFCCABLECARRIERSEGMENT).toBe(1);
-    expect(counts.IFCCOVERING ?? 0).toBe(0);
+    expect(counts.IFCSLAB).toBe(1);
+    expect(counts.IFCWALL ?? 0).toBe(0);
+    expect(counts[sample.name === "studio" ? "IFCDUCTSEGMENT" : "IFCCABLECARRIERSEGMENT"]).toBe(1);
+    expect(counts.IFCCOVERING ?? 0).toBe(sample.name === "studio" ? 1 : 0);
+    expect(counts.IFCDISTRIBUTIONPORT).toBe(2);
+    expect(out.row.summary).toMatch(/^2 chosen products.* on 1 storey, with the site/);
   }
-  expect(counts.IFCDISTRIBUTIONPORT).toBe(2);
-  expect(out.row.summary).toMatch(/^2 chosen products.* on 1 storey, with the site/);
   // The sheet's rows are these files.
   expect(showcaseIfcChosenRows().find((r) => r.file === `${sample.name}-sample.ifc`)?.chosen).toBe(sample.elements.join(", "));
 }, 120_000);
@@ -257,6 +268,29 @@ describe("whole-model identity in chosen exports", () => {
     expect(pieces.filter((e) => !products.has(full.report.globalIds[e.id]!)).map((e) => e.id)).toEqual([]);
   }, 240_000);
 
+  it("gives every Showcase wall with what is cut in it, placed part and fitting, chosen together, the IDs a full export gives", () => {
+    const kinds = new Set(["wall", "opening", "part", "run_fitting"]);
+    let pieces = Object.values(model.elements)
+      .filter((e) => kinds.has(e.kind) && !typicalOfGroup(model.elements, e.groupId) && !(e.kind === "part" && e.planned) && full.report.globalIds[e.id])
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+    // Keep only hosts with all that is cut in them, and what is cut in a kept host, until nothing more drops out.
+    for (let n = -1; n !== pieces.length;) {
+      n = pieces.length;
+      const kept = new Set<string>(pieces.map((e) => e.id));
+      pieces = pieces.filter((e) => {
+        const host = hostIdOf(e);
+        const cutsIn = (id: string) => hostVoidsOf(model.elements, id).map((v) => v.elementId);
+        return cutsIn(e.id).every((id) => kept.has(id)) && !(host && cutsIn(host).includes(e.id) && !kept.has(host));
+      });
+    }
+    expect(new Set(pieces.map((e) => e.kind))).toEqual(kinds);
+    expect(pieces.length).toBeGreaterThan(1000);
+    const text = decode(chosen(pieces.map((e) => e.id)).bytes);
+    expect(sameAsFull(text, typesById(full.text))).toEqual([]);
+    const products = new Set(rootedEntities(readStep(text)).map((e) => e.globalId));
+    expect(pieces.filter((e) => !products.has(full.report.globalIds[e.id]!)).map((e) => e.id)).toEqual([]);
+  }, 240_000);
+
   it("matches a full export for each piece when imported IDs collide, in either order, and a claimant fails", () => {
     const pieces = selectable(model).filter((e) => e.kind === "slab").slice(0, 12);
     const generated = full.report.globalIds;
@@ -343,12 +377,24 @@ describe("refuses in words and writes nothing", () => {
     return (error as Error).message;
   };
 
-  it("an empty list, an unknown id, a level and a wall", () => {
-    expect(refused([])).toMatch(/Select one or more slab or run segment ids for IFC\. Nothing was written\./);
-    const wall = Object.values(model.elements).find((e) => e.kind === "wall")!;
-    for (const bad of ["no-such-id", "L1", wall.id]) {
-      expect(refused(["slab-dh-l1", bad])).toBe(`IFC can write chosen slabs and run segments only, for now. "${bad}" is not one. Nothing was written.`);
+  it("an empty list, an unknown id, a level and a room", () => {
+    expect(refused([])).toMatch(/Select one or more slab, wall, part, run segment or fitting ids for IFC\. Nothing was written\./);
+    const room = Object.values(model.elements).find((e) => e.kind === "space")!;
+    for (const bad of ["no-such-id", "L1", room.id]) {
+      expect(refused(["slab-dh-l1", bad])).toBe(`IFC can write chosen slabs, walls and what is cut in them, parts, run segments and fittings only, for now. "${bad}" is not one. Nothing was written.`);
     }
+  });
+
+  it("a wall without what is cut in it, and a window without its wall", () => {
+    expect(refused(["w-l1-w"])).toBe(`"w-l1-w" has "win-101" cut in it. Choose it too, so "w-l1-w" is written cut as it is in the model. Nothing was written.`);
+    expect(refused(["w-l1-studio-div", "d-104"])).toBe(`"w-l1-studio-div" has "air-opening-w-l1-studio-div-3200", "air-opening-w-l1-studio-div-3780", "gas-opening-w-l1-studio-div" cut in it. Choose them too, so "w-l1-studio-div" is written cut as it is in the model. Nothing was written.`);
+    expect(refused(["win-101"])).toBe(`"win-101" is cut in "w-l1-w", which isn't chosen. Choose "w-l1-w" too. Nothing was written.`);
+  });
+
+  it("a planned part", () => {
+    const part = model.elements["tbl-studio-1"]!;
+    const planned: ModelState = { ...model, elements: { ...model.elements, [part.id]: { ...part, planned: { levelHint: "L1" } } as BimElement } };
+    expect(refused([part.id], planned)).toBe(`"tbl-studio-1" is planned and not placed yet, so it has no shape to write. Place it, then export again. Nothing was written.`);
   });
 
   it("a copy inside a repeated group", () => {

@@ -571,8 +571,8 @@ function partitionLevel(el: BimElement, levels: ReadonlyMap<string, unknown>, na
   return levels.has(named) ? named : names.get(named) ?? null;
 }
 
-/** Older slabs have only a partition. Match the writer's storey order and exact ID before name. */
-export function legacySlabLevels(model: ModelState) {
+/** A record's level from its `levelId` or, as older slabs and walls have, its partition. Match the writer's storey order and exact ID before name. */
+export function partitionLevels(model: ModelState) {
   const levels = new Map<string, Level>();
   const names = new Map<string, string>();
   for (const level of elementsOfKind(model.elements, "level").sort(byElevation)) {
@@ -1626,7 +1626,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   };
 
   const writeElement = (el: BimElement, cls: ResolvedIfcClass, name: string | null, tag: string | null, placement: StepRef | null, body: StepRef | null, extra: Readonly<Record<string, number | StepValue>> = {}): Product => {
-    if (records && !body) throw new IfcSelectionShapeError(el.id);
+    // A part whose solids are shared out among pieces of its own has no body: the pieces carry it, as in a full export.
+    if (records && !body && !sharedSolids.has(el.id)) throw new IfcSelectionShapeError(el.id);
     const guid = guids.record(el);
     const tail = ownAttributes(cls.entity).map((a): StepValue => {
       if (a === "PredefinedType") return cls.predefinedType ? en(cls.predefinedType) : $;

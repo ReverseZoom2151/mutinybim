@@ -1688,10 +1688,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "campus-ifc",
-    title: "IFC of chosen slabs and run segments",
-    builds: "Checks the two Showcase G-926 samples, one slab and one run segment per campus building. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.",
+    title: "IFC of chosen slabs, walls, parts, run segments and fittings",
+    builds: "Checks the three Showcase G-926 samples: one slab and one run segment per campus building, and a studio wall with its window, a worktable and a duct elbow. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.",
     fixture: "showcase",
-    topics: ["campus", "selected IFC", "scoped IFC", "ifc subset", "export chosen elements", "data hall", "slab", "run segment", "cable tray", "documents.exportModel", "G-926"],
+    topics: ["campus", "selected IFC", "scoped IFC", "ifc subset", "export chosen elements", "data hall", "slab", "run segment", "cable tray", "wall", "window", "part", "fitting", "elbow", "documents.exportModel", "G-926"],
   },
   {
     name: "finish-schedule-join",
