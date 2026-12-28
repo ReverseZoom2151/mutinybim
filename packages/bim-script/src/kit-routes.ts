@@ -52,6 +52,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
+import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
 import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
 import { ScriptReadError } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
@@ -886,6 +887,11 @@ export const routes = {
   /** Level, square routes for one conduit between two known ends, built on a copy and measured. Draws nothing: a person picks one for `routes.along`. */
   suggestConduit(ctx: ScriptContext, spec: ConduitRouteSuggestionSpec): ConduitRouteSuggestions {
     return suggestConduitRoutes(ctx, spec, (route) => command(ctx, route));
+  },
+
+  /** A few level tray or busway routes a person has in mind, each built on a copy and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
+  comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison {
+    return compareRoutePreview(ctx, spec, (route) => command(ctx, route));
   },
 
   /**

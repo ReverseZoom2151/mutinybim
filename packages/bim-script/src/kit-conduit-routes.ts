@@ -183,13 +183,13 @@ function readEnd(model: ModelState, given: ConduitRouteEnd, name: "start" | "end
   return { at: { x: info.position.x, y: info.position.y }, out, on, ownerId };
 }
 
-type Piece = Extract<BimElement, { kind: "run_segment" | "run_fitting" }>;
+export type Piece = Extract<BimElement, { kind: "run_segment" | "run_fitting" }>;
 const isPiece = (el: BimElement | undefined): el is Piece => el?.kind === "run_segment" || el?.kind === "run_fitting";
 
-interface Trial { readonly model: ModelState; readonly pieces: readonly Piece[]; readonly bendDeg: number; readonly lengthMm: number }
+export interface Trial { readonly model: ModelState; readonly pieces: readonly Piece[]; readonly bendDeg: number; readonly lengthMm: number }
 
-/** Builds one route on a copy. An end piece the route carried straight on counts by how much it grew. */
-function build(model: ModelState, cmd: RouteRun): Trial | { readonly refused: string } {
+/** Builds one route on a copy. An end piece the route carried straight on counts by how much it grew. `routes.comparePreview` builds its choices with it too. */
+export function buildRouteTrial(model: ModelState, cmd: RouteRun): Trial | { readonly refused: string } {
   const r = executeCommand(model, cmd);
   if (!r.ok) return { refused: r.error.message };
   const pieces: Piece[] = [];
@@ -218,7 +218,7 @@ function build(model: ModelState, cmd: RouteRun): Trial | { readonly refused: st
 /** The bend the kernel would place, read off a trial corner with long legs. */
 function bendRadius(model: ModelState, cmd: RouteRun): number | { readonly refused: string } {
   const { from: _from, to: _to, ...free } = cmd;
-  const trial = build(model, { ...free, points: [{ x: 0, y: 0 }, { x: 30_000, y: 0 }, { x: 30_000, y: 30_000 }] });
+  const trial = buildRouteTrial(model, { ...free, points: [{ x: 0, y: 0 }, { x: 30_000, y: 0 }, { x: 30_000, y: 30_000 }] });
   if ("refused" in trial) return trial;
   const bend = trial.pieces.find((p) => p.kind === "run_fitting" && elbowFrame(p, trial.model.elements));
   const takeoffs = bend?.kind === "run_fitting" ? Object.values(fittingBody(trial.model.elements, bend).takeoffs) : [];
@@ -329,7 +329,7 @@ export function suggestConduitRoutes(ctx: ScriptContext, spec: ConduitRouteSugge
     const tried = paths.map((path): { candidate: Omit<ConduitRouteCandidate, "rank">; lengthMm: number } => {
       const route = routeSpec(path.points, start, end);
       const base = { points: path.points.map(planPoint), bends: path.bends, route };
-      const trial = build(model, trialOf(route));
+      const trial = buildRouteTrial(model, trialOf(route));
       if ("refused" in trial) return { lengthMm: path.lengthMm, candidate: { ...base, status: "refused", length: len(path.lengthMm), bendDeg: path.bends * 90, reasons: [trial.refused], near: [] } };
       const judged = judge(trial, start, end);
       return { lengthMm: trial.lengthMm, candidate: { ...base, ...judged, length: len(trial.lengthMm), bendDeg: Math.round(trial.bendDeg * 100) / 100 } };
