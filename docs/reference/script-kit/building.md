@@ -183,6 +183,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setUnitSystem`](#buildingsetunitsystem): Sets the model display unit system (`"imperial"` or `"metric"`) via `set_model_unit_system`, reading the current unit system automatically and acting as a no-op when already set.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site. `projectBaseElevation` ties project zero to the vertical datum (`units.ft(15)`: model z = 0 reads 15.00' NAVD88), for datum views.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
+- [`building.reviewSurveyControl`](#buildingreviewsurveycontrol): Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id.
+- [`building.addSurveyBenchmark`](#buildingaddsurveybenchmark): Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
@@ -7717,6 +7719,68 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
     ctx.report("Site CRS", building.siteCrs(ctx));
+  },
+});
+```
+
+</details>
+
+## building.reviewSurveyControl
+
+Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id. Each point is `matches` (with received-minus-saved `deltaMm` per axis), `differs` (outside the horizontal plan-distance or vertical tolerance), `new_point` (no saved benchmark has that id) or `not_comparable` (the list's CRS, horizontal datum, vertical datum or unit differs from the site's; the reason names it). Nothing is converted and no transform is fitted: US survey feet are not international feet. Also lists saved benchmarks the list does not mention. Read only; pass a `new_point` row to `building.addSurveyBenchmark`. See the survey-control example.
+
+```ts
+reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlReview
+```
+
+Topics: survey control, control points, benchmark, benchmarks, control list, survey, crs, datum, nad83, navd88, ftus, us survey feet, international feet, tolerance, set out, setting out, owner survey, civil, reviewSurveyControl
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS", benchmarks: [{ id: "BM-2", name: "BM-2", easting: units.ftUS(1500), northing: units.ftUS(400), elevation: units.ftUS(98.25) }] });
+    const review = building.reviewSurveyControl(ctx, {
+      source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
+      csv: "id,easting,northing,elevation\nBM-2,1500.000,400.000,98.250\nCP-9,1620.000,455.000,97.400",
+      tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
+    });
+    ctx.report("Control review", review.points.map((p) => ({ id: p.id, status: p.status, deltaMm: p.deltaMm, reason: p.reason })));
+  },
+});
+```
+
+</details>
+
+## building.addSurveyBenchmark
+
+Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval. Keeps the site's CRS, datums, unit, grid factor and other benchmarks, and notes the source id, revision and CSV line on the benchmark (not the file). Refuses a row that is not new, is in another unit, or whose id the site already has. Returns the benchmark id.
+
+```ts
+addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint): string
+```
+
+Topics: survey control, add benchmark, benchmark, new control point, site benchmark, survey, civil, addSurveyBenchmark
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = building.reviewSurveyControl(ctx, { source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
+      csv: "id,easting,northing,elevation\nCP-9,1620.000,455.000,97.400", tolerance: { horizontal: units.mm(10), vertical: units.mm(5) } });
+    const fresh = review.points.find((p) => p.status === "new_point");
+    if (fresh) building.addSurveyBenchmark(ctx, fresh);
   },
 });
 ```

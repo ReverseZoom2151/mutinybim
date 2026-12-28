@@ -12698,6 +12698,40 @@ export interface SiteCrs {
     readonly eastingMm?: number; readonly northingMm?: number; readonly description?: string;
   }[];
 }
+/** What building.reviewSurveyControl checks: a received control list and the frame its sender says it is in. */
+export interface SurveyControlSpec {
+  readonly source: { readonly id: string; readonly revision?: string };
+  readonly crs: string; readonly horizontalDatum: string; readonly verticalDatum: string;
+  /** US survey feet ("ftUS") are not international feet ("ft"). */
+  readonly units: "m" | "ft" | "ftUS";
+  /** Header id,easting,northing,elevation, optionally ,unit per row. */
+  readonly csv: string;
+  readonly tolerance: { readonly horizontal: Measure; readonly vertical: Measure };
+}
+/** matches / differs against the saved benchmark of that id; new_point: none has it; not_comparable: CRS, datum or unit differs. */
+export type SurveyControlStatus = "matches" | "differs" | "new_point" | "not_comparable";
+export interface SurveyControlPoint {
+  readonly id: string; readonly line: number; readonly status: SurveyControlStatus; readonly unit: "m" | "ft" | "ftUS";
+  /** As received, in unit. */
+  readonly received: { readonly easting: number; readonly northing: number; readonly elevation: number };
+  readonly benchmarkId: string | null;
+  /** Received minus saved, mm. Horizontal parts null when the saved benchmark has no easting and northing. */
+  readonly deltaMm: { readonly easting: number | null; readonly northing: number | null; readonly horizontal: number | null; readonly elevation: number } | null;
+  readonly reason: string | null;
+  readonly source: { readonly id: string; readonly revision: string | null; readonly line: number };
+}
+export interface SurveyControlFrame { readonly crsCode: string; readonly horizontalDatum: string; readonly verticalDatum: string; readonly unit: "m" | "ft" | "ftUS" }
+export interface SurveyControlReview {
+  readonly source: { readonly id: string; readonly revision: string | null };
+  readonly site: SurveyControlFrame; readonly received: SurveyControlFrame;
+  /** How the list's frame differs from the site's. While any is listed, no point is compared. */
+  readonly frameProblems: readonly string[];
+  readonly toleranceMm: { readonly horizontal: number; readonly vertical: number };
+  readonly points: readonly SurveyControlPoint[];
+  readonly counts: Readonly<Record<SurveyControlStatus, number>>;
+  /** Saved benchmarks the list does not mention. */
+  readonly notInList: readonly string[];
+}
 export interface SurfaceElevationSpec { readonly x: Measure; readonly y: Measure; readonly surfaceId?: string }
 export interface SurfaceSample {
   readonly elevationMm: number; readonly surfaceId: string;

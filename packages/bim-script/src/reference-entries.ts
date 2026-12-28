@@ -5488,6 +5488,20 @@ export default defineScript({
     topics: ["site", "crs", "datum", "read site", "benchmark", "civil"],
   },
   {
+    name: "building.reviewSurveyControl",
+    summary: "Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id. Each point is `matches` (with received-minus-saved `deltaMm` per axis), `differs` (outside the horizontal plan-distance or vertical tolerance), `new_point` (no saved benchmark has that id) or `not_comparable` (the list's CRS, horizontal datum, vertical datum or unit differs from the site's; the reason names it). Nothing is converted and no transform is fitted: US survey feet are not international feet. Also lists saved benchmarks the list does not mention. Read only; pass a `new_point` row to `building.addSurveyBenchmark`. See the survey-control example.",
+    signature: "reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlReview",
+    example: layout(`    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS", benchmarks: [{ id: "BM-2", name: "BM-2", easting: units.ftUS(1500), northing: units.ftUS(400), elevation: units.ftUS(98.25) }] });\n    const review = building.reviewSurveyControl(ctx, {\n      source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",\n      csv: "id,easting,northing,elevation\\nBM-2,1500.000,400.000,98.250\\nCP-9,1620.000,455.000,97.400",\n      tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },\n    });\n    ctx.report("Control review", review.points.map((p) => ({ id: p.id, status: p.status, deltaMm: p.deltaMm, reason: p.reason })));`, '{ levels: true, kinds: ["site"] }'),
+    topics: ["survey control", "control points", "benchmark", "benchmarks", "control list", "survey", "crs", "datum", "nad83", "navd88", "ftus", "us survey feet", "international feet", "tolerance", "set out", "setting out", "owner survey", "civil", "reviewSurveyControl"],
+  },
+  {
+    name: "building.addSurveyBenchmark",
+    summary: "Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval. Keeps the site's CRS, datums, unit, grid factor and other benchmarks, and notes the source id, revision and CSV line on the benchmark (not the file). Refuses a row that is not new, is in another unit, or whose id the site already has. Returns the benchmark id.",
+    signature: "addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint): string",
+    example: layout(`    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });\n    const review = building.reviewSurveyControl(ctx, { source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",\n      csv: "id,easting,northing,elevation\\nCP-9,1620.000,455.000,97.400", tolerance: { horizontal: units.mm(10), vertical: units.mm(5) } });\n    const fresh = review.points.find((p) => p.status === "new_point");\n    if (fresh) building.addSurveyBenchmark(ctx, fresh);`, '{ levels: true, kinds: ["site"] }'),
+    topics: ["survey control", "add benchmark", "benchmark", "new control point", "site benchmark", "survey", "civil", "addSurveyBenchmark"],
+  },
+  {
     name: "building.surfaceElevation",
     summary: "Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).",
     signature: "surfaceElevation(ctx: ScriptContext, spec: SurfaceElevationSpec): SurfaceSample | null",
