@@ -580,8 +580,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "keynotes", "coordination", "contradictions", "drawing review", "keynote conflict", "cross-sheet"],
   },
   { name: "technical-room-fit", title: "Technical room fit",
-    builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
-    topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
+    builds: "One fixed equipment instance, a pump skid, a back wall with one door and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit, and checks each option's declared way out: the wide one goes round the skid, the tight one is blocked by it.",
+    topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination", "equipment removal", "door swing"] },
   {
     name: "sprinklered-evidence",
     title: "Station 0 sprinkler evidence on code notes",

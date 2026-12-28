@@ -3831,10 +3831,10 @@ export default defineScript({
   },
   {
     name: "documents.technicalRoomFit",
-    summary: "Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked.",
+    summary: "Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked. A variant may declare one way out (`removal`: a door, a plan path to its face, the hinge jamb and the side the leaf opens to): the report says whether the path stays in the region and reaches the door, whether the door is as wide as the equipment's narrow side, which parts stand in an aisle that wide, and what the leaf sweeps. Without every part read (`reads.kinds` with `part`), the aisle says `not_checked`. Door height, turning space, floor capacity and lifting points are not checked.",
     signature: "technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec): TechnicalRoomFitReport",
     example: kitExampleSource("technical-room-fit"),
-    topics: ["technical room", "equipment fit", "space", "service clearance", "inlet", "plan variants"],
+    topics: ["technical room", "equipment fit", "space", "service clearance", "inlet", "plan variants", "equipment removal", "door width", "door swing"],
   },
   {
     name: "documents.titleBlockDefinition",
