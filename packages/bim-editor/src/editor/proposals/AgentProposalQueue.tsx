@@ -27,6 +27,7 @@ import {
   type QueuedAgentProposal,
   type UseAgentProposalQueueResult,
 } from './use-agent-proposal-queue'
+import { approvalControl } from '@permitzip/bim-ui'
 
 export { useAgentProposalQueue, type QueuedAgentProposal, type UseAgentProposalQueueResult }
 
@@ -418,6 +419,7 @@ export function AgentProposalQueueDrawer({
                                 })
                               }
                               data-testid="proposal-rebase"
+                              {...approvalControl('agent-proposal')}
                             >
                               {busyId === active.id ? <Spinner /> : <RefreshCw className="mr-1 size-3" aria-hidden />}
                               Update onto Rev {active.currentRevision} &amp; acknowledge
@@ -625,7 +627,7 @@ export function AgentProposalQueueDrawer({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+                          <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2" {...approvalControl('agent-proposal')}>
                             <Button
                               type="button"
                               size="sm"

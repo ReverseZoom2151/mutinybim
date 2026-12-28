@@ -11,6 +11,7 @@ import { Textarea } from '../../ui/textarea'
 import { AssuranceButton } from '../signing/AssuranceButton'
 import type { AssuranceOffer } from '../signing/useAssuranceOffer'
 import type { Assurance } from '../../contracts/bim/signing/client'
+import { approvalControl } from '@permitzip/bim-ui'
 
 export type Answer = 'accepted' | 'refused' | 'no_cost'
 
@@ -67,7 +68,7 @@ export function AnswerChangeOrderDialog({
 
   return (
     <Dialog open={answer !== null} onOpenChange={(o) => (o ? undefined : onClose())}>
-      <DialogContent>
+      <DialogContent {...approvalControl('change-order-answer')}>
         <DialogHeader>
           <DialogTitle>{words?.title}</DialogTitle>
           <DialogDescription>

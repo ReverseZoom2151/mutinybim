@@ -32,6 +32,7 @@ import { unavailableWords } from '../../host/unavailable'
 import type { ProjectHubSection } from '../views-sheets/types'
 import { HubLoadError, useHubRead, type HubLoadState } from './HubRead'
 import { PriceDeltaWith } from '../change-orders/PriceDeltaWith'
+import { approvalControl } from '@permitzip/bim-ui'
 
 /**
  * One quantity line of a change order. A shared record carries quantities and
@@ -653,7 +654,7 @@ function ProjectOrders({
                     <AlertDescription>{decision.error}</AlertDescription>
                   </Alert>
                 ) : null}
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2" {...approvalControl('change-order-answer')}>
                   {(actingRole === 'gc' || (isDesignAsr && actingRole === 'eor')) && moves.includes('sent') && (
                     <Button
                       size="sm"

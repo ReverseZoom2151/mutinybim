@@ -7,7 +7,7 @@
  */
 import type { ComponentProps, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Alert, AlertDescription, AlertTitle, Badge, Button, cn, Menu, MenuItem, MenuPanel, MenuTrigger, MutinyWordmark, themeStyleSheet, type MutinyColorScheme } from "@permitzip/bim-ui";
+import { Alert, AlertDescription, AlertTitle, approvalControl, Badge, Button, cn, Menu, MenuItem, MenuPanel, MenuTrigger, MutinyWordmark, themeStyleSheet, type MutinyColorScheme } from "@permitzip/bim-ui";
 import { ChevronDown, UserRound } from "lucide-react";
 import type { WaitingApproval } from "./assistant-approvals";
 import type { QuoteConfig } from "./config";
@@ -192,7 +192,7 @@ function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval
             <NoticeRow key={w.id} tone="ask" role="status" data-approval-notice={w.id} data-testid="approval-notice"
               title={<>{w.assistant} {w.outdated ? "asked" : "is waiting"} for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}</>}
               actions={
-                <form method="post" action={w.href} className="flex flex-wrap items-center gap-1">
+                <form method="post" action={w.href} className="flex flex-wrap items-center gap-1" {...approvalControl("assistant-approval")}>
                   {!w.hasPlan ? <Button type="submit" name="decision" value="approve" variant="outline" className="bg-transparent font-normal">Approve</Button> : null}
                   <Button asChild variant={w.hasPlan && !w.outdated ? "outline" : "ghost"} className="bg-transparent font-normal"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
                   <Button type="submit" name="decision" value="decline" variant="ghost" className="font-normal text-(--mutiny-muted)">

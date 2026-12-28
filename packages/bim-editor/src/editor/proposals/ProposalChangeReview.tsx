@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import type { ElementRecordDiff } from '@permitzip/bim-kernel'
-import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, Spinner, Textarea, ToggleGroup, ToggleGroupItem } from '@permitzip/bim-ui'
+import { approvalControl, Alert, AlertDescription, AlertTitle, Badge, Button, Card, Spinner, Textarea, ToggleGroup, ToggleGroupItem } from '@permitzip/bim-ui'
 import { Check, ChevronLeft, ChevronRight, ListChecks } from 'lucide-react'
 import type { KeepPlan } from './schemas'
 import type { QueuedAgentProposal } from './use-agent-proposal-queue'
@@ -213,7 +213,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
             data-testid="proposal-keep-note"
           />
         ) : null}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5" {...approvalControl('agent-proposal')}>
           {plan?.ok ? (
             <>
               <Button type="button" size="sm" disabled={busy} onClick={() => onApplyKept(plan.kept, note)} data-testid="proposal-keep-confirm">

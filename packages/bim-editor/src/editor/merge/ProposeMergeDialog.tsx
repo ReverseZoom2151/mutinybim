@@ -22,6 +22,7 @@ import type { ProposalView } from '../../contracts/bim/merge/model'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom, takeResponsibilityFrom } from '../../contracts/bim/responsibilities/client'
 import { takeOutcomeWords } from '../responsibilities/signoff-words'
+import { approvalControl } from '@permitzip/bim-ui'
 
 /**
  * In a branch › header › Propose merge to the parent. Shows what would merge, by
@@ -242,7 +243,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
     n + (part.discipline === MODEL_SETTINGS_DISCIPLINE ? ready.preview.settingsChange?.changedKeys.length || 1 : part.elementIds.length), 0) ?? 0
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent className="max-h-[94dvh] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]" data-testid="propose-merge-dialog">
+      <DialogContent className="max-h-[94dvh] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]" data-testid="propose-merge-dialog" {...approvalControl('merge-approval')}>
         <DialogHeader>
           <DialogTitle>Propose merge to {targetName}</DialogTitle>
           <DialogDescription>{ready ? `${ready.preview.branchName} · Rev ${ready.preview.branchHead} → ${targetName} · Rev ${landedRevision ?? ready.preview.mainHead}` : 'Only approved changes can merge.'}</DialogDescription>
@@ -394,6 +395,7 @@ export function ProposeMergeDialog({ open, onOpenChange, model, projectId, branc
                           description={`No one is named for ${labelOf(p.discipline)} and no project lead is named. You become responsible for all of it on this model (narrow it later in Manage › Responsibilities); if you can edit the project it counts at once, otherwise the project lead is asked.`}
                           confirmLabel="Take responsibility"
                           onConfirm={() => take(p.discipline)}
+                          approval="responsibility"
                         >
                           <Button size="sm" variant="outline" data-testid="propose-merge-take">
                             <Hand data-icon="inline-start" />

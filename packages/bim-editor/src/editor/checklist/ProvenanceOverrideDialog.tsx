@@ -8,6 +8,7 @@ import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
 import { Textarea } from '../../ui/textarea'
+import { approvalControl } from '@permitzip/bim-ui'
 
 export interface ProvenanceBlockedEdit {
   readonly command: Command
@@ -190,7 +191,7 @@ export function ProvenanceOverrideDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg" data-testid="provenance-override-dialog">
+      <DialogContent className="sm:max-w-lg" data-testid="provenance-override-dialog" {...approvalControl('provenance-override')}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <ShieldAlert className="size-4 text-warning-600" aria-hidden />

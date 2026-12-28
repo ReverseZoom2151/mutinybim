@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { Input, Label, NativeSelect } from '@permitzip/bim-ui'
+import { approvalControl, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import type { PullRequestPort, PullRequestResult, PullRule } from '@permitzip/bim-sync'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
@@ -70,7 +70,7 @@ export function PullRequestRules({ port, result, onChange, branches }: {
     }
   }
   return (
-    <section aria-label="Branch protection" className="mx-auto max-w-2xl space-y-5 py-4">
+    <section aria-label="Branch protection" className="mx-auto max-w-2xl space-y-5 py-4" {...approvalControl('branch-protection')}>
       <h3 className="flex items-center gap-2 text-base font-semibold"><ShieldCheck className="size-5" />Branch protection</h3>
       <p className="text-sm text-muted-foreground">These rules govern changes entering the selected branch. Project review does not grant editing rights or replace professional sign-off.</p>
       <fieldset disabled={busy} className="space-y-4 text-sm">

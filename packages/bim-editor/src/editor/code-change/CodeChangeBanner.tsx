@@ -6,6 +6,7 @@ import type { BlockedApproval } from '@permitzip/bim-sheets'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Spinner } from '../../ui/spinner'
+import { approvalControl } from '@permitzip/bim-ui'
 
 /** The banner's title until the state seal rules are researched (round 10 question 1): never "sealed". */
 export const CODE_CHANGED_TITLE = 'Code changed since this was signed'
@@ -69,7 +70,7 @@ export function CodeChangeBanner({
       <AlertTitle>{CODE_CHANGED_TITLE}</AlertTitle>
       <AlertDescription className="flex flex-col gap-2">
         <span>Issuing this sheet again needs each signer below to re-check and sign, or to override with a reason.</span>
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-2" {...approvalControl('sign-off')}>
           {lines.map((b) => {
             const mine = b.signer === viewerId
             const departed = b.choices.includes('new_approval')

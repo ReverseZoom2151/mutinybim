@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react'
 import { branchApprovalsOf, type BranchApprovals, type ModelState } from '@permitzip/bim-kernel'
-import { Alert, AlertDescription, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Label, NativeSelect } from '@permitzip/bim-ui'
+import { Alert, AlertDescription, approvalControl, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, Label, NativeSelect } from '@permitzip/bim-ui'
 import { usePortalContainer } from '../../ui/overlay-boundary'
 
 export interface BranchApprovalControl {
@@ -23,7 +23,7 @@ export function BranchApprovalDialog({ main, pending, submit, onClose }: BranchA
   const unattended = choice === 'none'
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent container={portal}>
+      <DialogContent container={portal} {...approvalControl('branch-approval-rule')}>
         <DialogHeader>
           <DialogTitle>Branch approvals</DialogTitle>
           <DialogDescription>Applies to all eligible development branches in this model. Main, proposals to Main, closing a branch, exports and sign-offs still require approval.</DialogDescription>

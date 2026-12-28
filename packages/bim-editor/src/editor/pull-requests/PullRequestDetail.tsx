@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { mergeCheckScopeWords, mergeCheckRemovalWords, onlyMergeRemovals } from '@permitzip/bim-lint'
 import { ArrowUpRight, Check, CircleCheck, GitMerge, GitPullRequestDraft, ListChecks, MessagesSquare, Pencil, RefreshCw, ScanEye } from 'lucide-react'
-import { Field, Label, Textarea } from '@permitzip/bim-ui'
+import { approvalControl, Field, Label, Textarea } from '@permitzip/bim-ui'
 import type { PullAnchor, PullRequestPort } from '@permitzip/bim-sync'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -84,7 +84,7 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port
         <Field><Label htmlFor="pr-review-body">Review Rev {pull.branchHead}</Label>
           <Textarea id="pr-review-body" data-testid="pr-review-body" value={note} maxLength={4000}
             placeholder="Explain any changes you need" onChange={e => setNote(e.target.value)} /></Field>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" {...approvalControl('pull-request-review')}>
           <Button size="sm" disabled={busy} data-testid="pr-approve" onClick={() => void decide('approved')}><Check /> Approve</Button>
           <Button size="sm" variant="outline" disabled={busy || !note.trim()} data-testid="pr-request-changes"
             onClick={() => void decide('changes_requested')}>Request changes</Button>
@@ -113,7 +113,7 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port
         key={JSON.stringify([id, version, pull.proposalId, pull.targetId, pull.branchHead, pull.mainHead, pull.canMerge])}
         title={'Merge into ' + targetName + '?'}
         description={'Apply approved changes from ' + branchName + ' at Rev ' + pull.branchHead + ' to ' + targetName + ' at Rev ' + pull.mainHead + '.'}
-        confirmLabel="Confirm merge" onConfirm={merge}>
+        confirmLabel="Confirm merge" onConfirm={merge} approval="pull-request-merge">
         <Button data-testid="pr-merge" disabled={busy || !desk.connected || !pull.canMerge || desk.saving || moved || (!port.land && (!onSource || !desk.onMergePullRequest))}>
           <GitMerge aria-hidden />Merge pull request</Button>
       </ConfirmAction>}

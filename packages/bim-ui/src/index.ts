@@ -9,6 +9,7 @@ export * from "./brand";
 export * from "./fullscreen";
 export * from "./window-controls";
 export * from "./wordmark-paths";
+export * from "./approval-control";
 export { Button, buttonVariants, type ButtonProps } from "./ui/button";
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 export { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";

@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react'
 import type { BranchRef } from '@permitzip/bim-kernel'
-import { Alert, AlertDescription, AlertTitle, Badge, Button, Field, FieldHint, Label, NativeSelect, Spinner } from '@permitzip/bim-ui'
+import { approvalControl, Alert, AlertDescription, AlertTitle, Badge, Button, Field, FieldHint, Label, NativeSelect, Spinner } from '@permitzip/bim-ui'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { NotDeletedRecords } from '../merge/NotDeletedRecords'
 import { isOpenBranch, type BranchMergeIntoReply, type MergeIntoExpect } from './useBranches'
@@ -79,7 +79,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
   const canMerge = preview?.status === 'preview' && preview.target.branchId === target && busy === null
   return (
     <Dialog open={source !== null} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="merge-into-branch-dialog"
+      <DialogContent data-testid="merge-into-branch-dialog" {...approvalControl('branch-merge')}
         className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl grid-cols-1 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6">
         <DialogHeader className="pr-6 text-left">
           <DialogTitle className="leading-snug">Merge into another branch</DialogTitle>

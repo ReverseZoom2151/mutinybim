@@ -17,6 +17,7 @@ import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { createBrowserCodeStudyWriteBackFrom, createRequirementLinkFrom, PERMITZIP_CODE_STUDY_SOURCE_ID, VERIFY_NEEDS_RIGHTS, type RequirementLinkInput } from '../code-study/code-study-client'
 import { checklistGroups, fulfilmentLabel, statusLabel, valueLabel, visibleRows, type ChecklistGroup, type ChecklistRow } from './checklist-model'
+import { approvalControl } from '@permitzip/bim-ui'
 
 /**
  * Checklist › Needs: what the requirements graph says each place still
@@ -319,7 +320,7 @@ function Row({ row, props }: { row: ChecklistRow; props: ChecklistNeedsProps }) 
         <Button size="sm" variant="ghost" disabled={!canEdit} title={canEdit ? 'Replace the value here, with a reason' : blockedReason} onClick={() => setOpen('override')} data-testid="checklist-override">
           Override…
         </Button>
-        <Button size="sm" variant="ghost" disabled={verifyReason !== null || r.status === 'verified'} title={verifyReason ?? 'Verify it as a person with code-study edit rights'} onClick={() => void verify()} data-testid="checklist-verify">
+        <Button size="sm" variant="ghost" disabled={verifyReason !== null || r.status === 'verified'} title={verifyReason ?? 'Verify it as a person with code-study edit rights'} onClick={() => void verify()} data-testid="checklist-verify" {...approvalControl('requirement-verify')}>
           <ShieldCheck data-icon="inline-start" />
           Verify
         </Button>

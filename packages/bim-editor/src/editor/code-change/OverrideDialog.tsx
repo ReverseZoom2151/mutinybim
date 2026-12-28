@@ -12,6 +12,7 @@ import { Spinner } from '../../ui/spinner'
 import { Textarea } from '../../ui/textarea'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { postOverrideFrom } from '../../contracts/bim/code-change/client'
+import { approvalControl } from '@permitzip/bim-ui'
 
 type Step = { readonly step: 'write' } | { readonly step: 'confirm' } | { readonly step: 'saving' } | { readonly step: 'error'; readonly message: string }
 
@@ -62,7 +63,7 @@ export function OverrideDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : step.step !== 'saving' && close())}>
-      <DialogContent data-testid="override-dialog">
+      <DialogContent data-testid="override-dialog" {...approvalControl('sign-off')}>
         <DialogHeader>
           <DialogTitle>Override with a reason</DialogTitle>
           <DialogDescription>

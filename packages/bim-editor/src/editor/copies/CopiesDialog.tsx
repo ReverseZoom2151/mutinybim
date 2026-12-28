@@ -415,7 +415,7 @@ function AcceptBackTab({ ask, copy, parentName }: { readonly ask: CopiesDialogPr
         ))}
       </ul>
       <div>
-        <ConfirmAction title={`Accept ${picked.length} record${picked.length === 1 ? '' : 's'} back onto ${parentName}?`} description={`They land on ${parentName} as one change you can undo there, and the accept back is signed as you on the project’s sign-off chain.`} confirmLabel="Accept back" onConfirm={() => accept(delta.value)}>
+        <ConfirmAction title={`Accept ${picked.length} record${picked.length === 1 ? '' : 's'} back onto ${parentName}?`} description={`They land on ${parentName} as one change you can undo there, and the accept back is signed as you on the project’s sign-off chain.`} confirmLabel="Accept back" onConfirm={() => accept(delta.value)} approval="copy-accept-back">
           <Button size="sm" disabled={busy || picked.length === 0} title={picked.length === 0 ? 'Pick at least one record' : undefined} data-testid="copies-accept">
             {busy ? <Spinner data-icon="inline-start" /> : null}
             Accept back

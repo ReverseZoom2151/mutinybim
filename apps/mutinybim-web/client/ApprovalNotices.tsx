@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { Button, Spinner } from '@permitzip/bim-ui'
+import { approvalControl, Button, Spinner } from '@permitzip/bim-ui'
 import type { ApprovalAnswer, Approvals, WaitingApproval } from './approvals'
 
 const APPROVALS_EVERY_MS = 5000
@@ -39,7 +39,7 @@ export function ApprovalNotices({ approvals, modelId, modelName, onSignedOut }: 
   return (
     <div role="region" aria-label="Waiting for your approval" data-testid="approval-notices" className="flex flex-none flex-col gap-1.5 border-b border-(--mutiny-border) bg-(--mutiny-accent-subtle) px-3 py-2 text-sm text-(--mutiny-text)">
       {waiting.slice(0, APPROVALS_SHOWN).map((item) => (
-        <div key={item.id} role="status" className="flex flex-wrap items-center gap-2" data-testid="approval-notice">
+        <div key={item.id} role="status" className="flex flex-wrap items-center gap-2" data-testid="approval-notice" {...approvalControl('assistant-approval')}>
           <span className="min-w-0 flex-1 basis-64 break-words">
             <strong>{item.assistant}</strong> {item.outdated ? 'asked' : 'is waiting'} for your approval{item.modelId === modelId ? ' to change this model' : ''}: {item.title}
             {item.outdated || item.hasPlan ? (

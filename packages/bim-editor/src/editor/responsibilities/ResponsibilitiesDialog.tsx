@@ -28,6 +28,7 @@ import { AssuranceButton } from '../signing/AssuranceButton'
 import { SignoffSignatureLine } from '../signing/SignoffSignatureLine'
 import { useAssuranceOffer, type AssuranceOffer } from '../signing/useAssuranceOffer'
 import { secureLatestEntryFrom, secureOutcomeWords, type Assurance } from '../../contracts/bim/signing/client'
+import { approvalControl } from '@permitzip/bim-ui'
 
 /**
  * Building Model › Manage › Responsibilities. The project lead names who is
@@ -328,7 +329,7 @@ function Row({
           </>
         ) : null}
         {canName && !item.pendingRequest ? (
-          <ConfirmAction title={`Remove ${item.label}?`} description="They stop approving this part. What they already approved stays in the sign-off log." confirmLabel="Remove" destructive onConfirm={onRemove}>
+          <ConfirmAction title={`Remove ${item.label}?`} description="They stop approving this part. What they already approved stays in the sign-off log." confirmLabel="Remove" destructive onConfirm={onRemove} approval="responsibility">
             <Button size="icon" variant="ghost" aria-label={`Remove ${item.label}`} disabled={busy} data-testid="responsibility-remove">
               <Trash2 aria-hidden />
             </Button>
@@ -413,7 +414,7 @@ export function ResponsibilitiesDialog({ open, onOpenChange, projectId, model }:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl" data-testid="responsibilities-dialog">
+      <DialogContent className="max-w-2xl" data-testid="responsibilities-dialog" {...approvalControl('responsibility')}>
         <DialogHeader>
           <DialogTitle>Responsibilities</DialogTitle>
           <DialogDescription>Who is responsible for each discipline, and which part of it. A merge into Main needs each covering person’s approval.</DialogDescription>
