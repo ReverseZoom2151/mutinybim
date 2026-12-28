@@ -3,6 +3,7 @@ import {
   elementsOfKind,
   isLiveElement,
   levelOf,
+  planBoxOf,
   planUnionAreaMm2,
   pointInOutline,
   questionsWithStatus,
@@ -52,6 +53,8 @@ export interface RiskBucket {
   /** The room or space, in room buckets. A level bucket in a room report holds what is on the level but in no room. */
   readonly roomId?: string;
   readonly roomName?: string;
+  /** Current plan bounds of a changed room or space, in model millimetres. */
+  readonly changedBoundsMm?: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly roomNumber?: string;
   /** Floor area in the report's units (sf or m²): the room's outline, or the union of the selected rooms and spaces on the level. Null when there is none to measure. */
   readonly area: number | null;
@@ -393,11 +396,14 @@ export function evaluateRiskReport(
   };
   const all: RiskBucket[] = [...accs.values()].map((acc) => {
     const area = areaOf(acc);
+    const bounds = acc.changed.length && acc.room ? planBoxOf(acc.room.footprints.flatMap(f => f.outline)) : undefined;
     const density = area && area > 0
       ? Object.fromEntries([...Object.entries(acc.counts), ["total", acc.total] as const].map(([s, n]) => [s, round2((n * densityBase) / area)]))
       : null;
     const ids = [...acc.elements].sort();
     return {
+      ...(bounds && bounds.maxX > bounds.minX && bounds.maxY > bounds.minY && Object.values(bounds).every(Number.isFinite)
+        ? { changedBoundsMm: bounds } : {}),
       key: acc.key, levelId: acc.level.id, levelName: acc.level.name,
       ...(acc.room ? { roomId: acc.room.id, roomName: acc.room.name, roomNumber: acc.room.number } : {}),
       area: area === null ? null : round2(area), counts: acc.counts, categories: acc.categories, total: acc.total, density,

@@ -18762,7 +18762,7 @@ export default defineScript({
 
 ## Where the latest changes landed, beside clashes and open questions
 
-Reads what changed between the saved versions named Issue 1 and Issue 2 with cost.versionDelta and passes it to checks.riskReport as changes: each changed element counted once in its room, else its level, beside the open clashes and questions there. Draws its own three-room sample and, when no saved versions are read, says why and uses the sample's own revision. Boxes each room that took a change on a plan sheet. Counts side by side, no score.
+Reads what changed between the saved versions named Issue 1 and Issue 2 with cost.versionDelta and passes it to checks.riskReport as changes: each changed element counted once in its room, else its level, beside the open clashes and questions there. Draws a plan for each affected level using current room outlines. If the saved versions cannot be read, explains why and draws a separate three-room sample with its own revision. Counts side by side, no score.
 
 Run it: `npm run example -- design-risk-changes`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/design-risk-changes.ts`](../../packages/bim-script/examples/design-risk-changes.ts).
 

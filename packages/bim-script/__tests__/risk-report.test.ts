@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import designRiskChanges from "../examples/design-risk-changes";
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { openQuestionsOf } from "../src/risk-report";
 import type { Finding } from "@permitzip/bim-lint";
@@ -258,4 +259,36 @@ describe("where recent changes landed (#2282, join with the version change of #2
     await expect(report(model, { changes: { label: "c", elementIds: [], ids: [] } as never })).rejects.toThrow(/ids/);
     await expect(report(model, { changes: { lines: "x" } as never })).rejects.toThrow(/changes.lines must be the lines/);
   });
+});
+
+it("draws a real saved room change on its own level without adding demonstration findings", async () => {
+  const slice = sliceModel(model, designRiskChanges.manifest.reads, [], SERVER_FEATURES);
+  const output = await runScript(designRiskChanges, {
+    slice: { ...slice, versionDelta: {
+      modelId: model.modelId,
+      from: { versionId: "i1", revision: 2, name: "Issue 1" },
+      to: { versionId: "i2", revision: 3, name: "Issue 2" },
+      changedCount: 1, elements: { modified: 1, added: 0, removed: 0, byKind: [{ kind: "room", modified: 1, added: 0, removed: 0 }] },
+      lines: [{ measure: "area", group: "room", delta: 10, unit: "sf", label: "Room area",
+        contributors: [{ elementId: "room-102", before: 390, after: 400, existsBefore: true, existsAfter: true, changedHostedIds: [] }] }],
+      digest: "sha256:case",
+    } },
+    values: {}, scriptHash: "sample",
+  });
+  if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  expect(output.report?.find(r => r.label === "Rooms boxed as changed")?.value).toEqual(["102"]);
+  expect(output.report?.find(r => r.label === "Changes plan")?.value).toMatchObject({ level: "L1", rooms: ["room-102"] });
+  let after: ModelState | undefined;
+  const checked = checkScriptOutput(model, output, { features: SERVER_FEATURES, pictures: false, onAfterEdits(next) { after = next; } });
+  if (!checked.ok || !after) throw new Error(JSON.stringify(checked));
+  const created = Object.values(after.elements).filter(e => !model.elements[e.id]);
+  expect(created.some(e => e.kind === "view" && e.props?.level === "L1")).toBe(true);
+  expect(created.filter(e => e.kind === "drawing_item")).toHaveLength(4);
+  expect(created.filter(e => ["question", "run_segment", "room", "level"].includes(e.kind))).toEqual([]);
+});
+
+it("draws the self-contained comparison when no versions were supplied", async () => {
+  const output = await execute({ modelId: "sample-only", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, designRiskChanges);
+  if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  expect(output.report?.find(r => r.label === "Rooms boxed as changed")?.value).toEqual(["C-1", "C-3"]);
 });

@@ -10179,6 +10179,8 @@ export interface RiskBucket {
   readonly levelName: string;
   readonly roomId?: string;
   readonly roomName?: string;
+  /** Current plan bounds of a changed room or space, in model millimetres. */
+  readonly changedBoundsMm?: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly roomNumber?: string;
   /** sf or m²; null for a level bucket in a room report (on the level, in no room) or a level with no rooms drawn. */
   readonly area: number | null;
