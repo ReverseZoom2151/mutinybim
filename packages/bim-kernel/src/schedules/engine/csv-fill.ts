@@ -336,7 +336,8 @@ function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec
       if (!text) return { ...reviewed, status: "blank" };
       const value = readValue(text, cell.unit, column);
       if (typeof value === "object") return { ...reviewed, status: "invalid", reason: value.reason };
-      if (held.size && held.has(set.elementIds[match.index]!)) {
+      const elementId = set.elementIds[match.index];
+      if (elementId !== undefined && held.has(elementId)) {
         const reason = "This item is locked. Unlock it first.";
         if (mode === "stage" && chosen.has(r.line)) fail(reason);
         return { ...reviewed, value, status: "invalid", reason };
