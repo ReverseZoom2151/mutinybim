@@ -301,9 +301,9 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   },
   {
     name: "schedule.billOfMaterials",
-    summary: "Bill of materials by product type: one row per part type with placed parts, with its count, product (or \"Generic, not selected\"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. Nothing is guessed; reads part, part_type and submittal.",
+    summary: "Bill of materials by product type: one row per part type with placed parts, with its count, product (or \"Generic, not selected\"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. With runs ({} for every run, or { systemKinds }), runs bought by length (busway, cable tray, duct, pipe) are listed too in runs: one row per system with its centreline length by size and the product stored with routes.setSystemProduct. Nothing is guessed; reads part, part_type and submittal (and run_segment and mep_system with runs).",
     signature: "billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials",
-    topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "count", "quantities"],
+    topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "count", "quantities", "busway", "by length"],
     example: kitExampleSource("bill-of-materials"),
   },
   {
@@ -319,6 +319,20 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
     signature: "billOfMaterialsSchedule(ctx: ScriptContext, input?: BillOfMaterialsReadOptions & { name?: string; id?: string }): string",
     topics: ["bill of materials", "bom", "schedule", "cut sheet", "long lead", "procurement"],
     example: kitExampleSource("bill-of-materials"),
+  },
+  {
+    name: "routes.setSystemProduct",
+    summary: "Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model, cutSheet and leadTime { weeks, source (required: a lead time with no source is refused), basis }. Stored as values on the system; a field left out keeps what is stored, null clears it. The bill of materials by length reads it.",
+    signature: "setSystemProduct(ctx: ScriptContext, systemId: string, input: RunProductInput): { readonly systemId: string }",
+    topics: ["busway", "cable tray", "run product", "system", "manufacturer", "cut sheet", "lead time", "long lead", "bill of materials", "procurement", "by length"],
+    example: kitExampleSource("bill-of-materials-runs"),
+  },
+  {
+    name: "documents.runBillOfMaterialsSchedule",
+    summary: "Create a live bill of materials by length: one row per system with runs (busway, cable tray, duct, pipe), with its sizes, product or \"Generic, not selected\", model, a linked cut sheet column, the stored lead time and its source, LONG LEAD over longLeadOver, and the centreline LENGTH. systemKinds keeps only those kinds. Prints the same rows as schedule.billOfMaterials runs. Returns the view id.",
+    signature: "runBillOfMaterialsSchedule(ctx: ScriptContext, input?: RunBillOfMaterialsScheduleOptions): string",
+    topics: ["bill of materials", "busway", "cable tray", "by length", "run length", "schedule", "cut sheet", "long lead", "procurement"],
+    example: kitExampleSource("bill-of-materials-runs"),
   },
   {
     name: "schedule.longLeadTimeline",

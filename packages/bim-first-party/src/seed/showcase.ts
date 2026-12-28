@@ -80,6 +80,7 @@ import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-dat
 import { showcaseBillOfMaterials } from "./showcase-bill-of-materials";
 import { showcaseSubmittalCoverageRecords, showcaseSubmittalCoverageSheet } from "./showcase-submittal-coverage";
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
+import { showcaseRunBillOfMaterials } from "./showcase-run-bill-of-materials";
 import { showcaseAssetRegister } from "./showcase-asset-register";
 import { showcaseInspectionChecklist } from "./showcase-inspection-checklist";
 import { showcaseCommissioningSheet } from "./showcase-commissioning";
@@ -8633,6 +8634,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSubmittalCoverageSheet(m));
   // E-154 (#2285): the long-lead types against the 4D stage that needs them, with order-by dates.
   m = runCmds(m, showcaseLongLeadTimeline(m));
+  // E-155 (#2285): busway and cable tray by length, their products stored on their systems.
+  m = runCmds(m, showcaseRunBillOfMaterials(m));
 
   // =========================================================================
   // WAVE 3 — Project Operating Schedule, Shared Performance Curve, Composable

@@ -981,6 +981,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "schedule"],
   },
   {
+    name: "bill-of-materials-runs",
+    title: "Busway and cable tray in the bill of materials, by length",
+    builds: "Routes a busway and a cable tray, stores the busway's product, cut sheet reference and lead time with its source on its system, then reads the runs by length (one row per system, length by size) and creates a live schedule that flags the busway long-lead and says the tray is generic, not selected.",
+    topics: ["bill of materials", "bom", "busway", "cable tray", "by length", "run length", "procurement", "long lead", "lead time", "cut sheet", "schedule"],
+  },
+  {
     name: "long-lead-timeline",
     title: "Long-lead timeline against the 4D stages",
     builds: "Places three switchboards and a generic fan, adds an early power stage and a later fit-out stage with planned starts, puts one switchboard in each, stores the switchboard's lead time with its source, then reads when it must be ordered against the stage that first needs it (checked against a status date) and creates a live long-lead timeline schedule.",

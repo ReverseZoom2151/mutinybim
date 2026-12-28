@@ -1732,6 +1732,7 @@ describe("createShowcaseDemoModel", () => {
       "E-152",
       "E-153",
       "E-154",
+      "E-155",
       "E-170",
       "E-201",
       "E-202",
@@ -2869,6 +2870,10 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: the long-lead timeline, two dated rows (showcase-long-lead-timeline.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(40);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-e154-long-lead-timeline")).toBe(true);
+      } else if (sh.number === "E-155") {
+        // One live schedule: busway and tray by length, two long-lead busways (showcase-run-bill-of-materials.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(40);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-e155-run-bill-of-materials")).toBe(true);
       } else if (sh.number === "E-170") {
         // One live block: LP-1's declared load scenarios, totals worked out as it draws (showcase-load-scenarios.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
