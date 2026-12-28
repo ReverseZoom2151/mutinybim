@@ -9709,6 +9709,21 @@ const authoredRecipes = defineRecipes([
     example: kitExampleSource("assistant-desk-layout"),
   },
   {
+    name: "Suggest a washroom fixture layout as a script",
+    task: "washroom layout",
+    summary: "Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty and reachable.",
+    steps: [
+      "Declare reads: { all: true }. Take the room the person named or selected, and the wall the fixtures go on.",
+      "Run building.roomConstraints(ctx, { space }). For each fixture, test a box round it: its side spacing (15 in. from its centre each side) and its clear floor in front. Skip any spot where that box meets an obstruction or a keepOut zone.",
+      "Place the fixtures with equipment.place and the person's types, or the built-in starter fixtures (builtin:plumbing-wc-flushometer@1, builtin:plumbing-lavatory@1), which carry their clear floor as a part clearance.",
+      "Check the result: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance on the level.",
+      "Report each check with ctx.report, so the preview says every fixture keeps its clear floor and reaches the door. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.",
+    ],
+    uses: ["building.roomConstraints", "equipment.place", "building.pathOfTravel", "checks.doorClearance"],
+    topics: ["layout suggestion", "assistant layout", "washroom layout", "restroom layout", "toilet room", "plumbing fixtures", "fixture layout", "clear floor space", "fixture spacing", "room constraints", "approval"],
+    example: kitExampleSource("assistant-washroom-layout"),
+  },
+  {
     name: "A chart on a sheet",
     task: "chart",
     summary: "A graph drawn from the model that redraws when its rows change.",

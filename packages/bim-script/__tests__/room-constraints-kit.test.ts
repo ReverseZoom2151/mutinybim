@@ -4,6 +4,7 @@ import { builtinFormTemplate, DEFAULT_SETTINGS, evaluateFormSchedule, executeCom
 import { building, defineScript, runScript, sliceModel, units, type RoomConstraintsResult, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
 import deskLayout from "../examples/assistant-desk-layout";
+import washroomLayout from "../examples/assistant-washroom-layout";
 
 installFirstPartyAddOns();
 const mm = units.mm;
@@ -183,5 +184,24 @@ describe("building.roomConstraints", () => {
     expect(routes?.value).toMatchObject({ desks: 15, reached: 15, noRoute: [] });
     expect(zones?.value).toEqual([]);
     expect(doors?.value).toEqual([]);
+  });
+
+  it("runs its washroom example: five fixtures past the door's swing, each with its clear floor and a 36 in. route", async () => {
+    const out = await run(washroomLayout);
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    const [constraints, placed, floors, routes, doors] = out.report ?? [];
+    expect(constraints?.value).toMatchObject({ doors: ["D-1: in"], windows: ["W-1"], obstructions: ["PR-1 (column)"], keepOut: ["D-1 swing", "D-1 clear path"], complete: true });
+    expect(placed?.value).toEqual({ placed: ["WC-1", "WC-2", "WC-3", "L-1", "L-2"], skipped: [] });
+    expect(floors?.label).toBe("Every fixture keeps its clear floor: yes");
+    expect(floors?.value).toMatchObject({ blocked: [], inDoorZones: [] });
+    expect((floors?.value as { zones: string[] }).zones).toHaveLength(5);
+    expect(routes?.label).toBe("Every fixture has a 36 in. route to the door: yes");
+    expect(routes?.value).toMatchObject({ fixtures: 5, reached: 5, noRoute: [] });
+    expect(doors?.value).toEqual([]);
+    // The door's swing and clear path push the first water closet east: no fixture stands west of the clear path's edge.
+    const parts = out.batches.flatMap((b) => b.commands).filter((c) => c.type === "place_part");
+    expect(parts).toHaveLength(5);
+    const pathEdge = 660_000 + 1294;
+    for (const p of parts) expect((p as { position: { x: number } }).position.x - 15 * 25.4).toBeGreaterThanOrEqual(pathEdge);
   });
 });
