@@ -192,9 +192,8 @@ export function checkCopiedCode(root, { write = false } = {}) {
     if (!fs.existsSync(noticeAbs)) problems.push(`${f.path}: its notice ${f.notice} is missing`);
     else if (source) {
       const text = fs.readFileSync(noticeAbs, "utf8");
-      const ids = source.license.replace(/[()]/g, " ").split(/\s+(?:OR|AND)\s+/i).map((t) => t.trim());
-      const words = ids.map((id) => LICENSE_TEXT[id]).filter(Boolean);
-      if (!words.some((w) => text.includes(w))) problems.push(`${f.path}: its notice ${f.notice} does not hold the ${source.license} license text`);
+      const evidenced = new Set([...COPIED_ALLOWED].filter((id) => LICENSE_TEXT[id] && text.includes(LICENSE_TEXT[id])));
+      if (!satisfies(source.license, evidenced)) problems.push(`${f.path}: its notice ${f.notice} does not hold the ${source.license} license text`);
     }
     if (f.revision === "unrecorded") notes.push(f.path);
   }

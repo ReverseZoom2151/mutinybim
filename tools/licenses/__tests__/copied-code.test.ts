@@ -180,3 +180,23 @@ test("this repository's copied code is all recorded and COPIED_CODE.md is curren
   expect(existsSync(join(repo, RECORD))).toBe(true);
   expect(checkCopiedCode(repo).problems).toEqual([]);
 });
+
+test("copied code cannot use an alternative to bypass a required file-level license", () => {
+  expect(licenseProblem("(MIT OR Apache-2.0) AND MPL-2.0")).toMatch(/file-level copyleft/);
+  expect(licenseProblem("MIT OR (Apache-2.0 AND MPL-2.0)")).toBeUndefined();
+  for (const expression of ["MIT OR", "MIT OR ()", "(MIT", "MIT WITH unknown", "MIT OR (ISC AND)"]) {
+    expect(licenseProblem(expression)).toBeDefined();
+  }
+});
+
+test.each(["MIT AND Apache-2.0", "(MIT AND Apache-2.0) OR ISC"])("the notice must cover one complete choice for %s", (expression) => {
+  cleanRepo(expression);
+  expect(check()).toEqual([expect.stringContaining("does not hold")]);
+  put("lib/ui/LICENSE-up.md", MIT + "\nApache License\n");
+  expect(check()).toEqual([]);
+});
+
+test("a complete alternative needs no text for an unused choice", () => {
+  cleanRepo("MIT OR (Apache-2.0 AND ISC)");
+  expect(check()).toEqual([]);
+});

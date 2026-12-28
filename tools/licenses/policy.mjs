@@ -19,6 +19,39 @@ export const COPIED_ALLOWED = new Set([...RUNTIME_ALLOWED].filter((id) => !FILE_
 
 /** Whether an SPDX expression is satisfied by `allowed` (OR: any branch; AND: every term). */
 export function satisfies(expr, allowed) {
-  const clean = expr.replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
-  return clean.split(/ OR /i).some((branch) => branch.split(/ AND /i).every((term) => allowed.has(term.replace(/\+$/, "").replace(/ WITH .*/i, "").trim())));
+  // Evaluate the allow-list subset of SPDX without flattening groups or
+  // expanding alternatives. Parse both operands even when the answer is known.
+  const tokens = expr.match(/[()]|[^()\s]+/gu) ?? [];
+  let cursor = 0;
+  function operand(depth) {
+    const id = tokens[cursor++];
+    if (id === "(") {
+      if (depth >= 64) return undefined;
+      const value = alternatives(depth + 1);
+      return tokens[cursor++] === ")" ? value : undefined;
+    }
+    if (!id || /^(AND|OR|WITH)$/i.test(id) || !/^[a-z0-9][a-z0-9.-]*$/i.test(id)) return undefined;
+    return allowed.has(id);
+  }
+  function conjunction(depth) {
+    let result = operand(depth);
+    while (result !== undefined && tokens[cursor]?.toUpperCase() === "AND") {
+      cursor++;
+      const next = operand(depth);
+      if (next === undefined) return undefined;
+      result = result && next;
+    }
+    return result;
+  }
+  function alternatives(depth) {
+    let result = conjunction(depth);
+    while (result !== undefined && tokens[cursor]?.toUpperCase() === "OR") {
+      cursor++;
+      const next = conjunction(depth);
+      if (next === undefined) return undefined;
+      result = result || next;
+    }
+    return result;
+  }
+  return alternatives(0) === true && cursor === tokens.length;
 }
