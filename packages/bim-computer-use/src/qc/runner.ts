@@ -5,14 +5,18 @@
 // not click, type or call a model. The colour scheme is changed by emulating the browser's preference, which the
 // editor's default "computer's setting" follows, so no toggle is touched.
 
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { insideSourceTree } from "../paths";
 import { BrowserDriver, findBrowser, type DriverEvent, type Observation } from "../cdp/browser";
 import { checkPageUrl, normalizeAllowedHost } from "../guards";
 import { checkAction, createPolicy, DEFAULT_LIMITS, type Policy } from "../policy";
-import { scrubSecrets } from "../redact";
 import { RefusedError, refuse, type Refusal } from "../refusal";
-import { TraceWriter } from "../trace";
+import { readBlob, TraceWriter } from "../trace";
 import { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, type CheckResult } from "./checks";
-import { pageSnapshot, READY_SCRIPT, readyState, SETTLE_SCRIPT, SNAPSHOT_SCRIPT, type Rect } from "./page-scripts";
+import { pageSnapshot, readyState, type Rect } from "./page-scripts";
 import { overallOutcome, QC_REPORT_VERSION, type QcReport } from "./report";
 
 export interface QcOptions {
@@ -40,7 +44,26 @@ export interface QcRun {
 
 const SCHEMES = ["light", "dark"] as const;
 const SHEET_NUMBER = /^[A-Z]{1,3}-\d{1,4}[A-Z]?$/;
-const MODEL_PATH = /^\/m\/[A-Za-z0-9_-]+\/?$/;
+const receipt = z.strictObject({
+  run: z.uuid(), authority: z.literal("in-process"), model: z.literal("showcase-demo"),
+  connections: z.number().int(), sheetId: z.string().min(1),
+});
+type Demo = z.infer<typeof receipt>;
+
+async function verifyDemo(page: URL, previous?: Demo): Promise<Demo> {
+  const endpoint = new URL("/debug/showcase-qc", page);
+  endpoint.search = new URLSearchParams({ sheet: page.searchParams.get("sheet") ?? "" }).toString();
+  try {
+    const response = await fetch(endpoint, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(5000) });
+    if (response.ok && !response.redirected && response.headers.get("content-type")?.startsWith("application/json")) {
+      const proof = receipt.safeParse(await response.json());
+      if (proof.success && (previous
+        ? proof.data.connections === 1 && proof.data.run === previous.run && proof.data.sheetId === previous.sheetId
+        : proof.data.connections === 0)) return proof.data;
+    }
+  } catch { /* No receipt is a refusal, without echoing a response or transport error. */ }
+  throw new RefusedError(refuse("evidence_unknown", "Start an unused BIM_DEV_DISPOSABLE_QC=1 Showcase with the requested sheet on loopback."));
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -60,7 +83,7 @@ export function qcTarget(url: string, sheet: string): { ok: true; page: URL; pol
   if (!created.ok) return created;
   const page = checkPageUrl(url, created.policy.allowedHosts);
   if (!page.ok) return page;
-  if (!MODEL_PATH.test(page.url.pathname)) return refuse("bad_url", "the address must be an editor model page, /m/<model>");
+  if (page.url.hostname !== "127.0.0.1" || page.url.pathname !== "/m/showcase-demo") return refuse("bad_url", "only the disposable Showcase on 127.0.0.1 can be checked");
   const target = new URL(page.url.href);
   target.search = "";
   target.hash = "";
@@ -79,11 +102,18 @@ const intersect = (rect: Rect, width: number, height: number) => {
 
 export async function runQc(options: QcOptions): Promise<QcRun> {
   const log = options.log ?? (() => undefined);
-  const widths = options.widths ?? [1600, 1024];
+  const widths = [...(options.widths ?? [1600, 1024])];
   const height = options.height ?? 1000;
   const target = qcTarget(options.url, options.sheet);
   if (!target.ok) return { outcome: "error", dir: null, report: null, refusal: target };
   const { page, policy } = target;
+
+  if (insideSourceTree(options.parent ?? tmpdir())) return { outcome: "error", dir: null, report: null, refusal: refuse("folder_not_private", "use an existing parent outside any source tree") };
+  if (!widths.length || widths.length > 2 || new Set(widths).size !== widths.length || ![...widths, height].every(n => Number.isInteger(n) && n >= 320 && n <= 3840))
+    return { outcome: "error", dir: null, report: null, refusal: refuse("bad_policy", "use one or two distinct viewport widths and dimensions from 320 to 3840") };
+  let demo: Demo;
+  try { demo = await verifyDemo(page); }
+  catch { return { outcome: "error", dir: null, report: null, refusal: refuse("evidence_unknown", "no fresh disposable Showcase receipt for this sheet") }; }
 
   const trace = TraceWriter.open({ keepCaptures: true, ...(options.parent ? { parent: options.parent } : {}) });
   if (!(trace instanceof TraceWriter)) return { outcome: "error", dir: null, report: null, refusal: trace };
@@ -101,7 +131,7 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
   const onEvent = (event: DriverEvent) => {
     if (event.refusal) {
       refusals.push({ code: event.refusal.code, detail: event.refusal.detail });
-      trace.record({ kind: "refusal", code: event.refusal.code, effect: event.refusal.effect, detail: event.refusal.detail, ...(event.url ? { url: event.url } : {}) });
+      trace.record({ kind: "refusal", code: event.refusal.code, effect: event.refusal.effect, detail: event.refusal.detail });
     } else if (event.note) {
       trace.record({ kind: "note", detail: event.note });
     }
@@ -113,42 +143,57 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
   let driver: BrowserDriver | null = null;
   let failed = false;
   try {
-    const executable = options.browser ?? (() => {
-      const found = findBrowser();
-      return found.state === "known" ? found.value : null;
-    })();
+    const found = options.browser ? findBrowser({ MUTINY_CU_BROWSER: options.browser }) : findBrowser();
+    const executable = found.state === "known" ? found.value : null;
     if (!executable) {
       notChecked.push({ what: "everything", why: "no local Chrome or Edge was found; set MUTINY_CU_BROWSER to one (the run never downloads a browser)" });
       failed = true;
     } else {
-      driver = await BrowserDriver.launch({ executable, allowedHosts: policy.allowedHosts, onEvent });
-      browserProduct = driver.product;
+      const browser = await BrowserDriver.launch({ executable, allowedHosts: policy.allowedHosts, page: page.href, onEvent });
+      driver = browser;
+      browserProduct = browser.product;
       log(`browser: ${browserProduct}`);
-      await driver.setViewport(widths[0] ?? 1600, height);
-      await driver.setColorScheme("light");
-      await driver.navigate(page.href);
-      const ready = await waitReady(driver, options.readyTimeoutMs ?? 120_000);
-      if (!ready.saved) notChecked.push({ what: "save state", why: "the editor never showed \"All changes saved\" before the time limit; captures may show a loading page" });
-      if (!ready.paper) notChecked.push({ what: "sheet", why: `sheet ${options.sheet} was not on the page before the time limit` });
-      trace.record({ kind: "ready", saved: ready.saved, paper: ready.paper });
+      await browser.setViewport(widths[0] ?? 1600, height);
+      await browser.setColorScheme("light");
+      await browser.navigate(page.href);
 
       let steps = 0;
-      const sessionStart = Date.now();
+      const sessionStart = startedAt.getTime();
+      const allow = async (action: "read" | "look") => {
+        if (refusals.length || trace.isStopped) throw new RefusedError(refuse("evidence_unknown", "an earlier refusal stopped capture"));
+        const pageHost = await browser.pageHost(page.href);
+        const decision = checkAction(policy, { steps, startedAt: sessionStart, now: Date.now() }, { action, pageHost });
+        if (!decision.ok) throw new RefusedError(decision);
+        steps++;
+      };
+      const ready = async (scheme: "light" | "dark") => {
+        await allow("read");
+        const result = readyState.safeParse(await browser.ready());
+        return result.success && result.data.saved && result.data.paper && result.data.idle &&
+          result.data.scheme === scheme && result.data.open === "sheet:" + demo.sheetId;
+      };
+      const timeout = Math.min(options.readyTimeoutMs ?? 120_000, policy.limits.maxMillis);
+      const deadline = Date.now() + timeout;
+      while (true) {
+        if (Date.now() >= deadline) throw new RefusedError(refuse("time_limit", "the requested sheet did not settle"));
+        if (await ready("light")) break;
+        await sleep(Math.min(Math.max(100, Math.ceil(timeout / 10)), Math.max(0, deadline - Date.now())));
+      }
       for (const scheme of SCHEMES) {
-        await driver.setColorScheme(scheme);
+        await browser.setColorScheme(scheme);
         for (const width of widths) {
-          await driver.setViewport(width, height);
-          await driver.evaluateIsolated(SETTLE_SCRIPT, 15_000).catch(() => undefined);
-          const decision = checkAction(policy, { steps, startedAt: sessionStart, now: Date.now() }, { action: "look", pageHost: await driver.pageHost() });
-          if (!decision.ok) {
-            onRefusal(decision);
-            notChecked.push({ what: `${scheme} at ${width} px`, why: `the look was refused (${decision.code})` });
-            continue;
-          }
-          steps += 1;
-          const look = await driver.look();
+          await browser.setViewport(width, height);
+          await allow("read");
+          if (await browser.settle() !== true) throw new RefusedError(refuse("evidence_unknown", "the viewport did not settle"));
+          const verify = async () => {
+            await verifyDemo(page, demo);
+            if (!await ready(scheme)) throw new RefusedError(refuse("evidence_unknown", "the requested sheet or colour scheme changed"));
+          };
+          await verify();
+          await allow("look");
+          const look = await browser.look(async () => { await verify(); await allow("read"); });
+          await recordLook(browser, trace, look, scheme, width, captures, checks, notChecked, verify, allow);
           log(`look ${scheme} ${width}px: ${look.captureId}`);
-          await recordLook(driver, trace, look, scheme, width, captures, checks, notChecked);
         }
       }
     }
@@ -161,7 +206,15 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
     await driver?.close().catch(() => undefined);
   }
 
-  const outcome: QcReport["outcome"] = failed ? "error" : overallOutcome(checks.map((check) => check.status));
+  for (const scheme of SCHEMES) for (const width of widths) for (const part of ["viewport", "toolbar", "paper"]) {
+    const capture = captures.find(c => c.scheme === scheme && c.width === width && c.part === part);
+    const what = `${part} capture, ${scheme} at ${width} px`;
+    if ((!capture?.file || !readBlob(trace.dir, capture.sha384, "png").ok) && !notChecked.some(item => item.what === what))
+      notChecked.push({ what, why: "required image missing or unreadable" });
+  }
+  const incomplete = notChecked.length > 0 || checks.length !== widths.length * SCHEMES.length * 4;
+  const outcome: QcReport["outcome"] = failed || refusals.length || trace.isStopped ? "error"
+    : overallOutcome([...checks.map(check => check.status), ...(incomplete ? ["unknown" as const] : [])]);
   const report: QcReport = {
     version: QC_REPORT_VERSION,
     tool: "bim-computer-use qc",
@@ -175,28 +228,22 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
     captures,
     checks,
     notChecked,
-    pageErrors: (driver?.errors ?? []).map((error) => ({ source: error.source, text: scrubSecrets(error.text) })),
+    pageErrors: (driver?.errors ?? []).map((error) => ({ source: error.source, text: "details omitted" })),
     refusals,
   };
-  const written = trace.writeFile("report.json", `${JSON.stringify(report, null, 2)}\n`);
-  if (written) notChecked.push({ what: "report", why: written.detail });
-  trace.record({ kind: "outcome", outcome, checks: checks.length, pageErrors: report.pageErrors.length });
-  trace.close(outcome);
-  return { outcome, dir: trace.dir, report };
-}
-
-async function waitReady(driver: BrowserDriver, timeoutMs: number): Promise<{ saved: boolean; paper: boolean }> {
-  const deadline = Date.now() + timeoutMs;
-  let last = { saved: false, paper: false };
-  while (Date.now() < deadline) {
-    const state = readyState.safeParse(await driver.evaluateIsolated(READY_SCRIPT, 5_000).catch(() => null));
-    if (state.success) {
-      last = { saved: state.data.saved, paper: state.data.paper };
-      if (last.saved && last.paper) return last;
+  try {
+    const stopped = trace.record({ kind: "outcome", outcome, checks: checks.length, pageErrors: report.pageErrors.length });
+    const written = stopped ?? trace.writeFile("report.json", `${JSON.stringify(report, null, 2)}\n`);
+    if (written || !existsSync(path.join(trace.dir, "report.json"))) {
+      report.outcome = "error";
+      notChecked.push({ what: "report", why: written?.detail ?? "the report was not saved" });
     }
-    await sleep(500);
+    trace.close(report.outcome);
+  } catch {
+    report.outcome = "error";
+    notChecked.push({ what: "report", why: "the trace or report could not be saved" });
   }
-  return last;
+  return { outcome: report.outcome, dir: trace.dir, report };
 }
 
 async function recordLook(
@@ -208,39 +255,43 @@ async function recordLook(
   captures: QcReport["captures"],
   checks: QcReport["checks"],
   notChecked: QcReport["notChecked"],
+  verify: () => Promise<void>,
+  allow: (action: "look" | "read") => Promise<void>,
 ): Promise<void> {
-  const shot = trace.putBlob(look.screenshot, "png");
-  const tree = trace.putBlob(Buffer.from(JSON.stringify(look.tree.nodes)), "json");
-  const addCapture = (part: "viewport" | "toolbar" | "paper", stored: typeof shot) => {
-    if ("ok" in stored) return notChecked.push({ what: `${part} capture, ${scheme} at ${width} px`, why: stored.detail });
-    return captures.push({ captureId: look.captureId, scheme, width, part, file: stored.file ?? null, sha384: stored.sha384, bytes: stored.bytes });
-  };
-  addCapture("viewport", shot);
-  trace.record({
-    kind: "look", action: "look", capture: look.captureId, scheme, width, url: look.frame.url, navigations: look.frame.navigations,
-    screenshotSha384: "ok" in shot ? null : shot.sha384, treeSha384: "ok" in tree ? null : tree.sha384,
-    treeNodes: look.tree.nodes.length, complete: look.tree.complete, stopReason: look.tree.stopReason,
-  });
-
+  // Keep images in memory until the whole frame is revalidated. Do not persist raw accessibility nodes.
+  const images: Array<["viewport" | "toolbar" | "paper", Buffer]> = [["viewport", look.screenshot]];
   const results: CheckResult[] = [checkUnnamedControls(look.tree)];
-  const snapshot = pageSnapshot.safeParse(await driver.evaluateIsolated(SNAPSHOT_SCRIPT, 20_000).catch(() => null));
-  if (!snapshot.success) {
-    notChecked.push({ what: `contrast, colour source and paper, ${scheme} at ${width} px`, why: "the page snapshot could not be read" });
-    for (const id of ["control-contrast", "colour-source", "paper-black-on-white"] as const) {
-      results.push({ id, status: "unknown", summary: "the page snapshot could not be read", findings: [], notRead: "page snapshot" });
+  await verify();
+  await allow("read");
+  const snapshot = pageSnapshot.safeParse(await driver.snapshot());
+  if (!snapshot.success) throw new RefusedError(refuse("evidence_unknown", "the editor snapshot is incomplete"));
+  const data = snapshot.data;
+  if (data.viewport.width !== width || !data.toolbarId) throw new RefusedError(refuse("evidence_unknown", "wrong viewport or ribbon"));
+  results.push(checkControlContrast(data.controls, data.controlsCapped), checkColourSource(data.inline, data.styledCapped), checkPaper(data.paper));
+  for (const [part, rect] of [["toolbar", data.toolbar], ["paper", data.paper.state === "known" ? data.paper.rect : null]] as const) {
+    const clip = rect ? intersect(rect, data.viewport.width, data.viewport.height) : null;
+    if (!clip) {
+      notChecked.push({ what: `${part} capture, ${scheme} at ${width} px`, why: `no visible ${part} on the page` });
+      continue;
     }
-  } else {
-    const data = snapshot.data;
-    results.push(checkControlContrast(data.controls, data.controlsCapped), checkColourSource(data.inline, data.styledCapped), checkPaper(data.paper));
-    for (const [part, rect] of [["toolbar", data.toolbar], ["paper", data.paper.state === "known" ? data.paper.rect : null]] as const) {
-      const clip = rect ? intersect(rect, data.viewport.width, data.viewport.height) : null;
-      if (!clip) {
-        notChecked.push({ what: `${part} capture, ${scheme} at ${width} px`, why: `no visible ${part} on the page` });
-        continue;
-      }
-      addCapture(part, trace.putBlob(await driver.screenshot(clip), "png"));
-    }
+    await verify();
+    await allow("look");
+    images.push([part, await driver.screenshot(clip)]);
   }
+  await verify();
+  for (const [part, bytes] of images) {
+    if (bytes.length <= 8 || !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
+      throw new RefusedError(refuse("evidence_unknown", "the screenshot was not a PNG"));
+    const stored = trace.putBlob(bytes, "png");
+    if ("ok" in stored) {
+      notChecked.push({ what: `${part} capture, ${scheme} at ${width} px`, why: stored.detail });
+      throw new RefusedError(stored);
+    }
+    captures.push({ captureId: look.captureId, scheme, width, part, file: stored.file ?? null, sha384: stored.sha384, bytes: stored.bytes,
+      ...(part === "toolbar" ? { toolbarId: "ribbon-commands" as const } : {}) });
+  }
+  trace.record({ kind: "look", action: "look", capture: look.captureId, scheme, width, navigations: look.frame.navigations,
+    treeNodes: look.tree.nodes.length, complete: look.tree.complete, stopReason: look.tree.stopReason });
   for (const result of results) {
     checks.push({ id: result.id, scheme, width, status: result.status, summary: result.summary, findings: result.findings.map((finding) => ({ ...finding })), ...(result.notRead ? { notRead: result.notRead } : {}) });
     trace.record({ kind: "check", check: result.id, scheme, width, status: result.status, findingCount: result.findings.length });

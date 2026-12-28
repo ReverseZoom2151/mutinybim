@@ -16,7 +16,7 @@ export { CaptureRegistry, type CaptureFrame, type CaptureId } from "./capture";
 export { redactTraceRecord, redactUrl, scrubSecrets } from "./redact";
 export { createPrivateFolder, sddlIsPrivate } from "./private-folder";
 export { DEFAULT_BUDGET, readBlob, readTrace, sha384, TRACE_FILE, TRACE_VERSION, TraceWriter, traceLine, type TraceBudget, type TraceLine } from "./trace";
-export { BrowserDriver, findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/browser";
+export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/browser";
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";

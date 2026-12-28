@@ -5,12 +5,13 @@
 // Exit codes: 0 every check passed, 1 a check failed, 2 something could not be checked, 3 the run could not finish
 // or was refused. An unknown is never reported as a pass.
 
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { insideSourceTree } from "./paths";
 import { runQc } from "./qc/runner";
 
-const USAGE = "usage: qc --url http://127.0.0.1:<port>/m/<model> --sheet <number> [--width 1600,1024] [--parent <folder outside the source tree>]";
+const USAGE = "usage: qc --url http://127.0.0.1:<port>/m/showcase-demo --sheet <number> [--width 1600,1024] [--parent <folder outside the source tree>]";
 
 function argument(args: readonly string[], name: string): string | undefined {
   const at = args.indexOf(`--${name}`);
@@ -50,7 +51,10 @@ async function main(args: readonly string[]): Promise<number> {
     for (const item of report.notChecked) console.log(`not checked: ${item.what}: ${item.why}`);
     console.log(`page errors: ${report.pageErrors.length}; refusals: ${report.refusals.length}; captures: ${report.captures.length}`);
   }
-  console.log(`outcome: ${run.outcome}; report: ${run.dir ? path.join(run.dir, "report.json") : "none"}`);
+  const file = run.dir && path.join(run.dir, "report.json");
+  const saved = file && run.report && existsSync(file);
+  console.log(`outcome: ${run.outcome}; report: ${saved ? file : "none"}`);
+  if (!saved) return 3;
   return { pass: 0, fail: 1, unknown: 2, error: 3 }[run.outcome];
 }
 

@@ -11,14 +11,20 @@ export const READY_SCRIPT = `(() => {
   const chip = document.querySelector('[data-testid="building-model-save-state"]');
   const saved = !!chip && /All changes saved/.test(chip.textContent || "");
   const paper = !!document.querySelector('[data-testid="drawing-paper"]');
-  return { saved, paper };
+  const root = document.querySelector('[data-testid="building-model-root"]');
+  const idle = root?.dataset.phase === "ready" && root.dataset.mutinyIdle !== "false";
+  const scheme = root?.closest("[data-mutiny-scheme]")?.dataset.mutinyScheme;
+  return { saved, paper, open: root?.dataset.open || "", idle, scheme: scheme || "" };
 })()`;
 
 export interface ReadyState {
+  idle: boolean;
+  scheme: string;
+  open: string;
   saved: boolean;
   paper: boolean;
 }
-export const readyState: z.ZodType<ReadyState> = z.looseObject({ saved: z.boolean(), paper: z.boolean() });
+export const readyState: z.ZodType<ReadyState> = z.looseObject({ saved: z.boolean(), paper: z.boolean(), open: z.string(), scheme: z.string(), idle: z.boolean() });
 
 /** Waits two frames and for fonts, so a capture is not taken mid-paint. */
 export const SETTLE_SCRIPT = `(async () => {
@@ -114,9 +120,9 @@ export const SNAPSHOT_SCRIPT = `(() => {
     }
     paperState = { state: "known", rect: rectOf(paper), bg: bg ? bg.slice(0, 3).map((v) => Math.round(v)) : null, bgAlpha: bg ? bg[3] : null, texts, nearWhite, unreadable, textsCapped: texts >= MAX_TEXT };
   }
-  const toolbar = [...document.querySelectorAll('[role="toolbar"], header')].find(visible);
+  const toolbar = [...document.querySelectorAll('[role="toolbar"][data-testid="ribbon-commands"]')].find(visible);
   return { controls, controlsCapped: controls.length >= MAX_CONTROLS, inline, styledCapped: styledSeen > MAX_STYLED, paper: paperState,
-    toolbar: toolbar ? rectOf(toolbar) : null, viewport: { width: innerWidth, height: innerHeight } };
+    toolbarId: toolbar?.dataset.testid || null, toolbar: toolbar ? rectOf(toolbar) : null, viewport: { width: innerWidth, height: innerHeight } };
 })()`;
 
 const rect = z.looseObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
@@ -159,6 +165,7 @@ export const pageSnapshot = z.looseObject({
   inline: z.array(inlineColour),
   styledCapped: z.boolean(),
   paper,
+  toolbarId: z.literal("ribbon-commands").nullable(),
   toolbar: rect.nullable(),
   viewport: z.looseObject({ width: z.number(), height: z.number() }),
 });

@@ -35,6 +35,12 @@ describe("unnamed controls (#3447, #3498)", () => {
     expect(checkUnnamedControls(tree([node("1", "button", "")], false)).status).toBe("fail");
   });
 
+  it("refuses to certify absent or malformed trees and catches unnamed native controls", () => {
+    expect(checkUnnamedControls(tree([])).status).toBe("unknown");
+    expect(checkUnnamedControls(tree([{ nodeId: "1" }])).status).toBe("unknown");
+    expect(checkUnnamedControls(tree([node("1", "ComboBoxSelect", "")])).status).toBe("fail");
+  });
+
   it("is unknown when a name could not be read", () => {
     expect(checkUnnamedControls(tree([node("1", "button")])).status).toBe("unknown");
   });

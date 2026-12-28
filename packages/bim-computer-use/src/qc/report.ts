@@ -24,6 +24,7 @@ export const qcReport = z.looseObject({
     captureId: z.string(),
     scheme: z.enum(["light", "dark"]),
     width: z.number(),
+    toolbarId: z.literal("ribbon-commands").optional(),
     part: z.enum(["viewport", "toolbar", "paper"]),
     file: z.string().nullable(),
     sha384: z.string().regex(/^[0-9a-f]{96}$/),

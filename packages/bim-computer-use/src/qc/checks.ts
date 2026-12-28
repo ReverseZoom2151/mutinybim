@@ -29,6 +29,7 @@ const cap = (findings: Finding[]) => findings.slice(0, MAX_FINDINGS);
 /** Roles a person can operate. A node with one of them and no accessible name is a finding. */
 const INTERACTIVE_ROLES = new Set([
   "button", "link", "checkbox", "radio", "textbox", "searchbox", "combobox", "listbox", "menuitem", "menuitemcheckbox",
+  "togglebutton", "popupbutton", "comboboxselect", "comboboxmenubutton", "listboxoption", "textfield", "colorwell", "date", "datetime", "inputtime",
   "menuitemradio", "tab", "switch", "slider", "spinbutton", "treeitem", "option",
 ]);
 
@@ -37,8 +38,10 @@ export function checkUnnamedControls(tree: AxTree): CheckResult {
   let unreadable = 0;
   for (const node of tree.nodes) {
     if (node.ignored === true) continue;
-    const role = node.role?.value;
-    if (typeof role !== "string" || !INTERACTIVE_ROLES.has(role)) continue;
+    const raw = node.role?.value;
+    if (typeof raw !== "string" || !raw.trim()) { unreadable++; continue; }
+    const role = raw.toLowerCase();
+    if (!INTERACTIVE_ROLES.has(role)) continue;
     const name = node.name?.value;
     if (name === undefined || typeof name !== "string") {
       unreadable += 1;
@@ -50,7 +53,9 @@ export function checkUnnamedControls(tree: AxTree): CheckResult {
     return { id: "unnamed-controls", status: "fail", summary: `${findings.length} control(s) have no accessible name`, findings: cap(findings), ...(tree.complete ? {} : { notRead: `the tree was cut short (${tree.stopReason}); more may exist` }) };
   }
   if (!tree.complete) return { id: "unnamed-controls", status: "unknown", summary: "the accessibility tree was cut short, so absence cannot be shown", findings: [], notRead: `stop reason ${tree.stopReason}` };
-  if (unreadable) return { id: "unnamed-controls", status: "unknown", summary: `${unreadable} control name(s) could not be read`, findings: [], notRead: "names missing from the tree" };
+  if (!tree.nodes.some(node => !node.ignored && node.role?.value !== "RootWebArea") || tree.total !== tree.nodes.length)
+    return { id: "unnamed-controls", status: "unknown", summary: "the tree is empty or incomplete", findings: [], notRead: "missing nodes" };
+  if (unreadable) return { id: "unnamed-controls", status: "unknown", summary: `${unreadable} control name(s) or role(s) could not be read`, findings: [], notRead: "names missing from the tree" };
   return { id: "unnamed-controls", status: "pass", summary: "every control in the accessibility tree has a name", findings: [] };
 }
 
@@ -102,6 +107,6 @@ export function checkPaper(paper: PaperSnapshot): CheckResult {
   if (!white) findings.push({ testid: "drawing-paper", what: `the paper is rgb(${paper.bg.join(", ")}), not white` });
   if (paper.nearWhite > 0) findings.push({ testid: "drawing-paper", what: `${paper.nearWhite} drawing text(s) are nearly white on the paper` });
   if (findings.length) return { id: "paper-black-on-white", status: "fail", summary: "the sheet paper is not black on white", findings };
-  if (paper.unreadable > 0 || paper.textsCapped) return { id: "paper-black-on-white", status: "unknown", summary: "the paper is white; some drawing text could not be read", findings: [], notRead: `${paper.unreadable} unreadable text colour(s)${paper.textsCapped ? ", text list capped" : ""}` };
+  if (paper.texts === 0 || paper.unreadable > 0 || paper.textsCapped) return { id: "paper-black-on-white", status: "unknown", summary: "the paper is white; some drawing text could not be read", findings: [], notRead: `${paper.unreadable} unreadable text colour(s)${paper.textsCapped ? ", text list capped" : ""}` };
   return { id: "paper-black-on-white", status: "pass", summary: `the paper is white and none of its ${paper.texts} texts are nearly white`, findings: [] };
 }

@@ -15,6 +15,7 @@ import { absent, known, unknown, type Evidence, type StopReason } from "../evide
 import { checkNavigation, checkPageUrl, devToolsSocketFromFile, launchArgs, onDownload, onNewTarget, RUNNER_METHODS } from "../guards";
 import { refuse, RefusedError, type Refusal } from "../refusal";
 import { sha384 } from "../trace";
+import { READY_SCRIPT, SETTLE_SCRIPT, SNAPSHOT_SCRIPT } from "../qc/page-scripts";
 import { CdpClient, type CdpEvent } from "./client";
 
 /** Where a local Chrome or Edge is, if any. `MUTINY_CU_BROWSER` overrides, but must still name a Chromium browser. */
@@ -93,6 +94,7 @@ export interface LaunchOptions {
   readonly allowedHosts: readonly string[];
   /** Called for every refusal and note, so the runner can trace it. */
   readonly onEvent: (event: DriverEvent) => void;
+  readonly page?: string;
   readonly timeoutMs?: number;
   readonly maxAxNodes?: number;
 }
@@ -188,7 +190,7 @@ export class BrowserDriver {
     await client.send("Runtime.enable", {}, sessionId);
     await client.send("Log.enable", {}, sessionId);
     await client.send("Accessibility.enable", {}, sessionId);
-    await client.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, sessionId);
+    await client.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, sessionId);
   }
 
   private async onEvent(event: CdpEvent, discovering: boolean): Promise<void> {
@@ -211,7 +213,11 @@ export class BrowserDriver {
         if (event.sessionId !== sessionId) return;
         const parsed = pausedRequest.safeParse(event.params);
         if (!parsed.success) return;
-        const decision = checkNavigation(parsed.data.request.url, options.allowedHosts);
+        const url = parsed.data.request.url;
+        const document = event.params.resourceType === "Document";
+        const decision = options.page && document && options.page !== url
+          ? refuse("navigation_error", "only the requested sheet document can load")
+          : checkNavigation(url, options.allowedHosts);
         if (decision.ok) {
           await client.send("Fetch.continueRequest", { requestId: parsed.data.requestId }, sessionId);
         } else {
@@ -311,7 +317,11 @@ export class BrowserDriver {
    * Runs one of the package's own read-only scripts in a private isolated world, so page script can neither see nor
    * change it. Fixed options: value returned by copy, no user gesture, no console helpers.
    */
-  async evaluateIsolated(expression: string, timeoutMs = 15_000): Promise<unknown> {
+  async ready(): Promise<unknown> { return this.#evaluateIsolated(READY_SCRIPT, 5_000); }
+  async settle(): Promise<unknown> { return this.#evaluateIsolated(SETTLE_SCRIPT); }
+  async snapshot(): Promise<unknown> { return this.#evaluateIsolated(SNAPSHOT_SCRIPT, 20_000); }
+
+  async #evaluateIsolated(expression: string, timeoutMs = 15_000): Promise<unknown> {
     const { frameTree } = await this.client.call(frameTreeReply, "Page.getFrameTree", {}, this.sessionId);
     const { executionContextId } = await this.client.call(isolatedWorldReply, "Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "mutiny-computer-use", grantUniveralAccess: false }, this.sessionId);
     const reply = await this.client.call(evaluateReply, "Runtime.evaluate", {
@@ -325,12 +335,13 @@ export class BrowserDriver {
    * The page's `host:port`, read where page script cannot fake it: the origin from an isolated world must match the
    * main frame URL the browser reports. Anything else is `unknown`.
    */
-  async pageHost(): Promise<Evidence<string>> {
+  async pageHost(expected?: string): Promise<Evidence<string>> {
     try {
       const { frameTree } = await this.client.call(frameTreeReply, "Page.getFrameTree", {}, this.sessionId);
-      const origin = await this.evaluateIsolated("window.origin", 5_000);
+      const origin = await this.#evaluateIsolated("window.origin", 5_000);
       if (typeof origin !== "string") return unknown("the page origin was not text");
       const frameUrl = new URL(frameTree.frame.url);
+      if (expected !== undefined && (frameUrl.href !== expected || this.navigations !== 1)) return unknown("the requested editor page changed");
       if (frameUrl.origin !== origin) return unknown("the page origin and the frame URL disagree");
       if (frameUrl.protocol !== "http:") return absent();
       return known(`${frameUrl.hostname.toLowerCase()}:${frameUrl.port || "80"}`);
@@ -370,8 +381,9 @@ export class BrowserDriver {
   }
 
   /** One look: a screenshot, the accessibility tree and a fresh one-use capture id bound to this frame. */
-  async look(): Promise<Observation> {
+  async look(beforeTree?: () => Promise<void>): Promise<Observation> {
     const screenshot = await this.screenshot();
+    await beforeTree?.();
     const tree = await this.readAxTree();
     const frame: CaptureFrame = { url: this.url, navigations: this.navigations, viewport: { ...this.viewport } };
     const digest = sha384(screenshot);

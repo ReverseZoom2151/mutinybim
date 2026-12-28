@@ -8,13 +8,25 @@ This slice only looks and reads. It does not click, type or call a model.
 
 ## The visual QC run (#3447)
 
-Start a disposable Showcase as in the
-[local runbook](../../.agents/skills/feature-qc/references/mutiny-bim.md), then:
+In one terminal, start a fresh Showcase with the disposable mode enabled.
+Leave it unopened. This mode binds to 127.0.0.1, uses the in-memory model
+server, and disables local linked files, saved drawing sets and custom libraries.
+
+```sh
+BIM_DEV_DISPOSABLE_QC=1 npm run demo
+```
+
+In another terminal, run the check and stop the demo afterwards.
 
 ```sh
 node --import tsx packages/bim-computer-use/src/cli.ts qc \
-  --url http://127.0.0.1:3197/m/showcase-demo --sheet C-104
+  --url http://127.0.0.1:3095/m/showcase-demo --sheet C-104
 ```
+
+The runner checks the local demo receipt, the exact sheet, the resolved theme
+and the editor's saved state before retaining images. A different server run,
+another connected editor or a change to Main invalidates the run. Use one or
+two distinct widths with `--width`. The default pair exercises both layouts.
 
 It opens the sheet in a fresh headless Chrome or Edge, waits for "Connected.
 All changes saved", and looks at it in light and dark at 1600 and 1024 px. The
@@ -53,17 +65,14 @@ executable if it is not in the usual place.
   allows a look only on a `known` allowed origin, read in an isolated world and
   matched with the frame URL. A check that says something is absent passes only
   on a complete look.
-- **Traces (#3503).** Text fields are redacted before anything reaches disk, URLs
-  lose their query, and secret shapes are scrubbed. Screenshots and trees are
-  stored once by `sha384` digest and kept only when the session opts in (the QC
-  run does). The folder must be private to the person, or nothing is written. A
-  session stops recording at a size budget.
-
-The report keeps page and console error messages so a person can act on them.
-They are kept in the private folder only and are not copied into the trace.
+- **Traces (#3503).** Only verified screenshots are kept as blobs, once per
+  digest. Accessibility trees stay in memory. Reports omit console and page
+  error text. The runner requires a private folder outside source trees and
+  stops recording at its size budget. A missing capture or failed report write
+  prevents a pass.
 
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
 (slice 4), replay and MutinyBench screen tasks (slice 5), and desktop drivers
-(slice 6 onward). Network requests other than documents are not checked yet.
+(slice 6 onward).
