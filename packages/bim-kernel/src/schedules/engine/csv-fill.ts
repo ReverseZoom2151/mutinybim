@@ -365,3 +365,48 @@ export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsv
     affectedElementIds: [...affected],
   };
 }
+
+/** The CSV fill without `apply`: what a dry run reads. */
+export type ScheduleCsvCheckSpec = Omit<ScheduleCsvFillSpec, "apply">;
+
+/**
+ * What a line would do if chosen. `ready` matches one row and reads cleanly, so
+ * listing it in `apply` writes it. Every other status writes nothing either way.
+ */
+export type ScheduleCsvCheckStatus = "ready" | "blank_key" | "duplicate_key" | "no_row" | "several_rows" | "invalid" | "nothing_to_apply";
+
+export const SCHEDULE_CSV_CHECK_STATUSES: readonly ScheduleCsvCheckStatus[] = ["ready", "blank_key", "duplicate_key", "no_row", "several_rows", "invalid", "nothing_to_apply"];
+
+export interface ScheduleCsvCheckLine extends Omit<ScheduleCsvLine, "status"> {
+  readonly status: ScheduleCsvCheckStatus;
+}
+
+export interface ScheduleCsvCheck {
+  readonly basis: "supplied";
+  readonly mapping: Omit<ScheduleCsvReceipt["mapping"], "selectedLines">;
+  readonly counts: Readonly<Record<ScheduleCsvCheckStatus, number>>;
+  /** Every data line, in file order. */
+  readonly lines: readonly ScheduleCsvCheckLine[];
+  /** The lines that would write, in file order: pass these, or some of them, as `apply`. */
+  readonly ready: readonly number[];
+}
+
+/**
+ * A dry run of `stageScheduleCsvFill` with no `apply` list: every data line is
+ * read and matched exactly as a fill would, and nothing is staged. Lines that
+ * would write are `ready`, so a person can pick from them before the real fill.
+ */
+export function checkScheduleCsv(session: ScheduleSession, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
+  if (!spec || typeof spec !== "object") fail("Give the CSV check as { csv, match, columns }.");
+  if ("apply" in spec) fail("A dry run writes nothing, so it takes no apply list. Pass its ready lines, or some of them, as apply to the fill.");
+  const [, ...data] = parseScheduleCsv(spec.csv);
+  const staged = stageScheduleCsvFill(session, { ...spec, apply: data.map((r) => r.line) });
+  const lines = staged.receipt.lines.map((line): ScheduleCsvCheckLine => {
+    if (line.status === "applied") return { ...line, status: "ready" };
+    if (line.status === "not_selected") throw new Error(`Line ${line.line} was chosen for the dry run and still reads as not selected.`);
+    return { ...line, status: line.status };
+  });
+  const mapping = { match: staged.receipt.mapping.match, columns: staged.receipt.mapping.columns };
+  const counts = Object.fromEntries(SCHEDULE_CSV_CHECK_STATUSES.map((s) => [s, lines.filter((l) => l.status === s).length])) as Record<ScheduleCsvCheckStatus, number>;
+  return { basis: "supplied", mapping, counts, lines, ready: lines.filter((l) => l.status === "ready").map((l) => l.line) };
+}

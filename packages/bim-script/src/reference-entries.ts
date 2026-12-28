@@ -6007,6 +6007,13 @@ export default defineScript({
     topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values", "script and sheet disagree", "reads slice", "missing kinds"],
   },
   {
+    name: "documents.previewScheduleCsv",
+    summary: "A dry run of the CSV form of `documents.editScheduleCells`: pass `{ csv, match, columns }` with no `apply`. Every data line is read and matched exactly as the fill would, and nothing is written. Each line's status is `ready` (it would write), `blank_key`, `duplicate_key`, `no_row`, `several_rows`, `invalid` (a value can't be read, such as a length with no unit) or `nothing_to_apply`, with each cell as supplied and the row's value now. `ready` lists the lines that would write: pass them, or some of them, as `apply` to the fill (example `schedule-csv-dry-run`, Showcase G-470).",
+    signature: "previewScheduleCsv(ctx: ScriptContext, schedule: string, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck",
+    example: kitExampleSource("schedule-csv-dry-run"),
+    topics: ["csv", "paste csv", "dry run", "check csv", "preview csv", "line status", "choose lines", "ready lines", "import values", "fill schedule from spreadsheet", "supplier list"],
+  },
+  {
     name: "documents.editScheduleCells",
     summary: "Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows. A type edit affects every instance, including locked ones. A grouped instance edit leaves out items an element, group or category lock holds: `affectedElementIds` lists only the items it changes, and `confirm` says how many stay as they are (\"Changes 2 of 3 items on this row. 1 is locked and stays as it is.\"); if every item is locked it refuses with \"Unlock them first.\" (example `grouped-row-locked-item`). A static table's typed-in cells change with `documents.editStaticTable`. Pasted CSV text instead: `{ csv, match: { csv: \"Mark\", column: \"mark\" }, columns: [{ csv, column, unit | unitFrom }], apply: [line numbers] }` writes only the listed lines and returns every line's status in `result.csv` (example `schedule-csv-handoff`).",
     signature: "editScheduleCells(ctx: ScriptContext, schedule: string, edits: readonly ScheduleCellEditSpec[] | ScheduleCsvFillSpec): ScheduleCellEditResult",

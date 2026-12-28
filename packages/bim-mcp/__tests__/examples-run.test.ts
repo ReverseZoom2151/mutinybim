@@ -4138,6 +4138,22 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.find((x) => x.label === "Asks first")?.value).toEqual(["Changes 2 of 3 items on this row. 1 is locked and stays as it is."]);
   }, 120_000);
 
+  it("schedule-csv-dry-run on Showcase: checks the CSV against G-467's schedule, then fills only the ready lines (#2320)", async () => {
+    const r = await runExample(KIT_EXAMPLE_SOURCES["schedule-csv-dry-run"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(r.report?.find((x) => x.label === "Ready lines")?.value).toEqual([2, 4]);
+    expect(r.report?.find((x) => x.label === "Dry run")?.value).toEqual([
+      "2 CSV-2: ready",
+      expect.stringMatching(/^3 CSV-1: invalid \(Say which unit/),
+      "4 CSV-4: ready",
+      "5 CSV-8: no_row (No schedule row has MARK CSV-8.)",
+    ]);
+    const values = (id: string) => { const el = r.model.elements[id]; return el?.kind === "part" ? el.values : undefined; };
+    expect(values("csv-2")).toMatchObject({ run_length: 1800, supplier_note: "Measured on second visit" });
+    expect(values("csv-4")).toMatchObject({ run_length: 3100, supplier_note: "Duplicate resolved" });
+    // The line with no unit was reported and never chosen: CSV-1 keeps G-467's values.
+    expect(values("csv-1")).toMatchObject({ run_length: 2500, supplier_note: "Checked on site" });
+  }, 120_000);
+
   it("drawing-index: a live list of the sheets in set order, under discipline headings, its numbers and titles on the left", async () => {
     const r = await run("drawing-index");
     expect(r.report?.find((x) => x.label === "Drawing index")?.value).toEqual([["G-001", "Cover and drawing index"], ["S-901", "Foundation plan"], ["A-901", "First floor plan"], ["A-902", "North and south exterior elevations"]]);
