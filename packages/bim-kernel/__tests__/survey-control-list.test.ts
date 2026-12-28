@@ -73,6 +73,29 @@ describe("reviewSurveyControlList", () => {
     expect(() => reviewSurveyControlList(undefined, spec("A,1,2,3"))).toThrow("The site has no saved CRS code, horizontal datum, vertical datum or linear unit.");
   });
 
+  it("never picks one of two benchmarks with the same name, in either order", () => {
+    const twins = (order: 1 | -1): SiteCrs => {
+      const pair = [
+        { id: "BM-5", name: "Monument", eastingMm: 987700 * USFT, northingMm: 212400 * USFT, elevationMm: 101.9 * USFT },
+        { id: "BM-6", name: "Monument", eastingMm: 987900 * USFT, northingMm: 212600 * USFT, elevationMm: 100 * USFT },
+      ];
+      return { ...site, benchmarks: order === 1 ? pair : [...pair].reverse() };
+    };
+    for (const order of [1, -1] as const) {
+      const review = reviewSurveyControlList(twins(order), spec("Monument,987700,212400,101.9"));
+      expect(review.points[0]).toMatchObject({ status: "not_comparable", benchmarkId: null, deltaMm: null, reason: expect.stringContaining("2 saved benchmarks are named Monument") });
+      expect(review.notInList).toEqual([]);
+    }
+    // An exact id still compares.
+    expect(reviewSurveyControlList(twins(1), spec("BM-6,987900,212600,100")).points[0]).toMatchObject({ status: "matches", benchmarkId: "BM-6" });
+  });
+
+  it("counts a benchmark named by a row in another unit as in the list", () => {
+    const review = reviewSurveyControlList(site, { ...spec(""), csv: "id,easting,northing,elevation,unit\nNorth monument,987700,212400,101.9,ft" });
+    expect(review.points[0]!.status).toBe("not_comparable");
+    expect(review.notInList).toEqual(["BM-1", "BM-9"]);
+  });
+
   it("skips blank and comment lines but keeps the file's line numbers", () => {
     const review = reviewSurveyControlList(site, spec("\n# owner note\nCP-7,987800,212500,101\r\n"));
     expect(review.points.map((p) => [p.id, p.line])).toEqual([["CP-7", 4]]);
@@ -94,8 +117,26 @@ describe("surveyControlBenchmark", () => {
     const saved = { ...site, benchmarks: [...site.benchmarks!, { id: "CP-7", name: "CP-7", elevationMm: 0 }] };
     expect(() => surveyControlBenchmark(saved, fresh[1]!)).toThrow("already has a benchmark called CP-7");
     expect(() => surveyControlBenchmark(site, { ...fresh[1]!, unit: "ft" })).toThrow(/is in ft \(international feet\)/);
+    expect(() => surveyControlBenchmark(site, { ...fresh[1]!, frame: undefined as never })).toThrow("does not say which CRS and datums");
     const full = { ...site, benchmarks: Array.from({ length: 200 }, (_, i) => ({ id: `B${i}`, name: `B${i}`, elevationMm: 0 })) };
     expect(() => surveyControlBenchmark(full, fresh[1]!)).toThrow("the most it can");
+  });
+});
+
+describe("surveyControlBenchmark keeps the frame the row was reviewed in", () => {
+  const point = reviewSurveyControlList(site, spec("CP-7,987800,212500,101")).points[0]!;
+
+  it("carries the list's CRS, datums and the row's unit", () => {
+    expect(point.frame).toEqual({ crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "ftUS" });
+  });
+
+  it("refuses a row reviewed under NAVD88 once the site is on NGVD29 in the same unit", () => {
+    expect(() => surveyControlBenchmark({ ...site, verticalDatum: "NGVD29" }, point)).toThrow("CP-7 was reviewed in vertical datum NAVD88 (now NGVD29). Nothing is converted; review the list again.");
+    expect(() => surveyControlBenchmark({ ...site, crsCode: "EPSG:2283" }, point)).toThrow(/CRS EPSG:2263 \(the site is now in EPSG:2283\)/);
+  });
+
+  it("adds it while the site is in the same frame, ignoring case and spaces", () => {
+    expect(surveyControlBenchmark({ ...site, verticalDatum: " navd88 " }, point).id).toBe("CP-7");
   });
 });
 

@@ -26,9 +26,14 @@ export interface SurveyControlSpec {
 
 const OPTIONS = knownOptionKeys<SurveyControlSpec>({ source: true, crs: true, horizontalDatum: true, verticalDatum: true, units: true, csv: true, tolerance: true });
 
+/** A length made by units.*: exactly { kind, value }. Any other field, such as a hand-written `unit`, is refused, because the value is metres whatever it says. */
 function lengthMm(helper: string, value: Measure | undefined, what: string): number {
   if (typeof value !== "object" || value === null || value.kind !== "length") throw new ScriptRunError(`${helper}: ${what} must be a length, like units.mm(10).`);
-  return measureIn(value, "mm");
+  const extra = Object.keys(value).filter((k) => k !== "kind" && k !== "value");
+  if (extra.length > 0 || typeof value.value !== "number" || !Number.isFinite(value.value)) {
+    throw new ScriptRunError(`${helper}: ${what} must be a length made with units.*, like units.mm(10)${extra.length > 0 ? `; it also has ${extra.join(", ")}, which a length can't carry` : ""}.`);
+  }
+  return measureIn({ kind: "length", value: value.value }, "mm");
 }
 
 function savedCrs(ctx: ScriptContext, helper: string, model: ModelState): SiteCrs | undefined {

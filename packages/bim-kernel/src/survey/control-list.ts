@@ -51,8 +51,9 @@ export interface SurveyControlListSpec {
 
 /**
  * matches: the saved benchmark agrees within tolerance. differs: it doesn't.
- * new_point: no saved benchmark has this id. not_comparable: the CRS, a datum
- * or the unit differs from the site's, so nothing was compared.
+ * new_point: no saved benchmark has this id or name. not_comparable: the CRS,
+ * a datum or the unit differs from the site's, or the row names more than one
+ * saved benchmark, so nothing was compared.
  */
 export type SurveyControlStatus = "matches" | "differs" | "new_point" | "not_comparable";
 
@@ -63,6 +64,8 @@ export interface SurveyControlPoint {
   readonly status: SurveyControlStatus;
   /** The unit the row is in. */
   readonly unit: SiteLinearUnit;
+  /** The frame the row was reviewed in: the list's CRS and datums, and the row's unit. A benchmark is added from it only while the site is still in this frame. */
+  readonly frame: SurveyControlFrame;
   /** The values as received, in `unit`. */
   readonly received: { readonly easting: number; readonly northing: number; readonly elevation: number };
   /** The saved benchmark it was compared with, if any. */
@@ -201,32 +204,40 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
 
   const saved = crs?.benchmarks ?? [];
   const byId = new Map(saved.map((b) => [b.id, b]));
-  const byName = new Map<string, SiteBenchmark>();
-  for (const b of saved) if (!byName.has(b.name)) byName.set(b.name, b);
+  const byName = new Map<string, SiteBenchmark[]>();
+  for (const b of saved) byName.set(b.name, [...(byName.get(b.name) ?? []), b]);
   const used = new Set<string>();
   const u = (unit: SiteLinearUnit) => MM_PER_UNIT[unit];
 
   const points = rows.map((row): SurveyControlPoint => {
     const base = {
       id: row.id, line: row.line, unit: row.unit,
+      frame: { ...received, unit: row.unit },
       received: { easting: row.easting, northing: row.northing, elevation: row.elevation },
       source: { id: sourceId, revision, line: row.line },
     };
     if (frameProblems.length > 0) return { ...base, status: "not_comparable", benchmarkId: null, deltaMm: null, reason: frameProblems.join(" ") + " Nothing was compared." };
+    // Which saved benchmarks the row names, whether or not it can be compared with them.
+    const exact = byId.get(row.id);
+    const named = exact ? [exact] : (byName.get(row.id) ?? []);
+    for (const m of named) used.add(m.id);
     if (row.unit !== site.unit) {
       return { ...base, status: "not_comparable", benchmarkId: null, deltaMm: null,
         reason: `Given in ${unitText(row.unit)}; the site's benchmarks are in ${unitText(site.unit)}. Nothing is converted.` };
     }
+    if (named.length > 1) {
+      return { ...base, status: "not_comparable", benchmarkId: null, deltaMm: null,
+        reason: `${named.length} saved benchmarks are named ${row.id} (${named.map((m) => m.id).join(", ")}). Give the benchmark's id; nothing was compared.` };
+    }
     const eMm = row.easting * u(row.unit);
     const nMm = row.northing * u(row.unit);
     const zMm = row.elevation * u(row.unit);
-    const b = byId.get(row.id) ?? byName.get(row.id);
+    const b = named[0];
     if (!b) {
       const near = saved.find((s) => s.eastingMm !== undefined && s.northingMm !== undefined && Math.hypot(eMm - s.eastingMm, nMm - s.northingMm) <= tol.horizontal);
       return { ...base, status: "new_point", benchmarkId: null, deltaMm: null,
         reason: near ? `No saved benchmark is called ${row.id}, but ${near.id} is within the horizontal tolerance of it. Check it is not the same monument under another name.` : null };
     }
-    used.add(b.id);
     const hasPlan = b.eastingMm !== undefined && b.northingMm !== undefined;
     const dE = b.eastingMm !== undefined && b.northingMm !== undefined ? eMm - b.eastingMm : null;
     const dN = b.eastingMm !== undefined && b.northingMm !== undefined ? nMm - b.northingMm : null;
@@ -254,20 +265,32 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
     site, received, frameProblems,
     toleranceMm: { horizontal: tol.horizontal, vertical: tol.vertical },
     points, counts,
-    notInList: frameProblems.length > 0 ? [] : saved.filter((b) => !used.has(b.id) && !rows.some((r) => r.id === b.id)).map((b) => b.id),
+    notInList: frameProblems.length > 0 ? [] : saved.filter((b) => !used.has(b.id)).map((b) => b.id),
   };
 }
 
 /**
  * The benchmark to add for a `new_point` row, keeping the source as a short
- * note. Refuses a row that is not new, is not in the site's unit, or whose id
- * the site already has.
+ * note. Refuses a row that is not new, was reviewed in another CRS, datum or
+ * unit than the site is in now, or whose id the site already has.
  */
 export function surveyControlBenchmark(crs: SiteCrs | undefined, point: SurveyControlPoint): SiteBenchmark {
   if (!point || point.status !== "new_point") fail(`Only a new_point row can be added as a benchmark${point?.id ? `; ${point.id} is ${point.status}` : ""}.`);
   const site = siteFrame(crs);
   if (!ID_RE.test(point.id)) fail("The row's id can't be used as a benchmark id.");
   if (point.unit !== site.unit) fail(`${point.id} is in ${unitText(point.unit)}; the site's benchmarks are in ${unitText(site.unit)}.`);
+  const f = point.frame;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  if (!f || typeof f !== "object" || !text(f.crsCode) || !text(f.horizontalDatum) || !text(f.verticalDatum)) {
+    fail(`${point.id} does not say which CRS and datums it was reviewed in. Use a row from building.reviewSurveyControl.`);
+  }
+  const changed = [
+    same(text(f.crsCode), site.crsCode) ? null : `CRS ${f.crsCode} (the site is now in ${site.crsCode})`,
+    same(text(f.horizontalDatum), site.horizontalDatum) ? null : `horizontal datum ${f.horizontalDatum} (now ${site.horizontalDatum})`,
+    same(text(f.verticalDatum), site.verticalDatum) ? null : `vertical datum ${f.verticalDatum} (now ${site.verticalDatum})`,
+    f.unit === site.unit && f.unit === point.unit ? null : `unit ${String(f.unit)} (now ${site.unit})`,
+  ].filter((c): c is string => c !== null);
+  if (changed.length > 0) fail(`${point.id} was reviewed in ${changed.join(", ")}. Nothing is converted; review the list again.`);
   const values = [point.received?.easting, point.received?.northing, point.received?.elevation];
   if (!values.every((v) => typeof v === "number" && Number.isFinite(v))) fail(`${point.id} needs a finite easting, northing and elevation.`);
   const saved = crs?.benchmarks ?? [];
