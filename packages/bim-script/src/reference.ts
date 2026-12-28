@@ -8216,6 +8216,8 @@ export interface CircuitGraphicsSettingsSpec {
   readonly style?: "arcs" | "chamfered" | "orthogonal" | "numbers" | "off";
   /** Use showCircuits: false, homeRuns: true to keep arrows without branch lines or numbers. */
   readonly showCircuits?: boolean; readonly homeRuns?: boolean; readonly switchLegs?: boolean;
+  /** Curve automatic home runs and center the circuit label above the arrow. Explicitly positioned arrows keep their geometry. */
+  readonly curvedHomeRuns?: boolean;
   /** Set true to draw solid branch lines to switched lights as well as switch legs. Defaults to false. */
   readonly showSwitchedFixturePower?: boolean;
   readonly switchLegLabels?: boolean; readonly allCopies?: boolean;
@@ -9010,7 +9012,7 @@ export interface ClashCheckSpec {
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
-  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for air terminals and devices made for a ceiling. */
+  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["water-straight-drop"] to review open water drops that turn below the main. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for air terminals and devices made for a ceiling. */
   readonly onlyRules?: readonly string[];
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
@@ -9808,6 +9810,48 @@ export interface SteerSlewInput {
 export type SteerSlewCheck =
   | { readonly ok: true; readonly verdict: "clear" | "blocked" | "not proven"; readonly checkedRange: { readonly leg: number; readonly toRad: number } | null }
   | { readonly ok: false; readonly reason: "shape" | "seal" | "physics" | "receiving" };
+/** Upright boxes in the axle frame. Give lengths and speeds as measures,
+ * headings in degrees and the shared clock in seconds. */
+export interface TimedVehicleSpec {
+  readonly id: string;
+  readonly pieces: readonly { readonly id: string; readonly x: readonly [Measure, Measure]; readonly y: readonly [Measure, Measure]; readonly z: readonly [Measure, Measure] }[];
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly headingDeg: number };
+  readonly startS?: number | readonly [number, number];
+  readonly legs: readonly (
+    | { readonly kind: "straight"; readonly length: Measure; readonly speed: Measure }
+    | { readonly kind: "wait"; readonly durationS: number }
+    | { readonly kind: "arc"; readonly side: "left" | "right"; readonly radius: Measure; readonly deg: number; readonly speed: Measure }
+  )[];
+}
+export type TimedVehiclePairSpec = readonly [TimedVehicleSpec, TimedVehicleSpec];
+export type TimedVehiclePairCheck =
+  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: true; readonly answer:
+      | { readonly state: "clear"; readonly a: string; readonly b: string; readonly gapMm: number; readonly whenS: number }
+      | { readonly state: "blocked"; readonly a: string; readonly b: string; readonly gapMm: number; readonly bracketS: readonly [number, number] }
+      | { readonly state: "not-proven"; readonly reason: string } };
+/** Caller-declared steering; Measure lengths and velocities, radians and seconds. No model inventory. */
+type VehicleSteerRect = readonly [xmin: Measure, xmax: Measure, ymin: Measure, ymax: Measure];
+type VehicleSteerWheelRates = readonly [fl: number, fr: number, rl: number, rr: number];
+interface VehicleSteerBase {
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly yaw: number };
+  readonly obstacles: readonly { readonly id: string; readonly rect: VehicleSteerRect }[];
+  readonly maxTurningDiameter: Measure;
+}
+export type VehicleSteerInput = VehicleSteerBase & (
+  | { readonly kind: "all-wheel"; readonly body: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly halfTrack: Measure; readonly steerLimit: number; readonly program: readonly { readonly duration: number; readonly mode: "crab" | "all-wheel"; readonly speed: Measure; readonly front: number; readonly rear: number }[] }
+  | { readonly kind: "articulated"; readonly frontBody: VehicleSteerRect; readonly rearBody: VehicleSteerRect; readonly frontAxle: Measure; readonly rearAxle: Measure;
+      readonly hingeLimit: number; readonly program: readonly { readonly duration: number; readonly speed: Measure; readonly hinge: number }[] }
+  | { readonly kind: "differential"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly track: Measure;
+      readonly program: readonly { readonly duration: number; readonly left: number; readonly right: number }[] }
+  | { readonly kind: "mecanum"; readonly body: VehicleSteerRect; readonly wheelRadius: Measure; readonly halfLength: Measure; readonly halfWidth: Measure;
+      readonly wheelLimit: VehicleSteerWheelRates; readonly program: readonly ({ readonly duration: number } & ({ readonly wheels: VehicleSteerWheelRates } | { readonly command: { readonly vx: Measure; readonly vy: Measure; readonly w: number } }))[] }
+);
+export type VehicleSteerWitnessCheck =
+  | { readonly ok: true; readonly verdict: "Clear" | "Blocked" | "Not proven"; readonly verifiedRange: readonly [0, number] | null;
+      readonly clearRange: readonly [0, number] | null; readonly turning: "met" | "short" | "not proven" }
+  | { readonly ok: false; readonly reason: "shape" | "schema" | "digest" | "stale" | "travel" | "gate" | "turning" | "offtrack" | "cell" | "contact" | "prefix" | "verdict"; readonly index?: number };
 export interface HeldTrackInput {
   /** Dimensionless tangent-half-angle, not degrees. Supported quarter-turn from 0 to 1. */
   readonly range: readonly [number, number];
@@ -11592,6 +11636,14 @@ export interface LoadScenariosResult {
   readonly reviewedModel: { readonly id: string; readonly revision: number };
 }
 export interface PlaceLoadScenariosOptions { readonly id?: string; readonly title?: string; readonly textSize?: Measure }
+/** Breaker minimum, table ground and the complete manual conductors for electrical.setBranchWire. */
+export interface BranchWireResult {
+  readonly edition: string;
+  readonly minimum: string;
+  readonly tableGround: string;
+  readonly conductors: { readonly sets: number; readonly phaseSize: string; readonly material: "cu" | "al"; readonly neutralSize?: string; readonly groundSize: string };
+}
+
 /** What is in one outlet, device or junction box, for electrical.boxFill. Give 0 or an empty list for a part that isn't there. */
 export interface BoxFillSpec {
   readonly box?: string;
@@ -12176,7 +12228,7 @@ export type ManageStackSpec =
   | { readonly action: "checks"; readonly baseClearanceDiameters: number | null }
   | { readonly action: "list" };
 export interface ManageStackResult {
-  readonly action: string; readonly stackIds?: readonly string[]; readonly stacks?: readonly unknown[]; readonly baseClearanceDiameters?: number | null;
+  readonly action: string; readonly stackIds?: readonly string[]; readonly stacks?: readonly unknown[]; readonly lost?: readonly unknown[]; readonly baseClearanceDiameters?: number | null;
 }
 export interface SetInsulationScheduleSpec {
   readonly rows: readonly { readonly systemKinds: readonly string[]; readonly belowNominal: Measure | number; readonly thickness: Measure | number; readonly material?: string }[];
@@ -14852,6 +14904,58 @@ export interface CivilPlantingMixItem {
   readonly atLeast?: number;
   /** Plant schedule values, as schedule gives them for one plant. */
   readonly schedule?: CivilPlantingLayoutSpec["schedule"];
+}
+
+/** Where a side road ends on a through road, for civil.junction. */
+export interface JunctionSpec {
+  readonly name: string;
+  readonly id?: string;
+  /** The road that runs on. Its lanes aren't touched. */
+  readonly through: string;
+  /** The road that ends. Its centreline runs to the through road's. */
+  readonly side: string;
+  /** Which end of the side road is at the junction. Default: the nearer one. */
+  readonly end?: "start" | "end";
+  /** Radius of the lane edge at each corner, or one for each, looking from the side road toward the through road. */
+  readonly radius: Measure | { readonly left: Measure; readonly right: Measure };
+  /** The mouth's paving. Default: the side road's lane beside its centreline. */
+  readonly depth?: Measure;
+  readonly material?: string;
+  /** Change the junction with this id. Default false: an existing one is refused. */
+  readonly replace?: boolean;
+}
+
+/** One element of a junction. A figure is null when it can't be read, never zero. */
+export interface RoadJunctionPart {
+  readonly elementId: string; readonly name: string; readonly corner: "left" | "right" | null; readonly use: RoadStripUse | "mouth";
+  readonly materialId: string | null; readonly materialName: string | null;
+  readonly areaM2: number | null; readonly depthMm: number | null; readonly volumeM3: number | null;
+}
+export interface RoadJunctionReport {
+  readonly junctionId: string; readonly name: string; readonly throughRoadId: string; readonly sideRoadId: string; readonly sideEnd: "start" | "end";
+  /** Where the centrelines meet. Null, like the figures below, when the junction can't be worked out. */
+  readonly at: { readonly x: number; readonly y: number } | null;
+  readonly throughStationMm: number | null;
+  /** Station where the side road's lanes stop. */
+  readonly mouthStationMm: number | null;
+  /** 90 when square. */
+  readonly angleDeg: number | null;
+  /** From the through road's lane edge into the side road, + up. */
+  readonly mouthGradePct: number | null;
+  readonly corners: readonly { readonly corner: "left" | "right"; readonly radiusMm: number; readonly throughStationMm: number; readonly sideStationMm: number }[];
+  readonly parts: readonly RoadJunctionPart[];
+  readonly problems: readonly string[];
+  readonly notChecked: readonly string[];
+}
+
+/** How the roads in a model join. */
+export interface RoadNetwork {
+  readonly nodes: readonly { readonly nodeId: string; readonly kind: "junction" | "end"; readonly name: string; readonly x: number; readonly y: number; readonly roadIds: readonly string[] }[];
+  /** One stretch of one road between two nodes, by station. */
+  readonly edges: readonly { readonly edgeId: string; readonly roadId: string; readonly name: string; readonly fromNode: string; readonly toNode: string; readonly fromStationMm: number; readonly toStationMm: number; readonly lengthM: number }[];
+  /** Roads that touch or cross in plan with no junction between them. */
+  readonly unjoined: readonly { readonly roadIds: readonly [string, string]; readonly x: number; readonly y: number; readonly message: string }[];
+  readonly notRead: readonly { readonly id: string; readonly message: string }[];
 }
 
 export interface CivilPlantingLayoutSpec {
