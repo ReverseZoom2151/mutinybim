@@ -46,10 +46,13 @@ const EMPTY_CUT = { ok: true, status: 200, text: async () => '', json: async () 
 
 test('a sheet reads loading-sheet until its plan is cut, then idle', async () => {
   // The session opens as usual (no model server here), then hands the editor this model.
+  let showModel!: () => void
+  const indexReady = new Promise<void>(resolve => { showModel = resolve })
   const realOpen = ModelSession.prototype.open
   jest.spyOn(ModelSession.prototype, 'open').mockImplementation(async function (this: ModelSession, config) {
     await realOpen.call(this, config)
     const session = this as unknown as { view: ModelState | null; accepted: ModelState | null; events: SessionEvents }
+    await indexReady
     session.view = MODEL
     session.accepted = MODEL
     session.events.onModel(MODEL, MODEL, null)
@@ -76,6 +79,13 @@ test('a sheet reads loading-sheet until its plan is cut, then idle', async () =>
   // While the model opens the editor already says it is busy, and why.
   expect(root).toHaveAttribute('data-mutiny-idle', 'false')
   expect(root).toHaveAttribute('data-mutiny-busy', 'loading-model')
+
+  // Opening the renderer finishes before the linked sheet's index is available.
+  await waitFor(() => expect(root).toHaveAttribute('data-phase', 'ready'), { timeout: 60_000 })
+  expect(root).toHaveAttribute('data-open', '3d')
+  expect(root).toHaveAttribute('data-mutiny-idle', 'false')
+  expect(root).toHaveAttribute('data-mutiny-busy', 'loading-sheet')
+  await act(async () => { showModel() })
 
   await waitFor(() => expect(root).toHaveAttribute('data-open', 'sheet:s-a101'), { timeout: 60_000 })
   await waitFor(() => expect(cut).toHaveBeenCalled(), { timeout: 30_000 })

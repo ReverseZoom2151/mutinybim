@@ -4539,7 +4539,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     modelPhase: phase,
     loadFailed: !!loadError,
     connection: status,
+    problem,
+    editPaused,
     save,
+    initialRestore: awaitingInitialViewRestore
+      ? (awaitingSavedRestore && (initialView === 'sheet' || savedInitialItem?.kind === 'sheet') ? 'sheet' : 'view')
+      : null,
     drawingViewsLoading: activeBackgroundsLoading,
     openKind: open.kind === 'sheet' ? 'sheet' : showDrawing ? 'view' : 'other',
     referencesLoading: loadingReferenceIds.size > 0,

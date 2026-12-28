@@ -3,6 +3,7 @@
 import type { ReactElement } from 'react'
 import { act, render } from '@testing-library/react'
 import { EDITOR_BUSY_REASONS, editorIdle, editorIdleAttributes, type EditorBusyReason, type EditorIdleSignals } from '../src/editor/editor-idle/editor-idle'
+import { connectionProblem, MODEL_VIEW_ONLY } from '../src/editor/operator-messages'
 import { clientOnly } from '../src/client-only'
 import { EditorBusyMark, EditorBusyMarks, EditorBusyMarksProvider, useEditorBusyMarks, useFontsLoading } from '../src/editor/editor-idle/busy-marks'
 
@@ -10,7 +11,10 @@ const settled: EditorIdleSignals = {
   modelPhase: '',
   loadFailed: false,
   connection: 'live',
+  problem: null,
+  editPaused: null,
   save: { pending: 0, retrying: 0, message: null },
+  initialRestore: null,
   drawingViewsLoading: false,
   openKind: 'other',
   referencesLoading: false,
@@ -19,8 +23,9 @@ const settled: EditorIdleSignals = {
 }
 
 describe('editorIdle', () => {
-  it('is idle when nothing is on its way', () => {
+  it('is idle for a normal 3D open with no pending restore', () => {
     expect(editorIdle(settled)).toEqual({ idle: true, reason: null })
+    expect(editorIdle({ ...settled, editPaused: MODEL_VIEW_ONLY })).toEqual({ idle: true, reason: null })
     expect(editorIdle({ ...settled, connection: 'read_only' })).toEqual({ idle: true, reason: null })
   })
 
@@ -28,6 +33,13 @@ describe('editorIdle', () => {
     ['loading-model', { modelPhase: 'Opening the model…' }],
     ['connecting', { connection: 'connecting' }],
     ['connecting', { connection: 'catching_up' }],
+    ['connecting', { connection: 'offline' }],
+    ['connecting', { problem: connectionProblem('quiet') }],
+    ['connecting', { editPaused: 'Checking permissions' }],
+    ['connecting', { connection: 'denied' }],
+    ['saving', { connection: 'degraded' }],
+    ['loading-sheet', { initialRestore: 'sheet' }],
+    ['drawing', { initialRestore: 'view' }],
     ['saving', { save: { pending: 2, retrying: 0, message: null } }],
     ['saving', { save: { pending: 0, retrying: 1, message: 'Not saved yet' } }],
     ['saving', { save: { pending: 0, retrying: 0, message: 'Waiting', unconfirmed: true } }],
@@ -46,7 +58,7 @@ describe('editorIdle', () => {
   })
 
   it('counts a failed open as settled: the error page is what there is to see', () => {
-    expect(editorIdle({ ...settled, loadFailed: true, modelPhase: 'Opening the model…' })).toEqual({ idle: true, reason: null })
+    expect(editorIdle({ ...settled, loadFailed: true, initialRestore: 'sheet', connection: 'offline', modelPhase: 'Opening the model…' })).toEqual({ idle: true, reason: null })
   })
 
   it('writes plain attributes, with a reason only while busy', () => {
