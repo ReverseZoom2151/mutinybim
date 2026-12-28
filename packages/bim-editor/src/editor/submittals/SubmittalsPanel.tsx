@@ -1,5 +1,6 @@
 'use client'
 
+import { approvalControl } from '@permitzip/bim-ui'
 import { useMemo, useState } from 'react'
 import { FilePlus2, FileStack, RefreshCw } from 'lucide-react'
 import { isSubmittalRecord, SUBMITTAL_REVIEW_LABELS, SUBMITTAL_REVIEW_STATES, type ElementId, type ModelState, type SubmittalCommand } from '@permitzip/bim-kernel'
@@ -162,7 +163,7 @@ export function SubmittalsPanel({ model, error, onRetry, canEdit, blockedReason,
                 </ItemDescription>
                 <ul className="mt-1 flex flex-col gap-1">
                   {r.items.map((i) => (
-                    <li key={i.id} className="flex flex-wrap items-center gap-2 text-xs" data-testid="submittals-item" data-item={i.id}>
+                    <li key={i.id} className="flex flex-wrap items-center gap-2 text-xs" data-testid="submittals-item" data-item={i.id} {...approvalControl('submittal-review')}>
                       <span className="min-w-0 flex-1">{i.label}</span>
                       <Select
                         value={i.state === 'pending' || SUBMITTAL_REVIEW_STATES.some((s) => s === i.state) ? i.state : undefined}
@@ -175,7 +176,7 @@ export function SubmittalsPanel({ model, error, onRetry, canEdit, blockedReason,
                         <SelectTrigger size="sm" className="w-44" aria-label={`Review of ${i.label}`} title={editReason ?? undefined} data-testid="submittals-item-review">
                           <SelectValue placeholder={i.stateLabel} />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent {...approvalControl('submittal-review')}>
                           {SUBMITTAL_REVIEW_STATES.map((s: Reviewable) => (
                             <SelectItem key={s} value={s}>
                               {SUBMITTAL_REVIEW_LABELS[s]}

@@ -83,7 +83,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
 
   const plan = answer?.ok ? answer.plan : null
   return (
-    <Card className="gap-2 p-2.5 text-xs" data-testid="proposal-change-review" aria-label="Review each change">
+    <Card className="gap-2 p-2.5 text-xs" data-testid="proposal-change-review" aria-label="Review each change" {...approvalControl('agent-proposal')}>
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 font-medium">
           <ListChecks className="size-3.5 text-(--mutiny-muted)" aria-hidden />
@@ -213,7 +213,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
             data-testid="proposal-keep-note"
           />
         ) : null}
-        <div className="flex flex-wrap items-center gap-1.5" {...approvalControl('agent-proposal')}>
+        <div className="flex flex-wrap items-center gap-1.5">
           {plan?.ok ? (
             <>
               <Button type="button" size="sm" disabled={busy} onClick={() => onApplyKept(plan.kept, note)} data-testid="proposal-keep-confirm">

@@ -25,6 +25,7 @@ const SCANNED = ['packages/bim-editor/src', 'apps/mutinybim-web/src', 'apps/muti
 /** Source that reaches an approval: deciding, signing, merging, applying a proposal, or changing who approves. */
 const APPROVAL_ACTIONS: readonly RegExp[] = [
   /\b(decideRequestFrom|acceptResponsibilityFrom|decideMergePartFrom|decideOverrideOfferFrom|setChangeOrderStatusFrom|secureLatestEntryFrom)\b/,
+  /\b(lineage_review|lineage_accept_back|review_submittal)\b/,
   /\bapprovals\.answer\(/,
   /<AssuranceButton\b/,
   /\bonApplyKept\b/,
@@ -36,7 +37,7 @@ const APPROVAL_ACTIONS: readonly RegExp[] = [
   /\brun\('merge'\)/,
   /\bverifyRule\(/,
   /\bdecide_override\b/,
-  /act\([^)]*'approve'/,
+  /act\([^)]*'(approve|decline|return)'/,
 ]
 
 interface Marked {
@@ -57,21 +58,23 @@ const W = 'apps/mutinybim-web/'
 const APPROVAL_FILES: Record<string, Marked | Elsewhere> = {
   [`${E}branches/BranchApprovalDialog.tsx`]: { kinds: ['branch-approval-rule'], controls: /\bsubmit\(|onChange/ },
   [`${E}pull-requests/PullRequestRules.tsx`]: { kinds: ['branch-protection'], controls: /\bsave\(/ },
-  [`${E}pull-requests/PullRequestDetail.tsx`]: { kinds: ['pull-request-review', 'pull-request-merge'], controls: /\bdecide\(|^\{?merge\}?$/ },
-  [`${E}proposals/AgentProposalQueue.tsx`]: { kinds: ['agent-proposal'], controls: /act\(active\.id, '(approve|decline|rebase)'/ },
-  [`${E}proposals/ProposalChangeReview.tsx`]: { kinds: ['agent-proposal'], controls: /\bonApplyKept\(|\bcheck\(\)/ },
+  [`${E}pull-requests/PullRequestDetail.tsx`]: { kinds: ['pull-request-review', 'pull-request-merge'], controls: /\bsetNote\(|\bdecide\(|^\{?merge\}?$/ },
+  [`${E}proposals/AgentProposalQueue.tsx`]: { kinds: ['agent-proposal'], controls: /act\(active\.id, '(approve|decline|rebase|return)'|\bset(Notes|ReturningId)\(/ },
+  [`${E}proposals/ProposalChangeReview.tsx`]: { kinds: ['agent-proposal'], controls: /\bset(Kept|Note)\(|\bonApplyKept\(|\bcheck\(\)/ },
   [`${E}checklist/MergesWaiting.tsx`]: { kinds: ['merge-approval', 'responsibility'], controls: /\bonDecide\(|take\.onTake|decideRequestFrom|acceptResponsibilityFrom/ },
   [`${E}merge/ProposeMergeDialog.tsx`]: { kinds: ['merge-approval', 'responsibility'], controls: /\bdecideLocal\(|\bmerge\(proposal\)|\bpropose\(|\btake\(/ },
   [`${E}branches/MergeIntoBranchDialog.tsx`]: { kinds: ['branch-merge'], controls: /\brun\('(merge|preview)'\)/ },
-  [`${E}responsibilities/ResponsibilitiesDialog.tsx`]: { kinds: ['responsibility'], controls: /\b(onAccept|onAcceptSecured|onDecide|onRemove|onNameFromFirm)\b/ },
+  [`${E}responsibilities/ResponsibilitiesDialog.tsx`]: { kinds: ['responsibility'], controls: /\b(onAccept|onAcceptSecured|onDecide|onRemove|onNameFromFirm|onChange|setKind)\b/ },
   [`${E}change-orders/AnswerChangeOrderDialog.tsx`]: { kinds: ['change-order-answer'], controls: /\bconfirm\(/ },
   [`${E}meet/Asks.tsx`]: { kinds: ['assistant-approval'], controls: /\banswer\(item\.id/ },
   [`${E}code-change/OverrideDialog.tsx`]: { kinds: ['sign-off'], controls: /\bsave\(\)|setStep\(\{ step: 'confirm' \}\)/ },
   [`${E}code-change/CodeChangeBanner.tsx`]: { kinds: ['sign-off'], controls: /\bon(Recheck|Override|NewApproval)\(b\)/ },
   [`${E}checklist/ProvenanceOverrideDialog.tsx`]: { kinds: ['provenance-override'], controls: /\bhandle(SupersedeAndApply|ConfirmKeepBasis|TurnOffStrict)\b/ },
-  [`${E}hub/ChangeOrdersHubSection.tsx`]: { kinds: ['change-order-answer'], controls: /\btransition\('/ },
+  [`${E}hub/ChangeOrdersHubSection.tsx`]: { kinds: ['change-order-answer'], controls: /\b(transition|saveDecision|setActingRole)\(/ },
   [`${E}checklist/ChecklistNeeds.tsx`]: { kinds: ['requirement-verify'], controls: /\bverify\(\)/ },
-  [`${E}copies/CopiesDialog.tsx`]: { kinds: ['copy-accept-back'], controls: /\baccept\(delta\.value\)/ },
+  [`${E}copies/CopiesDialog.tsx`]: { kinds: ['copy-accept-back', 'copy-review', 'copy-access'], controls: /\b(accept|record)\(delta\.value\)|\bset(Outcome|Reason|Picked|Capability|Who)\b|port\.(name|remove)\(/ },
+  [`${E}submittals/SubmittalsPanel.tsx`]: { kinds: ['submittal-review'], controls: /\breview_submittal\b/ },
+  [`${E}hub/ProjectHubSurface.tsx`]: { kinds: ['submittal-review'], controls: /\b(handleDropSubmittalLane|setDraggingSubId)\(/ },
   [`${E}signing/AssuranceButton.tsx`]: { kinds: ['sign-off'], controls: /\bstart\b|\bcheck\(\)/ },
   [`${W}client/ApprovalNotices.tsx`]: { kinds: ['assistant-approval'], controls: /\banswer\(item, / },
   [`${W}src/ui.tsx`]: { kinds: ['assistant-approval'], controls: /^\{?w\.href\}?$/ },
@@ -172,6 +175,8 @@ function checkMarkers(fileName: string, text: string, controls: RegExp): MarkerR
   const coveredComponents = new Map<string, boolean>()
   const covered = (node: Opening): boolean => {
     if (isMarked(node)) return true
+    // A portal is outside its JSX ancestors in the DOM.
+    if (tagOf(node) === 'ConfirmAction' || tagOf(node) === 'SelectContent') return false
     // An opening element's own parent is its element: start above it.
     for (let at: ts.Node | undefined = ts.isJsxOpeningElement(node) ? node.parent.parent : node.parent; at; at = at.parent) {
       const opening = openingOf(at)
@@ -187,9 +192,15 @@ function checkMarkers(fileName: string, text: string, controls: RegExp): MarkerR
     return coveredComponents.get(component) === true
   }
 
-  const found = openings.filter((o) => o.attributes.properties.some((p) => ts.isJsxAttribute(p)
+  const reachesDecision = (o: Opening) => o.attributes.properties.some((p) => ts.isJsxAttribute(p)
     && /^(on[A-Z]\w*|action|formAction)$/.test(p.name.getText())
-    && !!p.initializer && controls.test(p.initializer.getText())))
+    && !!p.initializer && controls.test(p.initializer.getText()))
+  const found = openings.filter((o) => {
+    if (reachesDecision(o)) return true
+    if (tagOf(o) !== 'SelectContent') return false
+    const parent = openingOf(o.parent.parent)
+    return !!parent && tagOf(parent) === 'Select' && reachesDecision(parent)
+  })
   const unmarked = found.filter((o) => !covered(o)).map((o) => `${source.getLineAndCharacterOfPosition(o.getStart()).line + 1}: <${tagOf(o)}>`)
   return { kinds: [...new Set(kinds)].sort(), controls: found.length, unmarked }
 }
@@ -200,7 +211,10 @@ describe('approval control marker', () => {
   const files = scannedFiles()
 
   it('lists every file that reaches an approval action', () => {
-    const reaching = files.filter((f) => APPROVAL_ACTIONS.some((re) => re.test(read(f))))
+    const reaching = files.filter((f) => {
+      const text = read(f)
+      return APPROVAL_ACTIONS.some((re) => re.test(text))
+    })
     const unlisted = reaching.filter((f) => !(f in APPROVAL_FILES))
     expect(unlisted).toEqual([])
     expect(Object.keys(APPROVAL_FILES).filter((f) => !files.includes(f))).toEqual([])
@@ -244,6 +258,15 @@ describe('the marker checker', () => {
         </section>
       }`, approve)
     expect(report).toEqual({ kinds: ['merge-approval', 'pull-request-merge'], controls: 2, unmarked: [] })
+  })
+
+  it('requires portalled confirmations and approval choices to carry their own marks', () => {
+    const report = checkMarkers('sample.tsx', `
+      <div {...approvalControl('responsibility')}>
+        <ConfirmAction onConfirm={() => approve()} />
+        <Select onValueChange={() => approve()}><SelectContent><SelectItem /></SelectContent></Select>
+      </div>`, approve)
+    expect(report.unmarked).toEqual(['3: <ConfirmAction>', '4: <SelectContent>'])
   })
 
   it('refuses a component drawn once inside a mark and once outside', () => {

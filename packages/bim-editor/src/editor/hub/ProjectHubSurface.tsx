@@ -1,5 +1,6 @@
 'use client'
 
+import { approvalControl } from '@permitzip/bim-ui'
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
@@ -724,7 +725,7 @@ function CoordinationHubSection({
               </div>
               <Badge variant="secondary">{submittals.length}</Badge>
             </div>
-            <div className="grid gap-3 md:grid-cols-4">
+            <div className="grid gap-3 md:grid-cols-4" {...approvalControl('submittal-review')}>
               {(
                 [
                   { id: 'pending', label: 'Pending Review' },

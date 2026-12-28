@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { APPROVAL_CONTROL_ATTRIBUTE, APPROVAL_CONTROL_SELECTOR } from '@permitzip/bim-ui'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '../src/ui/select'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { asRevision, DEFAULT_SETTINGS, type ModelState } from '@permitzip/bim-kernel'
 import type { EditorChangeOrdersPort, EditorDataAnswer, EditorResponsibilitiesPort } from '@permitzip/bim-editor-host'
@@ -180,6 +182,35 @@ describe('Project hub › Change orders', () => {
     expect(screen.getByTestId('co-list-item-o1')).toHaveTextContent('Reroute')
     expect(screen.getByTestId('co-list-item-o2')).toHaveTextContent('Later')
     expect(screen.queryByTestId('hub-load-error')).toBeNull()
+  })
+})
+
+describe('markers on approval choices outside their dialog', () => {
+  beforeAll(() => {
+    HTMLElement.prototype.scrollIntoView ??= () => undefined
+  })
+
+  async function choices(trigger: HTMLElement) {
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const menu = await screen.findByRole('listbox')
+    const options = within(menu).getAllByRole('option')
+    expect(options.length).toBeGreaterThan(0)
+    return options
+  }
+
+  it.each(['Person', 'Which part'])('marks the open %s list separately from the dialog', async (name) => {
+    const people = { ...PEOPLE, candidates: [{ id: 'u2', label: 'Lee', email: null }] }
+    show(<ResponsibilitiesDialog open onOpenChange={noop} projectId="demo" model={model} />, { people: { list: answers(people) } })
+    await press(await screen.findByTestId('responsibility-name'))
+    for (const option of await choices(screen.getByRole('combobox', { name }))) {
+      expect(screen.getByTestId('responsibilities-dialog')).not.toContainElement(option)
+      expect(option.closest(APPROVAL_CONTROL_SELECTOR)).toHaveAttribute(APPROVAL_CONTROL_ATTRIBUTE, 'responsibility')
+    }
+  })
+
+  it('leaves ordinary choices unmarked', async () => {
+    render(<Select><SelectTrigger>View</SelectTrigger><SelectContent><SelectItem value="plan">Plan</SelectItem></SelectContent></Select>)
+    for (const option of await choices(screen.getByRole('combobox'))) expect(option.closest(APPROVAL_CONTROL_SELECTOR)).toBeNull()
   })
 })
 

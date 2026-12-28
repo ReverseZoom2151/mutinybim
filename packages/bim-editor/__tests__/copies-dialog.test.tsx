@@ -1,5 +1,6 @@
 /** Manage > Copies: the records a copy changed are listed by name, and a long list of copies scrolls inside the window. */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { APPROVAL_CONTROL_ATTRIBUTE, APPROVAL_CONTROL_SELECTOR } from '@permitzip/bim-ui'
 import type { Lineage } from '@permitzip/bim-kernel/lineages'
 import type { LineageRequest } from '@permitzip/bim-sync'
 import type { LineageServerMessage } from '@permitzip/bim-sync/lineages'
@@ -32,6 +33,21 @@ async function acceptTab() {
   fireEvent.click(tab)
   return within(await screen.findByRole('list', { name: 'Records the copy changed' }))
 }
+
+it('marks the signed review and each record chosen for acceptance', async () => {
+  open(undefined)
+  const review = await screen.findByRole('tab', { name: 'Review' })
+  fireEvent.mouseDown(review, { button: 0 })
+  fireEvent.click(review)
+  const record = await screen.findByTestId('copies-review')
+  for (const control of [record, screen.getByLabelText('Notes (optional)'), screen.getByLabelText('Outcome')]) {
+    expect(control.closest(APPROVAL_CONTROL_SELECTOR)?.getAttribute(APPROVAL_CONTROL_ATTRIBUTE)).toBe('copy-review')
+  }
+  const list = await acceptTab()
+  for (const box of list.getAllByRole('checkbox')) {
+    expect(box.closest(APPROVAL_CONTROL_SELECTOR)?.getAttribute(APPROVAL_CONTROL_ATTRIBUTE)).toBe('copy-accept-back')
+  }
+})
 
 it('lists changed records by name, with the id only where two share a name', async () => {
   const ask = open({ 'door-4': 'D-4', 'door-5': 'D-5', 'door-6': 'D-5', 'set-1': 'Lever set (deleted)' })

@@ -85,7 +85,7 @@ function PickOne({ id, label, placeholder, value, onChange, options }: { id: str
       <SelectTrigger id={id} aria-label={label}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent {...approvalControl('responsibility')}>
         <SelectGroup>
           {options.map((o) => (
             <SelectItem key={o.value} value={o.value}>
@@ -208,7 +208,7 @@ function NameForm({ mode, projectId, data, choices, onDone, onCancel }: { mode: 
             <SelectTrigger id={`resp-${mode}-part`} aria-label="Which part">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent {...approvalControl('responsibility')}>
               <SelectGroup>
                 {SCOPE_KINDS.map((k) => (
                   <SelectItem key={k} value={k} disabled={k !== 'whole' && choices[k].length === 0}>

@@ -6,6 +6,7 @@
  */
 import '@testing-library/jest-dom'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { APPROVAL_CONTROL_ATTRIBUTE, APPROVAL_CONTROL_SELECTOR } from '@permitzip/bim-ui'
 import { asRevision, DEFAULT_SETTINGS, type BimElement, type ElementRecordDiff, type ModelState } from '@permitzip/bim-kernel'
 import {
   AgentProposalQueueDrawer,
@@ -55,6 +56,14 @@ afterEach(() => {
 })
 
 describe('stepping through an assistant proposal (#2267)', () => {
+  it('marks the keep and drop choices and the separate return form', () => {
+    render(<AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open onOpenChange={jest.fn()} onShowInModel={jest.fn()} />)
+    fireEvent.click(screen.getByTestId('proposal-return-open'))
+    for (const id of ['proposal-change-keep', 'proposal-change-drop', 'proposal-return-note', 'proposal-return-submit']) {
+      expect(screen.getByTestId(id).closest(APPROVAL_CONTROL_SELECTOR)).toHaveAttribute(APPROVAL_CONTROL_ATTRIBUTE, 'agent-proposal')
+    }
+  })
+
   it('groups the changes, steps with Previous / Next, frames each one and counts the kept changes', () => {
     const onShowInModel = jest.fn()
     render(<AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open onOpenChange={jest.fn()} onShowInModel={onShowInModel} />)

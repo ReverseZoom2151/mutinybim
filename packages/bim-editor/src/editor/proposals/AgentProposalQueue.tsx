@@ -598,7 +598,7 @@ export function AgentProposalQueueDrawer({
                         {readOnly ? <p className="border-t border-border pt-2 text-xs text-muted-foreground">Comparison only. The saved model is unchanged.</p> : !active.reviewVersion ? (
                           <p className="text-xs text-muted-foreground">Reload the review queue with an updated server before deciding.</p>
                         ) : returningId === reviewKey ? (
-                          <div className="flex flex-col gap-2 border-t border-border pt-2">
+                          <div className="flex flex-col gap-2 border-t border-border pt-2" {...approvalControl('agent-proposal')}>
                             <div className="text-[11px] text-muted-foreground">
                               Pinned element: <code>{effectivePin ?? 'none'}</code> (click any diff item above to pin)
                             </div>

@@ -337,13 +337,13 @@ function ProjectOrders({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-xs">
+          <div className="flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-xs" {...approvalControl('change-order-answer')}>
             <span className="text-[11px] font-medium text-muted-foreground">Acting as:</span>
             <Select value={actingRole} onValueChange={(v) => setActingRole(v as ActingRole)}>
               <SelectTrigger className="h-6 w-48 border-0 bg-transparent px-1 text-xs shadow-none" data-testid="co-role-select">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent {...approvalControl('change-order-answer')}>
                 <SelectItem value="owner">Owner (Approver)</SelectItem>
                 <SelectItem value="gc">General Contractor (Prices CO)</SelectItem>
                 <SelectItem value="eor">Engineer of Record (Reviews Scope)</SelectItem>
@@ -632,7 +632,7 @@ function ProjectOrders({
               </div>
 
               {/* Role-Aware Action Bar */}
-              <div className="flex flex-col gap-2 rounded-md border p-3">
+              <div className="flex flex-col gap-2 rounded-md border p-3" {...approvalControl('change-order-answer')}>
                 <div className="text-xs font-semibold">
                   Actions for active role:{' '}
                   <span className="text-primary">
@@ -654,7 +654,7 @@ function ProjectOrders({
                     <AlertDescription>{decision.error}</AlertDescription>
                   </Alert>
                 ) : null}
-                <div className="flex flex-wrap gap-2" {...approvalControl('change-order-answer')}>
+                <div className="flex flex-wrap gap-2">
                   {(actingRole === 'gc' || (isDesignAsr && actingRole === 'eor')) && moves.includes('sent') && (
                     <Button
                       size="sm"
