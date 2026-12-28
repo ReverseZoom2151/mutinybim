@@ -160,3 +160,64 @@ describe("electrical.loadBasis", () => {
       .rejects.toThrow(/saved model without proposing edits/);
   });
 });
+
+const consumer = { id: "R-1", label: "Receptacle", native: { partId: "rec-1", connectorId: "power" } };
+function withPorts(head: ModelState, connectors: typeof RECEPTACLE.definition.connectors, load?: number): ModelState {
+  const part = head.elements["rec-1"], type = head.elements[RECEPTACLE.id];
+  if (part?.kind !== "part" || type?.kind !== "part_type") throw new Error("Missing fixture type");
+  return { ...head, elements: { ...head.elements, [part.id]: { ...part, values: load === undefined ? {} : { load_va: load } },
+    [type.id]: { ...type, definition: { ...type.definition, connectors, instanceParams: [
+      ...type.definition.instanceParams, { name: "load_va", label: "Apparent power", kind: "number", unit: "VA" },
+      { name: "airflow", label: "Air flow", kind: "number" },
+    ] } },
+  } };
+}
+
+it("distinguishes missing optional load from explicit zero", async () => {
+  const head = await fixture();
+  const port = { ...RECEPTACLE.definition.connectors[0]!, flow: { param: "load_va" } };
+  const missing = await reportOf(withPorts(head, [port]), { consumers: [consumer] });
+  expect(missing.connectedSubtotals).toMatchObject({ apparentRows: 0, apparent: null });
+  expect(missing.rows[0]?.missing.join(" ")).toContain("apparent power");
+  const zero = await reportOf(withPorts(head, [port], 0), { consumers: [consumer] });
+  expect(zero.connectedSubtotals).toMatchObject({ apparentRows: 1, apparent: { value: 0 } });
+});
+
+it("resolves just the named electrical connector on a mixed-service part", async () => {
+  const head = await fixture();
+  const port = { ...RECEPTACLE.definition.connectors[0]!, flow: 425 };
+  const other = { ...port, id: "duct", domain: "duct" as const, flow: { formula: "airflow" } };
+  const result = await reportOf(withPorts(head, [other, port]), { consumers: [consumer] });
+  expect(result.connectedSubtotals.apparent?.value).toBe(425);
+});
+
+it("does not present physically inconsistent declarations as ready for review", async () => {
+  const head = await fixture();
+  for (const facts of [
+    { ...PUMP, connectedW: units.of("power_real", 3, "kW") },
+    { ...PUMP, frequency: units.of("frequency", 0, "Hz") },
+    { ...PUMP, phase: "dc" as const },
+    { ...PUMP, connectedW: { kind: "power_real" as const, value: 2, unit: "kW" } },
+  ]) {
+    const result = await reportOf(head, { consumers: [{ id: "P", label: "Pump", declared: {source: schedule, facts} }] });
+    expect(result.rows[0]?.state).toBe("unverified");
+    expect(result.rows[0]?.missing.length).toBeGreaterThan(0);
+    if ("unit" in facts.connectedW) expect(result.connectedSubtotals.real).toBeNull();
+  }
+});
+
+it("refuses a nonfinite subtotal instead of serializing it as null", async () => {
+  const head = await fixture();
+  const facts = { connectedW: units.of("power_real", Number.MAX_VALUE, "W") };
+  await expect(review(head, {consumers: ["P1","P2"].map(id => ({ id, label: id, declared: {source: schedule, facts} }))})).rejects.toThrow(/subtotal/i);
+});
+
+it("keeps a planned one-line load without presenting it as installed", async () => {
+  const head = await fixture();
+  const part = head.elements["rec-1"];
+  if (part?.kind !== "part") throw new Error("Expected a receptacle");
+  const plan = { ...head, elements: { ...head.elements, "rec-1": { ...part, planned: { note: "Future branch" } } } };
+  const result = await reportOf(plan, { consumers: [consumer] });
+  expect(result.connectedSubtotals.apparent?.value).toBe(180);
+  expect(result.rows[0]?.missing.join(" ")).toContain("planned");
+});

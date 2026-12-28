@@ -3,6 +3,7 @@ import {
   builtinPartType, handoffSourceReceipt, handoffValue, isLiveElement, paramUnitBinding, paramValue, resolveConnectors,
   type HandoffSourcePin, type HandoffSourceReceipt, type HandoffValue, type ModelState, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
+import { recordedConnectorVa } from "./connections/panel";
 import { measure, type Kind, type Measure, type UnitCode } from "@permitzip/bim-units";
 
 /**
@@ -111,6 +112,8 @@ const WORDS: Record<NumericField | "phase", string> = {
 };
 
 function typed<K extends Kind>(value: Measure | undefined, kind: K, unit: UnitCode): HandoffValue<K> | undefined {
+  // A Measure has already been converted to SI. Do not discard a second unit.
+  if (value && typeof value === "object" && ("unit" in value || "units" in value)) return undefined;
   const found = handoffValue(value, kind, unit);
   return found && found.value >= 0 ? found : undefined;
 }
@@ -134,8 +137,9 @@ function partReading(part: PartInstance, def: PartTypeDefinition, names: readonl
   for (const name of names) {
     const stored = def.instanceParams.find((p) => p.name === name) ?? def.typeParams.find((p) => p.name === name);
     const units = paramUnitBinding(stored?.unit);
+    if (units?.kind !== kind) continue;
     const raw = paramValue(def, part.values, name);
-    if (units?.kind === kind && typeof raw === "number" && Number.isFinite(raw)) return measure(kind, raw, units.unit);
+    if (typeof raw === "number" && Number.isFinite(raw)) return measure(kind, raw, units.unit);
   }
   return undefined;
 }
@@ -147,14 +151,14 @@ function nativeOf(model: ModelState, target: NonNullable<LoadBasisConsumerInput[
   const type = Object.hasOwn(model.elements, part.typeId) ? model.elements[part.typeId] : undefined;
   const def = isLiveElement(type) && type.kind === "part_type" ? type.definition : builtinPartType(part.typeId)?.definition;
   if (!def) return { native: { ...ids, state: "not_in_model" }, modeled: {} };
-  const ports = resolveConnectors(def, part.values).filter((p) => p.domain === "electrical");
-  const port = ports.find((p) => p.id === target.connectorId);
+  const ports = def.connectors.filter((p) => p.domain === "electrical");
+  const port = ports.some(p => p.id === target.connectorId) ? resolveConnectors(def, part.values, target.connectorId)[0] : undefined;
   if (!port) return { native: { ...ids, state: "not_electrical" }, modeled: {} };
   // A nameplate value for the whole part can't be counted against one of several electrical connectors.
   const one = ports.length === 1;
-  const connectedVa = port.flow !== undefined && Number.isFinite(port.flow) && port.flow >= 0
-    ? measure("power_apparent", port.flow, "VA")
-    : one ? partReading(part, def, ["load_va", "va"], "connectedVa") : undefined;
+  const va = recordedConnectorVa(def, part, port);
+  const connectedVa = va !== null ? measure("power_apparent", va, "VA")
+    : one && port.flow === undefined ? partReading(part, def, ["load_va", "va"], "connectedVa") : undefined;
   const modeled = valuesOf({
     connectedVa,
     ...(one ? {
@@ -197,6 +201,8 @@ export function loadBasisReport(model: ModelState, rows: readonly LoadBasisConsu
     const declared = row.declared ? valuesOf(row.declared.facts) : {};
     const pinned = source?.status === "pinned";
     const missing: string[] = [];
+    const part = native?.state === "read" ? model.elements[native.partId] : undefined;
+    if (part?.kind === "part" && part.planned !== undefined) missing.push(`${part.id} is planned but not yet placed.`);
     if (native && native.state === "not_in_model") missing.push(`${native.partId} isn't in the model.`);
     if (native && native.state === "not_electrical") missing.push(`${native.partId} has no electrical connector ${native.connectorId}.`);
     if (source && !pinned) missing.push(`The declared source is ${source.status}, so its values aren't counted.`);
@@ -224,11 +230,20 @@ export function loadBasisReport(model: ModelState, rows: readonly LoadBasisConsu
         const value = read(field);
         if (field === "connectedW" && value) counted.connectedW = value as HandoffValue<"power_real">;
         if (field === "connectedVa" && value) counted.connectedVa = value as HandoffValue<"power_apparent">;
+        if (field === "frequency" && value && phase && (phase === "dc" ? value.value !== 0 : value.value <= 0)) {
+          missing.push(phase === "dc" ? "A DC supply cannot have a positive line frequency." : "An AC supply needs a positive frequency.");
+        }
         if (!value && !(field === "frequency" && phase === "dc")) gaps.push(WORDS[field]);
       }
       if (!phase) gaps.push(WORDS.phase);
+      if (counted.connectedW && counted.connectedVa && counted.connectedW.value - counted.connectedVa.value > 1e-7) {
+        missing.push("Real power (W) exceeds apparent power (VA). Check both ratings.");
+        delete counted.connectedW;
+        delete counted.connectedVa;
+      }
       if (counted.connectedW) { watts += counted.connectedW.value; realRows += 1; }
       if (counted.connectedVa) { va += counted.connectedVa.value; apparentRows += 1; }
+      if (!Number.isFinite(watts) || !Number.isFinite(va)) throw new Error("The connected load subtotal is too large. Check the values and units.");
       if (gaps.length) missing.push(`Not supplied: ${gaps.join(", ")}.`);
     }
     const state = row.exclusion !== undefined ? "excluded" : missing.length ? "unverified" : "ready_for_review";
