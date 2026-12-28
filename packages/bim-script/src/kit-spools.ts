@@ -8,7 +8,7 @@ import {
   spoolNumbers as kernelSpoolNumbers,
   sheetDrawingArea,
   spoolIsoCell,
-  spoolIsoPicture,
+  spoolIsoPictures,
   spoolSheetFieldPath,
   spoolTakeoff as kernelSpoolTakeoff,
   spoolScheduleFieldPath,
@@ -215,8 +215,8 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   const numbers = idList(helper, "spools", spec.spools);
   if (typeof spec.firstSheet !== "string") throw new ScriptRunError(`${helper}: firstSheet is a sheet number, such as "M-601".`);
   const cutRule = cutRuleOf(helper, spec.cutRule) ?? "takeout";
-  if (spec.isometric !== undefined && typeof spec.isometric !== "boolean") throw new ScriptRunError(`${helper}: isometric is true or false.`);
-  const isometric = spec.isometric ?? true;
+  const { isometric = true } = spec;
+  if (typeof isometric !== "boolean") throw new ScriptRunError(`${helper}: isometric is true or false.`);
   for (const n of numbers) {
     const why = spoolNumberProblem(n);
     if (why) throw new ScriptRunError(`${helper}: ${why}`);
@@ -232,9 +232,8 @@ export function spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolShe
   const nextSheet = sheetSequence(helper, spec.firstSheet);
   const cell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: SHEET_TITLE_BLOCK } }));
   const pictures = isometric && numbers.length > 0
-    ? onCompleteWorking(ctx, helper, (model) => numbers.map((n, i) => {
-      const picture = spoolIsoPicture(model, n, nextSheet(i), cell);
-      if (!picture) throw new ScriptRunError(`${helper}: nothing in spool ${n} has a body to draw, so no isometric can be cropped. Pass isometric: false for the live block alone.`);
+    ? onCompleteWorking(ctx, helper, (model) => spoolIsoPictures(model, numbers.map((spool, i) => ({ spool, sheetNumber: nextSheet(i) })), cell).map((picture, i) => {
+      if (!picture) throw new ScriptRunError(`${helper}: nothing in spool ${numbers[i]} has a body to draw, so no isometric can be cropped. Pass isometric: false for the live block alone.`);
       return picture;
     }), `${helper}: the isometric hides what else is in the spool's box, so it needs the whole model. Set reads: { all: true }, or pass isometric: false for the live block alone.`)
     : [];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, sheetDrawingArea, spoolIsoCell, spoolIsoPictureOf, spoolSheetFieldPath,
+  SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, sheetDrawingArea, spoolIsoCell, spoolIsoPictures, spoolSheetFieldPath,
   type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 
@@ -57,10 +57,11 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
     },
   );
   const cell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: "ansi_b_mutinybim" } }));
+  const pictures = spoolIsoPictures(model, proposal.spools.map((spool, i) => ({ spool, sheetNumber: `M-${621 + i}` })), cell);
   proposal.spools.forEach((s, i) => {
     const sheetId = spoolSheetId(s.number);
     const sheetNumber = `M-${621 + i}`;
-    const iso = spoolIsoPictureOf(model, s, sheetNumber, cell);
+    const iso = pictures[i];
     if (!iso) throw new Error(`showcase: ${sheetNumber} spool ${s.number} has no body to draw`);
     cmds.push(
       { type: "create_sheet", sheetId, number: sheetNumber, name: `SPOOL ${s.number}, CHW RETURN`, discipline: "mechanical", group: "Spool sheets", sortOrder: 621 + i, titleBlock: "ansi_b_mutinybim" },

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { geometryAt } from "../math/geometry-index";
 import { organizationOf, phaseCreatedOf } from "../organization/model";
-import { elementsAabb, type Aabb3 } from "../view3d";
-import { elementValues, isLiveElement } from "../store";
+import { boxAabb, elementsAabb, printedBodiesInCrops, type Aabb3 } from "../view3d";
 import type { ModelState } from "../types";
 import { spoolMembers } from "./spools";
 
@@ -68,8 +68,31 @@ export function spoolIsoCell(area: { readonly min: { readonly x: number; readonl
   return { x, y: area.min.y, width: area.max.x - x, height: area.max.y - area.min.y };
 }
 
-function overlaps(a: Aabb3, b: Aabb3): boolean {
-  return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z;
+interface SpoolForPicture {
+  readonly number: string;
+  readonly segmentIds: readonly string[];
+  readonly fittingIds: readonly string[];
+}
+
+/** Fit all the pictures before reading other printed bodies, so one pass isolates the entire set. */
+export function spoolIsoPictures(
+  model: ModelState,
+  requests: readonly { readonly spool: string | SpoolForPicture; readonly sheetNumber: string }[],
+  cell: SpoolIsoCell,
+): readonly (SpoolIsoPicture | null)[] {
+  const frames = requests.map(({ spool, sheetNumber }) => {
+    if (typeof spool !== "string") return fitPicture(model, spool, sheetNumber, cell);
+    const { segments, fittings } = spoolMembers(model.elements, spool);
+    return fitPicture(model, { number: spool, segmentIds: segments.map((s) => s.id), fittingIds: fittings.map((f) => f.id) }, sheetNumber, cell);
+  });
+  const hits = printedBodiesInCrops(model, frames.flatMap((p) => p ? [boxAabb(p.cropBox)] : []), "fine");
+  let at = 0;
+  return frames.map((frame) => {
+    if (!frame) return null;
+    const members = new Set(frame.memberIds);
+    const hiddenElementIds = geometryAt(hits, at++).filter((id) => !members.has(id)).sort();
+    return { ...frame, hiddenElementIds };
+  });
 }
 
 /**
@@ -78,8 +101,7 @@ function overlaps(a: Aabb3, b: Aabb3): boolean {
  * draw.
  */
 export function spoolIsoPicture(model: ModelState, number: string, sheetNumber: string, cell: SpoolIsoCell): SpoolIsoPicture | null {
-  const { segments, fittings } = spoolMembers(model.elements, number);
-  return spoolIsoPictureOf(model, { number, segmentIds: segments.map((s) => s.id), fittingIds: fittings.map((f) => f.id) }, sheetNumber, cell);
+  return spoolIsoPictures(model, [{ spool: number, sheetNumber }], cell)[0] ?? null;
 }
 
 /**
@@ -88,14 +110,18 @@ export function spoolIsoPicture(model: ModelState, number: string, sheetNumber: 
  */
 export function spoolIsoPictureOf(
   model: ModelState,
-  spool: { readonly number: string; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[] },
+  spool: SpoolForPicture,
   sheetNumber: string,
   cell: SpoolIsoCell,
 ): SpoolIsoPicture | null {
+  return spoolIsoPictures(model, [{ spool, sheetNumber }], cell)[0] ?? null;
+}
+
+function fitPicture(model: ModelState, spool: SpoolForPicture, sheetNumber: string, cell: SpoolIsoCell): Omit<SpoolIsoPicture, "hiddenElementIds"> | null {
   const { number } = spool;
   const memberIds = [...new Set([...spool.segmentIds, ...spool.fittingIds])];
   if (spool.segmentIds.length === 0) return null;
-  const box = elementsAabb(model, memberIds, { solidOnly: true });
+  const box = elementsAabb(model, memberIds, { printedDetail: "fine" });
   if (!box) return null;
   const crop: Aabb3 = {
     min: { x: box.min.x - PAD_MM, y: box.min.y - PAD_MM, z: box.min.z - PAD_MM },
@@ -111,15 +137,6 @@ export function spoolIsoPictureOf(
   const width = across * Math.cos(Math.PI / 6);
   const height = across * Math.sin(Math.PI / 6) + 2 * cropBox.halfSize.z;
   const scale = PICTURE_SCALES.find((s) => width / s <= cell.width * 0.9 && height / s <= cell.height * 0.8) ?? 192;
-
-  const members = new Set(memberIds);
-  const hiddenElementIds: string[] = [];
-  for (const el of elementValues(model.elements)) {
-    if (members.has(el.id) || !isLiveElement(el)) continue;
-    const b = elementsAabb(model, [el.id], { solidOnly: true });
-    if (b && overlaps(b, crop)) hiddenElementIds.push(el.id);
-  }
-  hiddenElementIds.sort();
 
   const org = organizationOf(model);
   let phaseId: string | undefined;
@@ -137,7 +154,6 @@ export function spoolIsoPictureOf(
     scale,
     center: { x: Math.round(cell.x + cell.width / 2), y: Math.round(cell.y + cell.height / 2) },
     memberIds: [...memberIds].sort(),
-    hiddenElementIds,
     ...(phaseId !== undefined ? { phaseId } : {}),
   };
 }

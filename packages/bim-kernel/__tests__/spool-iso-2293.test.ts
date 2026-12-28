@@ -6,7 +6,7 @@
  * the shop sees the spool alone. Checked by what the saved view would draw.
  */
 import {
-  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, executeCommand, spoolIsoCell, spoolIsoPicture, spoolIsoPictureOf, view3dShownElements, withUpgradePolicy,
+  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, executeCommand, spoolIsoCell, spoolIsoPicture, spoolIsoPictureOf, spoolIsoPictures, view3dShownElements, withUpgradePolicy,
   type Command, type ModelState, type RunSize, type ViewElement,
 } from "../src";
 
@@ -90,4 +90,38 @@ describe("spoolIsoPicture", () => {
   it("is null for a number no segment carries", () => {
     expect(spoolIsoPicture(base, "SP-9", "M-609", CELL)).toBeNull();
   });
+});
+
+it("isolates printed floor and ceiling bodies crossing the crop", () => {
+  const outline = [{ x: 0, y: -500 }, { x: 2000, y: -500 }, { x: 2000, y: 500 }, { x: 0, y: 500 }];
+  let m = commit(base, { type: "create_ceiling", ceilings: [{ ceilingId: "overhead", levelId: "lvl-1", outline, heightMm: 2700 }] });
+  m = commit(m, { type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 2850 });
+  m = commit(m, { type: "create_element", elementId: "deck", kind: "slab", levelId: "lvl-2", placement: { kind: "area", outline }, size: { thicknessMm: 200 } });
+  const p = spoolIsoPicture(m, "SP-1", "M-601", CELL)!;
+  expect(p.hiddenElementIds).toEqual(expect.arrayContaining(["overhead", "deck"]));
+  expect(drawn(m, "SP-1")).toEqual(p.memberIds);
+});
+
+it("isolates the same bodies in a sheet batch as in separate views, including a missing spool", () => {
+  const requests = ["SP-2", "absent", "SP-1"].map((spool, i) => ({ spool, sheetNumber: `M-${601 + i}` }));
+  const pictures = spoolIsoPictures(base, requests, CELL);
+  expect(pictures).toEqual(requests.map(({ spool, sheetNumber }) => spoolIsoPicture(base, spool, sheetNumber, CELL)));
+});
+
+it("reads a nearby unrelated wall once per batch, not once per picture", () => {
+  const wall = base.elements["wall-1"];
+  if (wall?.kind !== "wall") throw new Error("missing wall");
+  const wallId = wall.id;
+  let visits = 0;
+  const recorded = { ...wall, get id() { visits++; return wallId; } };
+  const m = { ...base, elements: { ...base.elements, "wall-1": recorded } };
+  const spool = { number: "SP-1", segmentIds: ["h-s1"], fittingIds: [] };
+  const sheet = (i: number) => ({ spool, sheetNumber: `M-${i + 600}` });
+  spoolIsoPictures(m, [sheet(0)], CELL);
+  const once = visits;
+  expect(once).toBeGreaterThan(0);
+  visits = 0;
+  const many = spoolIsoPictures(m, Array.from({ length: 100 }, (_, i) => sheet(i)), CELL);
+  expect(many.every((p) => p?.hiddenElementIds.includes("wall-1"))).toBe(true);
+  expect(visits).toBeLessThanOrEqual(once);
 });
