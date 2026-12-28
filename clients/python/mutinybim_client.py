@@ -6,10 +6,9 @@ over Streamable HTTP or stdio, using only the Python standard library. It
 carries TypeScript kit scripts as text and returns the tools' own JSON as
 plain dicts. It adds no tool and no second schema.
 
-Approval stays explicit. `run` only previews. `apply` lands a preview, and the
-server then asks the person through MCP elicitation; this client passes that
-question to `approve`, a function you give it. Without one, every change is
-declined. There is no "run and apply" shortcut.
+Review the preview and obtain permission before calling `apply`. Configure
+`approve` for the server's MCP approval questions. Some servers and branches
+can save without asking. Without an approver this client refuses core writes.
 
     from mutinybim_client import CoreClient
 
@@ -19,8 +18,10 @@ declined. There is no "run and apply" shortcut.
 
 from __future__ import annotations
 
+import http.client
 import json
 import queue
+import socket
 import subprocess
 import threading
 import time
@@ -122,7 +123,6 @@ class _HttpTransport(_Transport):
         self.session_id: Optional[str] = None
         self.protocol_version: Optional[str] = None
         self.listening: Optional[threading.Thread] = None
-        self.stream: Any = None
         self.closed = threading.Event()
 
     def _headers(self, accept: str) -> Dict[str, str]:
@@ -141,21 +141,25 @@ class _HttpTransport(_Transport):
             while not self.closed.is_set() and failures < 3:
                 req = urllib.request.Request(self.url, headers=self._headers("text/event-stream"), method="GET")
                 try:
-                    with urllib.request.urlopen(req, timeout=None) as res:
-                        self.stream = res
-                        failures = 0
+                    with urllib.request.urlopen(req, timeout=self.timeout) as res:
                         for got in _read_events(res):
+                            if self.closed.is_set():
+                                return
+                            failures = 0
                             if "method" in got and "id" in got:
-                                self.answer(serve(got))
+                                reply = serve(got)
+                                if not self.closed.is_set():
+                                    self.answer(reply)
+                        failures += 1  # Even a successful GET can end without an event.
                 except urllib.error.HTTPError as err:
                     err.close()
                     if err.code in (400, 404, 405):
                         return  # This server has no stream for the session: it asks inside calls only.
                     failures += 1
+                except socket.timeout:
+                    continue  # An idle approval stream can be quiet for a whole request timeout.
                 except (urllib.error.URLError, OSError, ProtocolError, ValueError):
                     failures += 1
-                finally:
-                    self.stream = None
                 if not self.closed.is_set():
                     self.closed.wait(0.5 * failures)
 
@@ -178,13 +182,22 @@ class _HttpTransport(_Transport):
         return res
 
     def request(self, message: Json) -> Iterator[Json]:
+        try:
+            yield from self._receive(message)
+        except (OSError, http.client.HTTPException, UnicodeError) as err:
+            raise ProtocolError(f"Could not read the server response: {err}") from None
+
+    def _receive(self, message: Json) -> Iterator[Json]:
         res = self._post(message)
         with res:
             kind = (res.headers.get("content-type") or "").split(";")[0].strip().lower()
             if kind == "text/event-stream":
                 yield from _read_events(res)
             elif kind == "application/json":
-                body = json.loads(res.read().decode("utf-8"))
+                try:
+                    body = json.loads(res.read().decode("utf-8"))
+                except ValueError:
+                    raise ProtocolError("The server returned invalid JSON.") from None
                 for one in body if isinstance(body, list) else [body]:
                     yield _check_message(one, self.url)
             else:
@@ -207,11 +220,7 @@ class _HttpTransport(_Transport):
             self.session_id = None
         if self.listening is not None:
             self.listening.join(timeout=5)
-            if self.listening.is_alive() and self.stream is not None:
-                try:
-                    self.stream.close()
-                except OSError:
-                    pass
+            # The reader owns the response. Closing it here can block on its readline lock.
 
 
 def _error_text(body: str) -> str:
@@ -249,7 +258,10 @@ def _read_events(res: Any) -> Iterator[Json]:
         if field == "data":
             data.append(value)
     if data:
-        yield _check_message(json.loads("\n".join(data)), "event stream")
+        try:
+            yield _check_message(json.loads("\n".join(data)), "event stream")
+        except ValueError:
+            raise ProtocolError("The last event was not JSON.") from None
 
 
 class _StdioTransport(_Transport):
@@ -328,8 +340,8 @@ class CoreClient:
     with `headers` for a token if the server needs one), or a command to start
     the server on stdio (`CoreClient(command=["node", "packages/bim-mcp/bin/mutinybim-mcp.mjs"])`).
 
-    `approve` answers the server's approval questions. Leave it out and every
-    change is declined, so nothing lands by accident.
+    `approve` answers the server's approval questions. Without it, the client
+    refuses to send a core apply or part save. A host can save without asking.
 
     `timeout` bounds one request's wait for the server, in seconds. `wait_s`
     bounds how long `run` and `apply` keep reading a `pending` answer (the
@@ -351,6 +363,7 @@ class CoreClient:
     ) -> None:
         if (url is None) == (command is None):
             raise ValueError("Give either url (Streamable HTTP) or command (stdio), not both or neither.")
+        self._closed = False
         self.approve = approve
         self.wait_s = wait_s
         self.poll_s = poll_s
@@ -377,7 +390,9 @@ class CoreClient:
 
     def close(self) -> None:
         """Ends the session (and stops a stdio server this client started)."""
-        self._transport.close()
+        if not self._closed:
+            self._closed = True
+            self._transport.close()
 
     def _initialize(self) -> Json:
         result = self._request(
@@ -394,6 +409,8 @@ class CoreClient:
         return result
 
     def _request(self, method: str, params: Optional[Json] = None) -> Json:
+        if self._closed:
+            raise ProtocolError("This session is closed.")
         self._next_id += 1
         mine = self._next_id
         message: Json = {"jsonrpc": "2.0", "id": mine, "method": method}
@@ -428,12 +445,12 @@ class CoreClient:
                 answer = self.approve(approval) if self.approve is not None else False
             except Exception:  # noqa: BLE001 - an approver that fails has not said yes.
                 answer = None
-            if answer is None:
-                result: Json = {"action": "cancel"}
-            elif answer:
-                result = {"action": "accept", "content": {"approve": True}}
-            else:
+            if answer is True:
+                result: Json = {"action": "accept", "content": {"approve": True}}
+            elif answer is False:
                 result = {"action": "decline"}
+            else:
+                result = {"action": "cancel"}
             return {"jsonrpc": "2.0", "id": rid, "result": result}
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"This client does not answer {method}."}}
 
@@ -455,6 +472,8 @@ class CoreClient:
 
         A tool that answers with an error raises `ToolError` with its words.
         """
+        if tool in ("bim_apply_output", "bim_save_part_type") and not callable(self.approve):
+            raise ValueError("Core writes need an approve callback. Obtain permission before sending the request.")
         args = {**(arguments or {}), **{k: v for k, v in more.items() if v is not None}}
         result = self._request("tools/call", {"name": tool, "arguments": args})
         texts = [c.get("text", "") for c in result.get("content", []) if isinstance(c, dict) and c.get("type") == "text"]
@@ -501,36 +520,36 @@ class CoreClient:
             raise ValueError("run needs a script.")
         return self._until_done("bim_run_script", {**args, "script": _script(script, reads), **({"values": values} if values is not None else {})}, wait)
 
-    def apply(self, apply_with: Mapping[str, Any], *, wait: bool = True, **args: Any) -> Any:
+    def apply(self, apply_with: Mapping[str, Any], *, wait: bool = True) -> Any:
         """`bim_apply_output`: lands a preview as one undo step.
 
-        `apply_with` is the preview's own `apply_with`. The server asks the person
-        first, through this client's `approve`; without it the change is declined
-        (`status` "not_approved"). An apply still working after 40 s answers
+        `apply_with` is the preview's own `apply_with`. Get consent before calling:
+        a server may save without elicitation. An apply still working after 40 s answers
         `pending`; with `wait` the client sends exactly the same call again to read
         its ending, as the tool asks. That joins the same apply: it never lands twice.
         """
-        if not isinstance(apply_with, Mapping) or "args" not in apply_with and "tool" not in apply_with:
-            raise ValueError("apply takes the preview's apply_with, as run returned it.")
-        call_args = apply_with.get("args", apply_with)
-        tool = apply_with.get("tool", "bim_apply_output")
-        if tool != "bim_apply_output":
-            raise ValueError(f"This preview's apply_with names {tool}, not bim_apply_output: call it with call().")
-        return self._until_done("bim_apply_output", {**call_args, **args}, wait)
+        if (not isinstance(apply_with, Mapping) or apply_with.get("tool") != "bim_apply_output"
+                or not isinstance(apply_with.get("args"), Mapping) or not apply_with["args"]):
+            raise ValueError("apply takes the preview's bim_apply_output apply_with, as run returned it.")
+        return self._until_done("bim_apply_output", apply_with["args"], wait)
 
     def _until_done(self, tool: str, args: Mapping[str, Any], wait: bool) -> Any:
         """Calls a tool, and while it answers `pending`, sends exactly the same call again."""
+        # The approver or notebook can still edit nested objects during a pending call.
+        args = json.loads(json.dumps(dict(args)))
         answer = self.call(tool, args)
         deadline = time.monotonic() + self.wait_s
         while wait and isinstance(answer, dict) and answer.get("status") == "pending":
             if time.monotonic() >= deadline:
                 return answer
-            time.sleep(self.poll_s)
+            time.sleep(min(self.poll_s, max(0, deadline - time.monotonic())))
+            if time.monotonic() >= deadline:
+                return answer
             answer = self.call(tool, args)
         return answer
 
     def save_part_type(self, **args: Any) -> Any:
-        """`bim_save_part_type`: saves a part script's part types to the library, after the person approves."""
+        """`bim_save_part_type`: obtain permission before saving part types to the library."""
         return self.call("bim_save_part_type", args)
 
     def model_summary(self, **args: Any) -> Any:

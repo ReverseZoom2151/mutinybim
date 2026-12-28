@@ -40,6 +40,8 @@ def preview_print_proof(bim: CoreClient, model_id: str) -> Dict[str, Any]:
         raise SystemExit(f"The check found problems: {json.dumps(checked.get('findings'), indent=2)}")
     # Run the script the check just read, by its id.
     preview = bim.run({"id": checked["script_id"]}, model_id=model_id)
+    if preview.get("status") != "previewed" or "apply_with" not in preview:
+        raise SystemExit(preview.get("message") or f"No applicable preview ({preview.get('status')}).")
     print(f"Preview: {preview['label']} ({preview['status']})")
     changes = preview.get("changes", {})
     print(f"Would create {changes.get('creates', 0)}, edit {changes.get('edits', 0)}, delete {changes.get('deletes', 0)}")
@@ -57,6 +59,8 @@ def main() -> None:
     with CoreClient(args.url, approve=ask_in_terminal) as bim:
         preview = preview_print_proof(bim, args.model)
         if args.apply:
+            if preview.get("approval_asks") != "every_time" or preview.get("lands_without_approval"):
+                raise SystemExit("Use an interactive approval server (--approve ask) and a model requiring approval.")
             landed = bim.apply(preview["apply_with"])
             print(landed.get("message", landed) if isinstance(landed, dict) else landed)
 

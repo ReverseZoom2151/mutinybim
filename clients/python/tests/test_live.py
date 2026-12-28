@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 from typing import List, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +28,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "examples"))
 
 from mutinybim_client import CORE_TOOLS, Approval, CoreClient, tool_names  # noqa: E402
+import preview_print_proof as example  # noqa: E402
 from preview_print_proof import preview_print_proof  # noqa: E402
 
 LIVE = os.environ.get("MUTINYBIM_LIVE") == "1"
@@ -80,6 +82,17 @@ class Server:
             self.proc.stderr.close()
 
 
+class ExampleTest(unittest.TestCase):
+    def test_terminal_apply_requires_a_server_that_will_ask(self) -> None:
+        for policy in ({"approval_asks": "not_asked"}, {"approval_asks": "every_time", "lands_without_approval": True}):
+            preview = {**policy, "apply_with": {"tool": "bim_apply_output", "args": {"model_id": "demo"}}}
+            with patch.object(example, "CoreClient") as client, patch.object(example, "preview_print_proof", return_value=preview):
+                with patch.object(sys, "argv", ["preview_print_proof.py", "--apply"]):
+                    with self.assertRaisesRegex(SystemExit, "interactive approval"):
+                        example.main()
+                client.return_value.__enter__.return_value.apply.assert_not_called()
+
+
 @unittest.skipUnless(LIVE, "set MUTINYBIM_LIVE=1 to run against the real tool server")
 class LiveTest(unittest.TestCase):
     server: Server
@@ -104,7 +117,7 @@ class LiveTest(unittest.TestCase):
             self.assertIn(name, listed)
 
     def test_2_a_declined_change_lands_nothing(self) -> None:
-        with CoreClient(self.url()) as bim:  # No approver: every question is answered no.
+        with CoreClient(self.url(), approve=lambda _: False) as bim:  # Exercise an explicit server-side decline.
             before = bim.model_summary(model_id=MODEL)["revision"]
             source = bim.reference(example="print-proof")["source"]
             preview = bim.run(source, model_id=MODEL)

@@ -369,8 +369,9 @@ A notebook or data script can run the same sequence without an assistant.
 `clients/python/mutinybim_client.py` is a small client that uses only the
 Python standard library. It has one method per core tool, sends kit scripts
 as text and returns each tool's JSON as a dict. `run` only previews. `apply`
-sends the preview's `apply_with`, and the server's approval question goes to
-a function you give the client; without one, every change is declined. See
+sends the preview's `apply_with`. Obtain approval before sending it because
+some servers and branches save without asking. The client requires an
+approval callback for core writes and uses it when the server asks. See
 `clients/python/README.md` and its worked example.
 
 ### Bring the editor selection to an assistant

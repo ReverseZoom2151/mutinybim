@@ -6,9 +6,11 @@ Run from the repository root: python -m unittest discover -s clients/python/test
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -72,8 +74,27 @@ class HttpClientTest(unittest.TestCase):
         apply = self.server.model.calls[-1]
         self.assertEqual(apply["arguments"], preview["apply_with"]["args"], "apply sends the preview's own apply_with")
 
-    def test_without_an_approver_every_change_is_declined(self) -> None:
+    def test_without_an_approver_no_core_write_reaches_the_server(self) -> None:
+        # A local auto server or a branch rule can save without sending a question.
         with CoreClient(self.server.url) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            with self.assertRaises(ValueError):
+                bim.apply(preview["apply_with"])
+            with self.assertRaises(ValueError):
+                bim.save_part_type()
+            with self.assertRaises(ValueError):
+                bim.call("bim_apply_output", preview["apply_with"]["args"])
+        self.assertEqual([c["name"] for c in self.server.model.calls], ["bim_run_script"])
+        self.assertEqual(self.server.model.revision, 0)
+
+    def test_only_explicit_true_approves(self) -> None:
+        with CoreClient(self.server.url, approve=lambda _: "no") as bim:  # type: ignore[arg-type]
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            self.assertEqual(bim.apply(preview["apply_with"])["status"], "not_approved")
+            self.assertEqual(bim.model_summary(model_id="demo")["revision"], 0)
+
+    def test_explicit_decline_reaches_the_server(self) -> None:
+        with CoreClient(self.server.url, approve=lambda _: False) as bim:
             preview = bim.run("export default defineScript({});", model_id="demo")
             answer = bim.apply(preview["apply_with"])
             self.assertEqual(answer["status"], "not_approved")
@@ -101,6 +122,53 @@ class HttpClientTest(unittest.TestCase):
         self.assertTrue(all(c["arguments"] == preview["apply_with"]["args"] for c in applies), "every read sends exactly the same call")
         self.assertEqual(len(asked), 1, "the person is asked once")
         self.assertEqual(self.server.model.revision, 1, "it lands once")
+
+    def test_pending_retries_snapshot_the_json_before_asking(self) -> None:
+        self.server.model.slow_saves = 1
+
+        def approve(_: Approval) -> bool:
+            preview["apply_with"]["args"]["script"]["id"] = "changed_later"
+            return True
+
+        with CoreClient(self.server.url, approve=approve, poll_s=0.01) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            self.assertEqual(bim.apply(preview["apply_with"])["status"], "saved")
+        applies = [c["arguments"] for c in self.server.model.calls if c["name"] == "bim_apply_output"]
+        self.assertEqual([a["script"]["id"] for a in applies], ["scr_1", "scr_1"])
+        self.assertEqual(self.server.model.revision, 1)
+
+    def test_apply_rejects_a_changed_target_and_incomplete_envelopes(self) -> None:
+        with CoreClient(self.server.url, approve=lambda _: True) as bim:
+            envelope = bim.run("export default defineScript({});", model_id="demo")["apply_with"]
+            with self.assertRaises(TypeError):
+                bim.apply(envelope, model_id="other")
+            for invalid in ({"args": envelope["args"]}, {"tool": "bim_apply_output"}, {**envelope, "args": None}):
+                with self.assertRaises(ValueError):
+                    bim.apply(invalid)
+        self.assertEqual([c["name"] for c in self.server.model.calls], ["bim_run_script"])
+
+    def test_poll_interval_cannot_extend_the_wait_budget(self) -> None:
+        self.server.model.slow_saves = 1
+        with CoreClient(self.server.url, approve=lambda _: True, wait_s=0.01, poll_s=0.02) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            self.assertEqual(bim.apply(preview["apply_with"])["status"], "pending")
+        self.assertEqual(len([c for c in self.server.model.calls if c["name"] == "bim_apply_output"]), 1)
+
+    def test_bad_json_and_closed_sessions_raise_protocol_errors(self) -> None:
+        with CoreClient(self.server.url) as bim:
+            for kind, data in (("application/json", b"{"), ("text/event-stream", b"data: {")):
+                response = io.BytesIO(data)
+                response.headers = {"content-type": kind}  # type: ignore[attr-defined]
+                with patch.object(bim._transport, "_post", return_value=response):
+                    with self.assertRaises(ProtocolError):
+                        bim.model_summary(model_id="demo")
+            with patch.object(bim._transport, "_post", side_effect=TimeoutError("timed out")):
+                with self.assertRaises(ProtocolError):
+                    bim.model_summary(model_id="demo")
+        count = len(self.server.headers_seen)
+        with self.assertRaises(ProtocolError):
+            bim.model_summary(model_id="demo")
+        self.assertEqual(len(self.server.headers_seen), count, "no new request after close")
 
     def test_wait_false_returns_the_pending_answer(self) -> None:
         self.server.model.slow_saves = 1

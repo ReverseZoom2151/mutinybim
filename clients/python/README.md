@@ -58,10 +58,13 @@ with an error raises `ToolError` with its words.
 
 - `run` only previews. It never calls `apply`, and there is no "run and apply"
   shortcut.
-- `apply` sends the preview's own `apply_with`. The server then asks the
-  person (MCP elicitation). The client passes that question to your `approve`
-  function: return `True` to land it, `False` to decline, `None` to leave it
-  unanswered. Without `approve`, every change is declined.
+- Read the preview and get permission before calling `apply` or
+  `save_part_type`. A local server with `--approve auto` or a branch with
+  unattended work enabled can save without asking the client.
+- `apply` sends the preview's own `apply_with`. When the server asks a
+  question (MCP elicitation), return `True` from `approve` to accept it,
+  `False` to decline, or `None` to cancel. Without a callback, the client
+  raises `ValueError` before sending either core write, including via `call`.
 - `ask_in_terminal` prints the server's question and reads y or n.
 - An apply still working after 40 s answers `pending`. The client sends exactly
   the same call again to read its ending, as the tool asks. That joins the same
@@ -71,7 +74,8 @@ with an error raises `ToolError` with its words.
 
 `examples/preview_print_proof.py` connects, reads the model summary, takes the
 `print-proof` example from `bim_script_reference`, checks it, previews it and
-prints its report. With `--apply` it asks you in the terminal first.
+prints its report. With `--apply` it requires interactive approval and asks
+you in the terminal first.
 
 ```bash
 python clients/python/examples/preview_print_proof.py --url http://127.0.0.1:3333/mcp --model demo
