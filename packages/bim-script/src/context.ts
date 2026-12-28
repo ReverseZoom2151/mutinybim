@@ -1031,7 +1031,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     calcs() {
-      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true, references: c.references ?? { count: 0, kinds: {} } }));
+      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({
+        id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true,
+        // Keep both levels of the registered summary private to the registry.
+        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds } },
+      }));
     },
     calc(asked) {
       const request = withCodeEditionNames(asked);

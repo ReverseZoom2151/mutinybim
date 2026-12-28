@@ -1,11 +1,12 @@
 import type { CalcReferenceCase } from "@permitzip/bim-pack/runtime";
-import { SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION } from "./simple-beam";
+import { SIMPLE_BEAM_CALC_ID } from "./simple-beam";
 
 /** struct.simple_beam: a 30 ft beam with a uniform load and one point load, worked by hand by statics (see `CalcReferenceCase` in bim-calc). */
 export const SIMPLE_BEAM_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: SIMPLE_BEAM_CALC_ID,
-    version: SIMPLE_BEAM_CALC_VERSION,
+    // Pin this independently so a new calc version requires a new check.
+    version: "2.3.0",
     label: "30 ft span, 526 plf, 2,000 lbf at 10 ft",
     inputs: { span_ft: 30, uniform_plf: 526, point_loads: [{ p_lbf: 2000, a_ft: 10, label: "RTU-1" }], allowable_moment_kip_ft: 100 },
     expect: {

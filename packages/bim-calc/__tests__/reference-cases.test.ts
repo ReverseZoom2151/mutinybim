@@ -65,6 +65,12 @@ describe("a case that drifts fails in words", () => {
     expect(compareReferenceCase({ ...base, expect: { q: { value: 1.004, unit: "cfs", tol: 0.005 }, result: { value: "Within the limit" } } }, values)).toEqual([]);
   });
 
+  it("cannot pass by matching just the first of two values with the same key", () => {
+    const q = { key: "full_capacity", value: 2.519, unit: "cfs" };
+    const result = compareReferenceCase(manning, [q, { ...q, value: 3 }, { key: "full_velocity", value: 3.208, unit: "ft/s" }]);
+    expect(result).toMatchObject([{ key: "full_capacity", why: "the run has multiple values for this key" }]);
+  });
+
   it("a case checked against an older version of the calc must be looked at again", () => {
     const result = runReferenceCase(registry, { ...manning, version: "0.9.0" });
     expect(!result.ok && result.reason).toBe("civil.manning_full_capacity (12 in pipe at 0.5 %, n 0.013): the case was checked against version 0.9.0, the calc is now 1.0.0; check the case again and update its version");

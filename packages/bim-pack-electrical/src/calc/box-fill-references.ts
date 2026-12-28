@@ -32,7 +32,7 @@ export const BOX_FILL_REFERENCES: readonly CalcReferenceCase[] = [
         "Conductors: four 12 AWG, 4 × 2.25 = 9.00 in³",
         "Device: one single-gang duplex on 12 AWG counts as two conductors, 2 × 2.25 = 4.50 in³ (314.16(B)(4))",
         "Internal clamps: one or more count once at the largest conductor, 1 × 2.25 = 2.25 in³ (314.16(B)(2))",
-        "Equipment grounds: all together count once at the largest, 1 × 2.25 = 2.25 in³ (314.16(B)(5))",
+        "Equipment grounds: these two are within the first four and count once at the largest, 1 × 2.25 = 2.25 in³ (314.16(B)(5))",
         "Required: 9.00 + 4.50 + 2.25 + 2.25 = 18.00 in³, equal to the 18 in³ box, so it is within the limit",
       ],
     },

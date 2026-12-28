@@ -132,10 +132,15 @@ export interface ReferenceRunValue {
 export function compareReferenceCase(reference: CalcReferenceCase, values: readonly ReferenceRunValue[]): readonly CalcReferenceMismatch[] {
   const out: CalcReferenceMismatch[] = [];
   for (const [key, want] of Object.entries(reference.expect)) {
-    const got = values.find((v) => v.key === key);
+    const matches = values.filter((v) => v.key === key);
+    const got = matches[0];
     const unit = want.unit ?? null;
     if (!got) {
       out.push({ key, expected: want.value, got: undefined, unit, why: "the run has no such value" });
+      continue;
+    }
+    if (matches.length !== 1) {
+      out.push({ key, expected: want.value, got: got.value, unit, why: "the run has multiple values for this key" });
       continue;
     }
     if ((got.unit ?? null) !== unit) {
