@@ -204,6 +204,21 @@ describe("where recent changes landed (#2282, join with the version change of #2
     expect(partial.changes).toMatchObject({ removed: 0, notRead: 1, notReadIds: ["gone-1"] });
   });
 
+  it("keeps removed elements out of the current rooms and cannot infer removal outside the loaded area", async () => {
+    const current = model.elements[supply];
+    if (!current) throw new Error("Missing supply");
+    const deleted = { ...current, deleted: true };
+    const changes = { label: "Demo", elementIds: [supply] };
+    const reduced = { ...model, elements: { ...model.elements, [supply]: deleted } };
+    expect(evaluateRiskReport(reduced, [], null, { changes }).changes).toMatchObject({ removed: 1, located: 0 });
+    const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
+      ctx.report("Area", checks.riskReport(ctx, { changes: { label: "Demo", elementIds: ["outside"] } }));
+    } });
+    const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES, {}, { areaOnly: true });
+    const result = await runScript(script, { slice, values: {}, scriptHash: "sample" });
+    expect(result).toMatchObject({ kind: "edits", report: [{ value: { changes: { removed: 0, notRead: 1 } } }] });
+  });
+
   it("lists a bucket that took changes but holds no findings, after those that hold findings", async () => {
     const r = await report(model, { sources: ["questions:open"], changes: { label: "Moved ducts", elementIds: onLevel("L2") } });
     expect(r.buckets.map((b) => [b.key, b.total, b.changed])).toEqual([
@@ -215,8 +230,12 @@ describe("where recent changes landed (#2282, join with the version change of #2
   });
 
   it("takes what cost.versionDelta returns: the measured elements behind its lines, and how many changed in all", async () => {
-    const line = (ids: readonly string[]) => ({ measure: "length", group: "duct", delta: 1, unit: "ft", label: "+1 ft of duct", contributors: ids.map((elementId) => ({ elementId, delta: 1 })) });
+    const line = (ids: readonly string[]) => ({ measure: "length", group: "duct", delta: 1, unit: "ft", label: "+1 ft of duct", contributors: ids.map((elementId) => ({ elementId, before: 0, after: 1, existsBefore: false, existsAfter: true, changedHostedIds: [] })) });
     const delta = { fromVersion: "v1", toVersion: "v2", fromName: "Issue 1", toName: "Issue 2", fromRevision: 3, toRevision: 9, changedCount: 12, lines: [line([supply]), line([supply, "gone-2"])], digest: "sha256:0" };
+    const one = await report(model, { clashes: HARD, changes: { ...delta, changedCount: 1 } as never });
+    expect(one.changes).toMatchObject({ given: 2, changedCount: 1 });
+    await expect(report(model, { changes: { lines: [] } as never })).rejects.toThrow(/full result of cost.versionDelta/);
+    await expect(report(model, { changes: { ...delta, lines: [null] } as never })).rejects.toThrow(/full result of cost.versionDelta/);
     const r = await report(model, { clashes: HARD, changes: delta as never });
     expect(r.changes).toMatchObject({ label: "Issue 1 to Issue 2", given: 2, changedCount: 12, located: 1, notRead: 1, notReadIds: ["gone-2"] });
     expect(r.buckets.find((b) => b.key === "room:room-101")).toMatchObject({ changed: 1 });

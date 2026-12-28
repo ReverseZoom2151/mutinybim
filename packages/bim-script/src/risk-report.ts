@@ -1,6 +1,7 @@
 import { isNotChecked, type Finding } from "@permitzip/bim-lint";
 import {
   elementsOfKind,
+  isLiveElement,
   levelOf,
   planUnionAreaMm2,
   pointInOutline,
@@ -81,7 +82,7 @@ export interface RiskChangeInput {
   /** What changed, in words: "Issue 1 to Issue 2". */
   readonly label: string;
   readonly elementIds: readonly string[];
-  /** How many elements changed in all, when more than `elementIds` holds (a version read lists only the measured ones). */
+  /** Number of edited records. Editing one type may change quantities on many instances. */
   readonly changedCount?: number;
   /**
    * The model read is the whole model (default true). When false, an id not in it is `notRead`
@@ -93,9 +94,9 @@ export interface RiskChangeInput {
 /** Where the changed elements landed (`RiskReport.changes`). */
 export interface RiskChanges {
   readonly label: string;
-  /** Distinct element ids given. */
+  /** Distinct contributors to measured quantities, or the supplied element IDs. */
   readonly given: number;
-  /** As given, when more elements changed than were listed. */
+  /** Total edited records supplied by the caller, independent of the contributor count. */
   readonly changedCount?: number;
   /** Put in a bucket. */
   readonly located: number;
@@ -246,7 +247,7 @@ export function evaluateRiskReport(
     let onLevel: Level | null = null;
     for (const id of ids) {
       const el = elements[id];
-      if (!el) continue;
+      if (!isLiveElement(el)) continue;
       const room = el.kind === "room" || el.kind === "space" ? el : roomOf(elements, el);
       const level = el.kind === "level" ? el : levelOf(elements, el);
       if (room && level) {
@@ -339,7 +340,7 @@ export function evaluateRiskReport(
     const complete = options.changes.completeRead !== false;
     const ids = [...new Set(options.changes.elementIds)];
     for (const id of ids) {
-      if (!Object.hasOwn(elements, id) || !elements[id]) {
+      if (!Object.hasOwn(elements, id) || !isLiveElement(elements[id])) {
         if (complete) {
           c.removed++;
           if (c.removedIds.length < MAX_IDS) c.removedIds.push(id);
@@ -363,7 +364,7 @@ export function evaluateRiskReport(
     const counted = options.changes.changedCount;
     changes = {
       label: options.changes.label, given: ids.length,
-      ...(counted !== undefined && counted > ids.length ? { changedCount: counted } : {}),
+      ...(counted !== undefined ? { changedCount: counted } : {}),
       ...c,
     };
   }

@@ -1598,9 +1598,23 @@ function riskChangesOf(changes: unknown): RiskChangeInput {
   if (lines !== undefined) {
     const delta = changes as VersionDelta;
     if (!Array.isArray(lines)) throw new ScriptBuildError(`${helper}: changes.lines must be the lines cost.versionDelta returns.`);
+    const named = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+    const count = (v: number) => Number.isSafeInteger(v) && v >= 0;
+    const invalid = () => new ScriptBuildError(`${helper}: supply the full result of cost.versionDelta, including both versions, the edit count and measured contributors.`);
+    if (!named(delta.fromVersion) || !named(delta.toVersion) || typeof delta.fromName !== "string" || typeof delta.toName !== "string"
+      || !count(delta.fromRevision) || !count(delta.toRevision) || !count(delta.changedCount) || !named(delta.digest)) throw invalid();
     const ids = new Set<string>();
-    for (const line of delta.lines) for (const c of line.contributors ?? []) ids.add(c.elementId);
-    return { label: `${delta.fromName} to ${delta.toName}`, elementIds: [...ids], changedCount: delta.changedCount };
+    for (const line of delta.lines) {
+      if (!line || !named(line.measure) || !Number.isFinite(line.delta)
+        || (line.contributors !== undefined && !Array.isArray(line.contributors))) throw invalid();
+      for (const c of line.contributors ?? []) {
+        if (!c || !named(c.elementId)) throw invalid();
+        ids.add(c.elementId);
+      }
+    }
+    const from = delta.fromName.trim() || delta.fromVersion;
+    const to = delta.toName.trim() || delta.toVersion;
+    return { label: `${from} to ${to}`, elementIds: [...ids], changedCount: delta.changedCount };
   }
   assertKnownOptions(changes, RISK_CHANGE_OPTIONS, `${helper} changes`);
   const { label, elementIds, changedCount } = changes as RiskChangeInput;
@@ -2110,7 +2124,7 @@ export const checks = {
     if (spec.maxBuckets !== undefined && (typeof spec.maxBuckets !== "number" || !Number.isInteger(spec.maxBuckets) || spec.maxBuckets < 1)) throw new ScriptBuildError("checks.riskReport: maxBuckets is a whole number, 1 or more.");
     const slice = sliceOf(ctx);
     // On a partial read an id the script didn't load is not proof it was removed.
-    const changes = spec.changes !== undefined ? { ...riskChangesOf(spec.changes), completeRead: !slice || slice.complete || slice.reads.all === true } : undefined;
+    const changes = spec.changes !== undefined ? { ...riskChangesOf(spec.changes), completeRead: !slice || sliceHoldsAll(slice) } : undefined;
     const inputs: RiskFindingInput[] = [];
     for (const source of sources) {
       if (source === "questions:open") continue;
