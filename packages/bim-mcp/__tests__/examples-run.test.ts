@@ -1586,6 +1586,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
   });
 
+  it("set-proof reports the callouts that print an unresolved head and reads the issued index against the sheets", async () => {
+    const result = await run("set-proof");
+    const { proof, index } = result.report?.[0]?.value as { proof: { counts: Record<string, number>; sheets: { sheetNumber: string }[]; findings: { kind: string; message: string }[] }; index: { counts: Record<string, number> } };
+    expect(proof.sheets.map((s) => s.sheetNumber)).toEqual(["A-958", "A-959"]);
+    expect(proof.counts.callout_unresolved).toBe(2);
+    expect(proof.findings.map((f) => f.message.match(/prints "([^"]+)"/)?.[1])).toEqual(["SAMPLE STAIR PLAN (NOT ON A SHEET)", "VIEW REMOVED"]);
+    expect(index.counts).toEqual({ not_in_set: 1, not_in_index: 0, title_differs: 1, revision_differs: 1, number_format: 1 });
+    // Reports only: the model gains the sample, nothing more.
+    expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
+  });
+
   it("indoor-air-quality passes with a tested cleaner and not with an untested one, saves the design and prints both", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["indoor-air-quality"] ?? "", { repoRoot: REPO_ROOT, start: "empty" });
     const [tested, untested, notes] = result.report as readonly { label: string; value: Record<string, unknown> }[];

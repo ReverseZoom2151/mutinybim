@@ -289,6 +289,7 @@ import { EXCLUDE_STOREFRONT, showcaseMullionSettings, showcaseStorefront, showca
 import { showcaseCurtainWallPanels } from "./showcase-curtain-wall-panels";
 import { showcaseStorefrontInWall } from "./showcase-storefront-in-wall";
 import { EXCLUDE_TAG_AUDIT, showcaseTagAudit } from "./showcase-tag-audit";
+import { showcaseSetProof } from "./showcase-set-proof";
 import { showcaseWallTypeThickness, showcaseWallTypeThicknessSheet } from "./showcase-wall-type-thickness";
 import { EXCLUDE_RENOVATION_PHASES, showcaseRenovationPhases, showcaseRenovationPrice } from "./showcase-renovation-phases";
 import { showcaseWallTops } from "./showcase-wall-tops";
@@ -6361,6 +6362,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseIssuedAgainCommands());
   // G-035: the tag audit across the set (#2149), read over its own sheet.
   m = runCmds(m, showcaseTagAudit(m, runCmds));
+  // G-036: set-mode Print Proof and the drawing index check (#2149), read over its own sheet.
+  m = runCmds(m, showcaseSetProof(m, runCmds));
 
   // Structural S-504: precast connection details drawn with the Structural add-on's parametric detail components
   m = appendShowcasePrecastDetails(m);

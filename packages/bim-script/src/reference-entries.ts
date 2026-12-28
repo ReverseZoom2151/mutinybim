@@ -5375,6 +5375,22 @@ export default defineScript({
     searchPhrases: ["which doors are not tagged", "is every scheduled door tagged on a plan", "find duplicate door marks", "tag with no schedule row"],
   },
   {
+    name: "documents.proofSet",
+    summary: "Print Proof across the set: documents.proofSheet's checks on every sheet, or the sheets named, plus callout_unresolved, which only this set mode adds: a callout whose head prints that the view it points at is on no sheet (\"NOT ON A SHEET\") or gone (\"VIEW REMOVED\"), or, with its label hidden, prints \"—\" for the sheet. A callout in a view on no sheet prints nowhere and is not reported. counts totals each kind over the set; sheets gives each sheet's counts in set order; each finding names its sheet. Use kinds to select details before maxFindings (default 200) limits the list; counts and totalFindings stay complete. labelsOnly runs only the label checks and no callout check. Each sheet is drawn once, so a large set takes a while. Reports only. Needs reads: { all: true }. Read-only.",
+    signature: "proofSet(ctx: ScriptContext, spec?: { sheets?: readonly string[]; projectName?: string; labelsOnly?: boolean; kinds?: readonly SetProofKind[]; maxFindings?: number }): ProofSetReport",
+    example: kitExampleSource("set-proof"),
+    topics: ["print proof", "set proof", "whole set", "sheet set", "callouts", "callout not on a sheet", "view removed", "unresolved callout", "dangling reference", "QA before issue", "checks"],
+    searchPhrases: ["proof every sheet", "print proof the whole set", "callouts to views not on a sheet", "find callouts that say view removed"],
+  },
+  {
+    name: "documents.indexCheck",
+    summary: "The drawing index against the set. Reads an index, either entries from an issued or received set ({ number, title?, revision? } per line) or a sheet list schedule (schedule, else every sheet list placed on a sheet), and matches each line to a sheet by number. Reports not_in_set (a line no sheet has), not_in_index (a sheet the index leaves out), title_differs and revision_differs (against the sheet's title block: its title in capitals, and its latest revision), and number_format, a note for a number that matches only once case, spaces, dashes, dots and leading zeros are set aside (\"A101\" for \"A-101\"). A line with no title or revision is not compared on it. A sheet list prints each sheet's own values, so read from the model only sheets its filters leave out can differ. sheets limits the set compared. Reports only. Needs reads: { all: true }. Read-only.",
+    signature: "indexCheck(ctx: ScriptContext, spec?: { entries?: readonly SheetIndexEntry[]; schedule?: string | readonly string[]; sheets?: readonly string[] }): IndexCheckReport",
+    example: kitExampleSource("set-proof"),
+    topics: ["drawing index", "sheet index", "sheet list", "issued set", "title block", "sheet title", "revision", "sheet number format", "sheet set", "QA before issue", "checks"],
+    searchPhrases: ["does the drawing index match the sheets", "check the sheet index against title blocks", "sheets missing from the drawing index", "index lists a sheet that does not exist"],
+  },
+  {
     name: "documents.siteSummarySheet",
     summary: "A one-page site summary on a new sheet, for an owner or lender deciding whether to pursue a site: zoning fit, yield, cost and carbon, each figure with its source and state. Zoning compares stated limits with civil site statistics. On a model with several parcels, site totals do not establish compliance for one parcel. Yield reports model floor area and stalls plus pro forma units. Cost uses cost.proForma and withholds amounts by default. Setting showAmounts to true saves the figures in visible sheet notes. Carbon reads not estimated. Missing controls have no result. Sources you have not checked read unverified. The footer gives the model revision and documents.proofSheet returns the print hash. Needs reads: { all: true }.",
     signature: "siteSummarySheet(ctx: ScriptContext, spec: SiteSummarySheetSpec): SiteSummarySheet",

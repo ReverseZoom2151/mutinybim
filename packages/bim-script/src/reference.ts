@@ -3047,6 +3047,30 @@ export interface TagAuditReport {
   readonly noMark: readonly string[];
   readonly counts: { readonly rows: number; readonly tagged: number; readonly scheduledNotTagged: number; readonly markedByPlanOnly: number; readonly taggedNotScheduled: number; readonly duplicateMarks: number; readonly noMark: number };
 }
+/** The proof's kinds, and callout_unresolved, which only documents.proofSet adds. */
+export type SetProofKind = SheetProofKind | "callout_unresolved";
+export interface SetProofFinding extends Omit<SheetProofFinding, "kind"> { readonly kind: SetProofKind; readonly sheetId: string; readonly sheetNumber: string }
+export interface ProofSetReport {
+  /** Each sheet proofed, in set order, with its counts per kind. */
+  readonly sheets: readonly { readonly sheetId: string; readonly sheetNumber: string; readonly counts: Readonly<Record<SetProofKind, number>>; readonly total: number }[];
+  /** Totals per kind over the set. */
+  readonly counts: Readonly<Record<SetProofKind, number>>;
+  readonly findings: readonly SetProofFinding[];
+  readonly totalFindings: number;
+}
+/** One line of a drawing index. A line with no title or revision is not compared on it. */
+export interface SheetIndexEntry { readonly number: string; readonly title?: string; readonly revision?: string }
+export type SheetIndexFindingKind = "not_in_set" | "not_in_index" | "title_differs" | "revision_differs" | "number_format";
+export interface IndexCheckReport {
+  /** list: entries supplied; schedule: read from sheet list schedules. */
+  readonly source: "list" | "schedule";
+  readonly schedules: readonly { readonly scheduleId: string; readonly name: string; readonly placedOn: readonly string[] }[];
+  readonly entries: number;
+  readonly sheets: number;
+  /** indexNumber: as the index lists it (null: a sheet it leaves out); index and printed: the values compared. */
+  readonly findings: readonly { readonly kind: SheetIndexFindingKind; readonly indexNumber: string | null; readonly sheetId: string | null; readonly sheetNumber: string | null; readonly index?: string; readonly printed?: string; readonly message: string }[];
+  readonly counts: Readonly<Record<SheetIndexFindingKind, number>>;
+}
 /** The zoning controls a site summary lists, in print order. */
 export type SiteSummaryControl = "far" | "impervious" | "openSpace" | "parking" | "ada" | "setbacks" | "easements";
 /** Where a control's limit comes from. Only verified: true prints as checked. */
