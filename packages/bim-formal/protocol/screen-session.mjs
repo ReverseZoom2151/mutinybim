@@ -44,6 +44,7 @@ export const witnesses = [
   "WitnessConfirmedInput",
   "WitnessUnverifiedRepaint",
   "WitnessStopAfterInput",
+  "WitnessStopAfterResult",
   "WitnessFreshBatchAfterInterrupt",
   "WitnessRestart",
   "WitnessIdleExpiry",

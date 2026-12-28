@@ -389,6 +389,15 @@
             },
             {
               "kind": "tlc",
+              "path": "ScreenSession-WitnessStopAfterResult/tlc.log",
+              "predicate": "WitnessStopAfterResult",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessStopAfterResult/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
               "path": "ScreenSession-WitnessFreshBatchAfterInterrupt/tlc.log",
               "predicate": "WitnessFreshBatchAfterInterrupt",
               "models": [

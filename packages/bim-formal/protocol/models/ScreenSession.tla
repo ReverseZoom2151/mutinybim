@@ -117,6 +117,7 @@ Send(t) ==
   /\ Len(sends) < MaxSends
   /\ sends' = Append(sends, [run |-> run, batch |-> batch.id, seen |-> view.screen,
                              screen |-> screen, target |-> t,
+                             stopped |-> FALSE, drained |-> FALSE,
                              evidence |-> "-", outcome |-> "pending"])
   /\ pending' = Len(sends) + 1
   /\ batch' = [batch EXCEPT !.left = batch.left - 1,
@@ -129,6 +130,8 @@ Send(t) ==
 Result(e) ==
   /\ pending # 0
   /\ sends' = [sends EXCEPT
+       ![pending].drained = (phase = "draining" /\ reason = "stop" /\
+                             sends[pending].stopped /\ sends[pending].run = run),
        ![pending].evidence = e,
        ![pending].outcome =
          IF e = "readback" \/ (e = "repaint" /\ Mutant = "repaint-confirms")
@@ -141,7 +144,11 @@ Latch(r) ==
   /\ phase = "open"
   /\ phase' = "draining" /\ reason' = r
   /\ latchedAt' = [latchedAt EXCEPT ![run] = Latched(@)]
-  /\ UNCHANGED <<run, screen, looks, view, batches, batch, pending, elapsed, idle, sends, interruptedAt>>
+  \* Ghost fields on the exact send, never a previous run or a completed send.
+  /\ sends' = IF r = "stop" /\ pending # 0
+              THEN [sends EXCEPT ![pending].stopped = TRUE]
+              ELSE sends
+  /\ UNCHANGED <<run, screen, looks, view, batches, batch, pending, elapsed, idle, interruptedAt>>
 
 \* One tick of the wall clock. The limits are checked in the same step.
 Tick ==
@@ -182,6 +189,7 @@ Spec == Init /\ [][Next]_vars
 
 SendRecord ==
   [run: Runs, batch: BatchIds, seen: 0..MaxScreen, screen: 0..MaxScreen, target: Targets,
+   stopped: BOOLEAN, drained: BOOLEAN,
    evidence: Evidence \cup {"-"}, outcome: {"pending", "confirmed", "unverifiable"}]
 TypeOK ==
   /\ phase \in {"idle", "open", "draining", "closed"}
@@ -224,8 +232,14 @@ WitnessConfirmedInput == ~\E i \in DOMAIN sends: sends[i].outcome = "confirmed"
 WitnessUnverifiedRepaint ==
   ~\E i \in DOMAIN sends: sends[i].evidence = "repaint" /\ sends[i].outcome = "unverifiable"
 WitnessStopAfterInput ==
-  ~(phase = "closed" /\ reason = "stop" /\ Len(sends) > 0 /\
-    \A i \in DOMAIN sends: sends[i].outcome # "pending")
+  ~(phase = "closed" /\ reason = "stop" /\ pending = 0 /\
+    \E i \in DOMAIN sends: sends[i].run = run /\ sends[i].stopped /\
+      sends[i].drained /\ sends[i].outcome # "pending")
+\* Control: a result before the stop must not count as draining an input.
+WitnessStopAfterResult ==
+  ~(phase = "closed" /\ reason = "stop" /\ pending = 0 /\ WitnessStopAfterInput /\
+    \E i \in DOMAIN sends: sends[i].run = run /\ ~sends[i].stopped /\
+      ~sends[i].drained /\ sends[i].outcome # "pending")
 WitnessFreshBatchAfterInterrupt ==
   ~\E i \in DOMAIN sends: \E b \in BatchIds:
      interruptedAt[b] # -1 /\ b < sends[i].batch /\ interruptedAt[b] < i

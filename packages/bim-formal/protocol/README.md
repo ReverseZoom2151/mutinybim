@@ -104,8 +104,9 @@ A structural change (a window or dialog) makes the view stale and interrupts
 a running batch. So does a new look. Focus loss is a stop. The two
 "nothing is sent after" rules compare positions in the log of sent input with
 ghost markers recorded when the run latched or the batch was interrupted.
-Six witnesses show the rules are not vacuous: a confirmed input, a repaint
-reported as unverifiable, a stop after input that drains then closes, a fresh
+Seven witnesses show the rules are not vacuous: a confirmed input, a repaint
+reported as unverifiable, a stop with an input in flight that drains that same
+input before closing, a control where the result arrives before stop, a fresh
 batch after an interrupted one, a second run after a stop, and an idle expiry.
 
 The limits rule is a bounded safety property: the limit check runs in the same
