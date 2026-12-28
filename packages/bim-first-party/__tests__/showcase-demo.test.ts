@@ -12,6 +12,7 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
+import { VEHICLE_STEER_SHOWCASE } from "../src/seed/showcase-vehicle-steer";
 import { ROUND_CLEARANCE_BEAM } from "../src/seed/showcase-round-clearance";
 import { FEEDBACK_LOG_COLUMNS } from "../src/seed/showcase-finding-trace";
 import { MEMBER_COPY_IDS, MEMBER_MOVE_IDS } from "../src/seed/showcase-member-move-copy";
@@ -1720,6 +1721,7 @@ describe("createShowcaseDemoModel", () => {
       "C-129",
       "C-131",
       "C-133",
+      "C-135",
       "C-301",
       "C-302",
       "C-303",
@@ -1797,10 +1799,12 @@ describe("createShowcaseDemoModel", () => {
       "G-467",
       "G-468",
       "G-469",
+      "G-471",
       "G-473",
       "G-474",
       "G-477",
       "G-478",
+      "G-479",
       "G-700",
       "G-704",
       "G-705",
@@ -2336,6 +2340,11 @@ describe("createShowcaseDemoModel", () => {
         // A grouped schedule row with one locked marker. showcase-grouped-row-locks.test.ts edits the row and undoes it.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["GROUPED ROW EDIT WITH A LOCKED ITEM", "ZONE MARKERS (ONE ROW)", "ZONE MARKERS (EACH ITEM)", "ZM-2"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-471") {
+        // The script replay reads the two saved starts on this actual sheet.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CHECK THE TWO SAVED STARTS", "CLOCK-A", "CLOCK-B", "check-timed-vehicle-pair"]) expect(printed).toContain(text);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-473") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DECLARED PLANAR START POSES", "Left: remote bollard", "check-articulated-yard"]) expect(printed).toContain(text);
@@ -2354,6 +2363,14 @@ describe("createShowcaseDemoModel", () => {
         // bim-script's trailer-hitch-check test replays these answers.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["WITHIN", "OUTSIDE", "NOT PROVEN", "25.34°", "DECLARED LIMIT 0.3 RAD"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-479") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["DECLARED START POSES", "Remote post: Clear", "Diagonal post: Blocked", "check-vehicle-steer"]) expect(printed).toContain(text);
+        const printedEnd = Number(/clear through ([0-9.]+) s/.exec(printed)?.[1]);
+        const proofEnd = VEHICLE_STEER_SHOWCASE.cases[1].clearRange[1];
+        expect(printedEnd).toBeLessThanOrEqual(proofEnd);
+        expect(printedEnd).toBeGreaterThan(proofEnd - 0.001);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-461") {
         // What each wall gives whoever looks into it. bim-script's look-inside test asks the same walls.
         const svg = sceneToSvg(scene);
@@ -3399,7 +3416,11 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain("STA 0+00.00 ft  /  GRADE EXCEEDED");
         expect(plain).toContain("SU-30  /  2% grade + gap  /  TERRAIN NOT EVALUATED");
         expect(plain).toContain("STA 0+00.00 ft  /  OFF SURFACE");
-        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(1);
+        expect(plain).toContain("SU-30  /  Low first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  High first  /  TERRAIN CONFLICT");
+        expect(plain).toContain("SU-30  /  Exact step  /  TERRAIN NOT EVALUATED");
+        expect(plain).toContain("SU-30  /  Equal heights  /  TERRAIN PASS");
+        expect(plain.match(/TERRAIN NOT EVALUATED/g)).toHaveLength(2);
       }
       if (sh.number === "C-109") {
         const plain = svg.replace(/\u00a0/g, " ");
@@ -3490,6 +3511,9 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("FHWA HEC-22 INLET CAPACITY CURVE");
         expect(plainSvg).toContain("STORMWATER DETENTION ROUTING");
         expect(plainSvg).toContain("VOLUME RESIDUAL");
+        expect(plainSvg).toContain("NEAR-DRY CHAMBER TEST");
+        expect(plainSvg).toContain("PEAK STORAGE 10.653");
+        expect(plainSvg).toContain("PEAK FLOW 0.000132");
         expect(plainSvg).toContain("TEST BASIN: REFUSED AT");
         expect(plainSvg).toContain("CAPACITY EXCEEDED");
         // The 10-year storm holds the rainfall table's 5-minute, 1-, 2- and 24-hour depths, and the pond gets the last.
@@ -3503,6 +3527,8 @@ describe("createShowcaseDemoModel", () => {
         // The live schedule points to both read-only examples for load details.
         expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
         expect(svg.replace(/\u00a0/g, " ")).toContain("standby-sources");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-supply-path");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Seed MDP to RTU-1: modeled path (3 steps).");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {
@@ -4069,6 +4095,7 @@ describe("createShowcaseDemoModel", () => {
       "vt-plumb-dwv",
       "vt-plumb-gas",
       "vt-plumb-water",
+      "vt-struct-framing-3d",
     ]);
     const mechPlan = model.elements["view-mech-l1"];
     expect(mechPlan?.kind).toBe("view");

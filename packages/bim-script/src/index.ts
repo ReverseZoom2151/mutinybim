@@ -179,7 +179,7 @@ export type { CivilPlantList, CivilPlantListSpec } from "./civil-plant-list";
 export type { CivilEdgeRole, CivilSetbackControl, CivilZoningEnvelope, CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 export type { CivilCadastralParcel, CivilCadastralParcelSpec } from "./civil-parcel-file";
 export type { MassingBandSpec, MassingEnvelopeSpec, MassingFit, MassingFitBreachRead, MassingFitSpec, StackFloorsSpec, StackedOption } from "./kit-massing";
-export type { AlignmentSpec, GradeRoadSpec, RoadGroundReport, RoadGroundSide, RoadGroundSpec, RoadReport, RoadReportSpec, RoadSectionPoint, RoadSpec, RoadStripQuantity, RoadStripSpec, RoadStripUse } from "./kit-roads";
+export type { AlignmentSpec, GradeRoadSpec, RoadGroundReport, RoadGroundSide, RoadGroundSpec, RoadReport, RoadReportSpec, RoadSectionPoint, RoadSpec, RoadStripQuantity, RoadStripSpec, RoadStripUse, JunctionSpec, RoadJunctionPart, RoadJunctionReport, RoadNetwork } from "./kit-roads";
 export type { CivilSlopeTieIn, CivilSlopeTieInSpec } from "./civil-slope-tie-in";
 export type { CivilPlantCategory, CivilPlantingLayout, CivilPlantingLayoutSpec, CivilPlantingMixItem, CivilPlantingPlace } from "./civil-planting";
 export * from "./kit-rendering";
