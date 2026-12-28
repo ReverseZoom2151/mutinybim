@@ -70,6 +70,7 @@ function equipmentType(model: ModelState, part: PartInstance): PartTypeElement {
 function checkEquipmentType(el: PartTypeElement): void {
   const def = el.definition;
   checkLabel(`${el.id} type name`, def.typeName);
+  checkLabel(`${el.id} family name`, def.familyName);
   if (!EQUIPMENT_CLASSES.has(def.category)) reject(`${el.id} is a ${def.category} type. This profile writes air terminals and mechanical equipment only.`);
   if (def.scheduleKey !== undefined || Object.keys(def.curves ?? {}).length) {
     reject(`${el.id} has performance curves or an operating schedule outside this IFC4 profile.`);
@@ -85,6 +86,7 @@ function checkEquipmentType(el: PartTypeElement): void {
   }
   if (!def.connectors.length || new Set(def.connectors.map((c) => c.id)).size !== def.connectors.length) reject(`${el.id} needs distinct connectors.`);
   for (const c of def.connectors) {
+    checkLabel(`${el.id} connector label`, c.label);
     const cross = c.widthAxis;
     const plain = finiteNumber(c.position[0]) && finiteNumber(c.position[1]) && finiteNumber(c.position[2]) && c.direction.every(Number.isFinite) && UNIT(c.direction) > 0;
     const sized = c.shape === "round" ? positiveNumber(c.diameter) && c.width === undefined && c.height === undefined && cross === undefined

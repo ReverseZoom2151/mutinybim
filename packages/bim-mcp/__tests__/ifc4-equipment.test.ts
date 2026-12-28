@@ -37,6 +37,18 @@ const edit = (id: string, change: (el: BimElement) => BimElement): ModelState =>
 };
 const write = (m: ModelState) => exportIfc4Architecture({ model: m, ...options });
 
+const labelled = (familyName: string, label: string) => edit("eq4.air-handler", (el) => el.kind === "part_type" ? {
+  ...el, definition: { ...el.definition, familyName, connectors: el.definition.connectors.map((c) => ({ ...c, label })) },
+} : el);
+
+it("keeps both 255-character equipment labels without truncation", () => {
+  const family = "F".repeat(255);
+  const port = "P".repeat(255);
+  const file = write(labelled(family, port)).text;
+  expect(file).toContain(family);
+  expect(file).toContain(port);
+});
+
 it("writes the air handler and diffuser with their types, ports, joints and system membership in IFC4", async () => {
   expect(requests).toMatchObject([{ target: "ifc", schema: "IFC4", scope: { kind: "model" } }]);
   // The approval card and manifest name the IFC4 profile, not only the default schema.
@@ -63,6 +75,8 @@ it("writes the air handler and diffuser with their types, ports, joints and syst
 it("refuses equipment outside the profile and writes no file", async () => {
   // Each entry: what is wrong, the model, and the reason the export gives.
   const refusals: Array<[string, ModelState, RegExp]> = [
+    ["overlong family", labelled("F".repeat(256), "Outlet"), /family name exceeds/],
+    ["overlong connector", labelled("Unit", "P".repeat(256)), /connector label exceeds/],
     ["no service joint", { ...model, elements: { ...model.elements, "eq4-open": { ...model.elements["eq4-ahu"]!, id: "eq4-open", links: {}, mark: "SPARE" } as BimElement } }, /no joint with a supply duct/],
     ["mounted on its side", edit("eq4-diffuser", (el) => ({ ...el, mount: "on_side" }) as BimElement), /freely placed equipment/],
     ["with instance values", edit("eq4-ahu", (el) => ({ ...el, values: { note: "x" } }) as BimElement), /freely placed equipment/],
