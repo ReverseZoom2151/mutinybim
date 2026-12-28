@@ -22,6 +22,7 @@ export { GROUPED_FINDINGS_SHEET, GROUPED_FINDINGS_SHEET_ID, groupedFindingsSheet
 export { LAYER_PACKAGES_SHEET, LAYER_PACKAGES_SHEET_ID, layerPackagesSheetSpec } from "./layer-packages-sheet";
 export { OPTION_VS_BASE_SHEET, OPTION_VS_BASE_SHEET_ID, OPTION_VS_BASE_KEYS, optionVsBaseSheetOptions, optionVsBaseSheetSpec, type OptionVsBaseOption } from "./option-vs-base-sheet";
 export { RATING_SWAP_SHEET, RATING_SWAP_SHEET_ID, ratingSwapSheetSpec } from "./rating-swap-sheet";
+export { OPENING_RATING_RULE, openingRatingRule, openingRatingShortfalls } from "./opening-rating-rule";
 export { TILE_LAYOUT_SHEET, TILE_LAYOUT_SHEET_ID, tileLayoutSheetSpec } from "./tile-layout-sheet";
 export * from "./countertop";
 export * from "./countertop-sheet";

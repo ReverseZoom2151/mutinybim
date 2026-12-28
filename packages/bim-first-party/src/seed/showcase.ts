@@ -343,7 +343,7 @@ import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseGivenStair, showcaseGivenStairSheet } from "./showcase-stair-given-sizes";
 import { showcaseConstructabilitySheet } from "./showcase-constructability";
 import { showcaseLoadScenariosSheet } from "./showcase-load-scenarios";
-import { EXCLUDE_RATING_SWAP, showcaseRatingSwap } from "./showcase-rating-swap";
+import { EXCLUDE_RATING_SWAP, showcaseRatingCheckNote, showcaseRatingSwap } from "./showcase-rating-swap";
 import { showcaseLightingSheetCheck } from "./showcase-lighting-sheet-check";
 import { showcaseGroupedFindingsSheet } from "./showcase-grouped-findings";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
@@ -9849,6 +9849,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseConstructabilitySheet());
   // A-1140 (#2324): a door type swap read live against every rating; the fire-only type would drop the door's STC.
   m = runCmds(m, showcaseRatingSwap());
+  // A-1140 (#2324): what architecture.opening_rating_below_wall reads for the two doors in the rating swap wall.
+  m = runCmds(m, showcaseRatingCheckNote(m));
   // E-209 (#2389): every lighting sheet drawn live with and without its photometric overlay, and its summary schedule's rows.
   m = runCmds(m, showcaseLightingSheetCheck());
   // G-957 (#2351): coordination findings grouped by rule and level, with the first page of one group, drawn live.

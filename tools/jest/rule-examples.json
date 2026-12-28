@@ -504,5 +504,11 @@
   ],
   "packages/bim-lint/__tests__/annotation-leader-unresolved.test.ts": [
     "annotation-leader-unresolved"
+  ],
+  "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
+    "architecture.opening_rating_below_wall"
+  ],
+  "packages/bim-first-party/__tests__/showcase-rating-swap.test.ts": [
+    "architecture.opening_rating_below_wall"
   ]
 }

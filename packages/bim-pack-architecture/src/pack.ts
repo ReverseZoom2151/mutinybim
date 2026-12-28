@@ -42,6 +42,7 @@ import { stairArrivalRule } from "./stair-arrival-rule";
 import { wallRatingRule } from "./wall-rating-rule";
 import { doorClearanceRule, doorLandingSideRule, exteriorDoorLandingRule } from "./door-clearance-rule";
 import { hollowMetalWallRule } from "./hollow-metal-rule";
+import { openingRatingRule } from "./opening-rating-rule";
 import { BUILDING_CODE_RULES } from "./building-code-rules";
 import { ARCHITECTURE_PLAY_VALUES } from "./play";
 import { COMMAND_POINT, PACK_READ_POINT, LINT_RULE_POINT, CLASS_POINT, PARAMETER_SET_POINT, TAG_STYLE_PRESET_POINT, PLAY_VALUES_POINT, USABLE_SOURCE_POINT } from "@permitzip/bim-pack/runtime";
@@ -84,7 +85,7 @@ export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
   ]),
   contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]),
   contribute(PART_TYPE_POINT, AVATAR_PART_TYPE_ROWS),
-  contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule]),
+  contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, doorLandingSideRule, ...BARRIER_RULES, hollowMetalWallRule, openingRatingRule]),
   contribute(CLASS_POINT, [...ARCHITECTURE_CLASSES, ...COUNTERTOP_CLASSES, ...BARRIER_CLASSES]),
   contribute(PARAMETER_SET_POINT, [ARCHITECTURE_PARAMETER_SET, BARRIER_PARAMETER_SET]),
   contribute(COMMAND_POINT, [STATE_BARRIERS_COMMAND]),

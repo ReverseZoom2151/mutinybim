@@ -10,7 +10,11 @@ import { applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, planC
 import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
-import { RATING_SWAP_BLOCK, RATING_SWAP_DOOR, RATING_SWAP_PROPOSED_TYPE, RATING_SWAP_SHEET, RATING_SWAP_WALL } from "../src/seed/showcase-rating-swap";
+import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
+import { OPENING_RATING_RULE } from "@permitzip/bim-pack-architecture";
+import {
+  RATING_CHECK_DOOR, RATING_SWAP_BLOCK, RATING_SWAP_DOOR, RATING_SWAP_PROPOSED_TYPE, RATING_SWAP_SHEET, RATING_SWAP_WALL, ratingCheckLines,
+} from "../src/seed/showcase-rating-swap";
 
 let model: ModelState;
 beforeAll(() => {
@@ -96,6 +100,33 @@ describe("A-1140 door type swap against every rating", () => {
   });
 });
 
+describe("A-1140 model check: a door rated below its wall", () => {
+  const lint = (m: ModelState) => {
+    const engine = new LintEngine();
+    engine.build(m);
+    return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: [OPENING_RATING_RULE] });
+  };
+
+  it("flags door RS2 (fire-only type, no sound class) in the STC 45 wall and leaves RS1 alone, as the note prints", () => {
+    const findings = lint(model);
+    expect(findings.map((f) => f.elementIds)).toEqual([[RATING_CHECK_DOOR, RATING_SWAP_WALL]]);
+    expect(findings[0]!.message).toContain("Sound transmission class: not rated, wall STC 45");
+    const svg = print(model);
+    expect(svg).toContain("MODEL CHECK: DOOR OR WINDOW RATED BELOW ITS WALL");
+    for (const line of ratingCheckLines(model.elements)) expect(svg).toContain(line);
+    expect(ratingCheckLines(model.elements)).toEqual([
+      "RS1: not flagged. It matches the wall in every kind the check compares.",
+      "RS2: flagged. Sound transmission class: not rated, wall STC 45.",
+    ]);
+  });
+
+  it("clears RS2 once its type gains the wall's sound class", () => {
+    const s = new Session(model);
+    s.ok({ type: "set_element_values", elementIds: [RATING_SWAP_PROPOSED_TYPE], values: { "architecture.acoustic_rating": "STC 45" } });
+    expect(lint(s.head)).toEqual([]);
+  });
+});
+
 it("keeps the isolated A-1140 door and wall out of A-103 and campus quantities", () => {
   for (const id of ["view-sched-walls", "view-sched-doors", "view-sched-campus-takeoff", "view-quantity-handoff"]) {
     const view = model.elements[id];
@@ -105,5 +136,6 @@ it("keeps the isolated A-1140 door and wall out of A-103 and campus quantities",
     expect(members.length).toBeGreaterThan(0);
     expect(members).not.toContain(RATING_SWAP_WALL);
     expect(members).not.toContain(RATING_SWAP_DOOR);
+    expect(members).not.toContain(RATING_CHECK_DOOR);
   }
 });
