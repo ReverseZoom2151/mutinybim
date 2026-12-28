@@ -181,7 +181,12 @@ const PARALLEL_SUPPLY: Row = [
   "parallel-supply-flow", "warning", "systems", 1, undefined,
   "Stored pipe flow counts from one source on a shared supply header",
 ];
+const WATER_DROP: Row = [
+  "water-straight-drop", "info", "systems", 1, undefined,
+  "An open domestic water drop turns under its own main",
+];
 const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => {
+  if (row[0] === "stale-print-before-issue") return [WATER_DROP, row];
   if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR];
   if (row[0] === "system-without-terminals") return [row, PARALLEL_SUPPLY];
   return [row];
@@ -251,7 +256,8 @@ describe("c6x-lint-order", () => {
     ];
     const planSymbol: Row = ["lighting-control-plan-symbol", "warning", "placement", 1, undefined, "A lighting control with no plan symbol at any detail level"];
     const slabOpening: Row = [SLAB_OPENING_INVALID, "warning", "placement", 1, undefined, "A slab opening outside the slab, duplicated, overlapping another or crossing itself"];
-    const ranked = [...expected.slice(0, firstLoad), planSymbol, ...conduit, ...expected.slice(firstLoad)];
+    const symbolReview: Row = ["electrical-plan-symbol-review", "warning", "placement", 1, undefined, "A boxed disconnect label or a fixture drawn over a downlight"];
+    const ranked = [...expected.slice(0, firstLoad), planSymbol, symbolReview, ...conduit, ...expected.slice(firstLoad)];
     expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : row[0] === "no-host" ? [row, slabOpening] : [row]));
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });

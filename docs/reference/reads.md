@@ -34,6 +34,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.street_references` | Streets placed from a map extract: their paths, source, date, and whether the site has moved since |
 | `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
+| `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
@@ -53,6 +54,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.planned_row_facts` | A planned part's circuit |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
+| `electrical.supply_path` | Positive modeled path from a named distribution source to selected loads; single-path radial connectivity only |
 | `fire_alarm.battery` | Battery amp-hours a fire-alarm panel's declared load needs for stated standby and alarm hours and margin |
 | `fire_alarm.loads` | Fire-alarm circuit and panel loads from the currents each part declares; incomplete where a part states none |
 | `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |

@@ -655,7 +655,7 @@ Topics: civil, detention, pond, chamber, tr-55, curve number, modified puls, rou
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-// Compare two synthetic detention routing inputs through the registered calculation.
+// Compare synthetic detention routing inputs through the registered calculation.
 // No modeled water, construction, or site design changes.
 import { civil, defineScript } from "@permitzip/bim-script";
 
@@ -676,12 +676,22 @@ export default defineScript({
       basin: { kind: "pond", stages: [{ stage_ft: 0, area_ft2: 1 }, { stage_ft: 1, area_ft2: 1 }] },
       outlets: [{ kind: "weir_rectangular", crest_ft: 2, length_ft: 1 }],
     });
+    // A shifted chamber with a synthetic near-zero positive stone void ratio
+    // exposes cancellation at its nearly dry circular segment.
+    const shiftedChamber = civil.detentionRouting(ctx, {
+      ...common, area: 0.001, dtMin: 1,
+      basin: { kind: "underground_chambers", invert_ft: 0.15, count: 1, diameter_ft: 1, length_ft: 100, stone_void_ratio: 1e-15 },
+      outlets: [{ kind: "orifice_circular", invert_ft: 0.15, diameter_ft: 0.01 }],
+    });
     ctx.report("Modeled storage range", bounded.ok
       ? { ok: true, values: bounded.run.values, steps: bounded.run.steps }
       : { ok: false, reason: bounded.reason });
     ctx.report("Insufficient modeled storage", unsupported.ok
       ? { ok: true, values: unsupported.run.values }
       : { ok: false, reason: unsupported.reason });
+    ctx.report("Shifted chamber numerical control", shiftedChamber.ok
+      ? { ok: true, values: shiftedChamber.run.values }
+      : { ok: false, reason: shiftedChamber.reason });
   },
 });
 ```
@@ -1405,7 +1415,7 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. vehicle.trackWidthFt and vehicle.trailer.trackWidthFt set each wheel spacing independently. Omit either to assume 0.88 of that body width. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. vehicle.trackWidthFt and vehicle.trailer.trackWidthFt set each wheel spacing independently. Omit either to assume 0.88 of that body width. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. Civil TIN sampled support uses exact decoded face incidence, not tolerance-expanded neighbours; equal incident heights agree, differing heights or exhausted support budget are not evaluated. This neither expands the sample spacing guarantee nor certifies continuous coverage. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
@@ -1493,6 +1503,24 @@ export default defineScript({
       ctx.report("C-108 shoulder · measured wheel spacing", {
         assumed: compare(vehicle),
         measured: compare({ ...vehicle, trackWidthFt: 1800 / 304.8 }),
+      });
+    }
+
+    // Identical path, measured wheel centres and four-face decoded geometry.
+    // Alternate stored surfaces differ only in face order or the seam control.
+    if (ctx.model.find("fl-c108-seam")) {
+      const vehicle = { id:"seam-carrier",name:"Synthetic seam carrier",widthFt:2500/304.8,trackWidthFt:2200/304.8,
+        wheelbaseFt:4000/304.8,frontOverhangFt:800/304.8,rearOverhangFt:900/304.8,maxSteerAngleDeg:32 };
+      const compare = (suffix: string) => {
+        const surfaceId = "gs-c108-seam-" + suffix;
+        const result = civil.sweptPath(ctx,{vehicle,featureLineId:"fl-c108-seam",terrain:{surfaceId,maxCrossSlopePct:2}});
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row=>row.key===key)?.value??null;
+        return {surfaceId,status:value("status"),firstConflictMm:value("terrain_first_conflict_mm"),
+          findings:result.run.issues.filter(issue=>issue.severity==="error").map(issue=>issue.message)};
+      };
+      ctx.report("C-108 sampled seam · same face geometry in reversed order",{
+        lowFirst:compare("low"),highFirst:compare("high"),exactStep:compare("exact"),equalHeight:compare("flat"),
       });
     }
 

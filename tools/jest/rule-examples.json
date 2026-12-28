@@ -1,4 +1,7 @@
 {
+  "packages/bim-pack-plumbing/__tests__/water-straight-drop.test.ts": [
+    "water-straight-drop"
+  ],
   "packages/bim-first-party/__tests__/wood-engineering-model.test.ts": [
     "struct.wood_engineering_review"
   ],
@@ -125,6 +128,9 @@
     "connector-service-mismatch",
     "connector-shape-size-mismatch",
     "connector-touching-not-joined"
+  ],
+  "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
+    "electrical-plan-symbol-review"
   ],
   "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
     "lighting-control-plan-symbol"
