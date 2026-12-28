@@ -183,6 +183,15 @@ describe("submittal line review (#2346)", () => {
     expect(() => review(m, { lines: [line], cover: { lines: [{ lineId: "1", quantity: -1 }] } })).toThrow(/quantity/);
   });
 
+  it("keeps the known quantity when a split bill omits another quantity", () => {
+    const extra = { id: "1", typeId: "AH-1", quantity: 3 };
+    const missing = { id: "2", typeId: "AH-1" };
+    for (const lines of [[extra, missing], [missing, extra]]) {
+      expect(review(m, { lines }).totals.notInSelection).toBe(2);
+    }
+    expect(review(m, { lines: [{ ...extra, quantity: 1 }, missing] }).totals.notInSelection).toBe(0);
+  });
+
   it("combines type-only quantities and accounts for selected units named separately", () => {
     const line = { id: "1", typeId: "AH-1", quantity: 1 };
     const other = { ...line, id: "2" };

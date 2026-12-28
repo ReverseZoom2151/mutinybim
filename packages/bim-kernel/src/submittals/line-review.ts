@@ -244,14 +244,15 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
   }
   // Type-only rows can split a quantity across variants. Compare their sum
   // with the selected instances left over after explicitly named parts.
-  const byType = new Map<string, number | null>();
+  const byType = new Map<string, number>();
+  const incomplete = new Set<string>();
   const named = new Set<string>();
   for (const line of input.lines) {
     if (line.partIds?.length) {
       for (const id of idList(line.partIds, `Line ${line.id}'s partIds`)) named.add(id);
     } else if (line.typeId) {
-      const count = byType.get(line.typeId);
-      byType.set(line.typeId, count === null || line.quantity === undefined ? null : (count ?? 0) + line.quantity);
+      if (line.quantity === undefined) incomplete.add(line.typeId);
+      else byType.set(line.typeId, (byType.get(line.typeId) ?? 0) + line.quantity);
     }
   }
   const remaining = new Map(selectedByType);
@@ -305,7 +306,10 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
     }
     const expected = partIds.length || (typeId && !typeSet.has(typeId) ? remaining.get(typeId) : undefined);
     const supplied = partIds.length || !typeId ? line.quantity : byType.get(typeId);
-    if (supplied != null && expected !== undefined && supplied !== expected) {
+    // An omitted quantity cannot undo a known excess. A shortage is only
+    // conclusive when every line contributing to the subtotal is complete.
+    const partial = !partIds.length && typeId != null && incomplete.has(typeId);
+    if (supplied != null && expected !== undefined && (partial ? supplied > expected : supplied !== expected)) {
       inSelection = false;
       notes.push(`Quantity ${supplied} for ${expected} ${partIds.length ? "named" : "remaining selected"} part${expected === 1 ? "" : "s"}`);
     }
