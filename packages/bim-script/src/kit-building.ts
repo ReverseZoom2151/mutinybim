@@ -2280,11 +2280,13 @@ export const building = {
    * Mode `"horizontal_contact"` counts a room only when its modeled floor is at the slab's flat top, on any level.
    */
   floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], options?: FloorRoomCoverageMode | FloorRoomCoverageOptions): FloorRoomCoverage {
-    let mode: FloorRoomCoverageMode = "plan";
+    let mode: unknown = "plan";
     if (typeof options === "string") mode = options;
     else if (options !== undefined) {
+      if (!isRecord(options)) throw new ScriptRunError('building.floorRoomCoverage: give a mode string or an object with a mode.');
       assertKnownOptions(options, FLOOR_ROOM_COVERAGE_OPTIONS, "floorRoomCoverage");
-      mode = options.mode ?? "plan";
+      const { mode: requested = "plan" } = options;
+      mode = requested;
     }
     if (mode !== "plan" && mode !== "horizontal_contact") {
       throw new ScriptRunError(`building.floorRoomCoverage: mode must be "plan" or "horizontal_contact", not ${JSON.stringify(mode)}.`);

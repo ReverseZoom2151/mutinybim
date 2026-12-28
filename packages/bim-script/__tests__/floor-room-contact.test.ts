@@ -129,3 +129,30 @@ it("the kernel read takes the mode directly and refuses one it does not know", (
   expect(floorRoomCoverage(model.elements, "deck", ["office"], levels, "horizontal_contact")).toMatchObject({ status: "checked", checkedRoomIds: ["office"] });
   expect(floorRoomCoverage(model.elements, "deck", ["office"], levels, "sideways" as never)).toMatchObject({ status: "not_checked" });
 });
+
+it.each([NaN, null])("does not turn an unreadable offset %p into contact at the level", (bad) => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  for (const id of ["ground-slab", "stage"]) {
+    const el = model.elements[id];
+    if ((el?.kind !== "slab" && el?.kind !== "room") || el.placement?.kind !== "area") throw new Error("expected area placement");
+    const damaged = { ...model.elements, [id]: { ...el, placement: { ...el.placement, offsetMm: bad as number } } };
+    const [slab, room]: [string, string] = id === "stage" ? ["deck", "stage"] : ["ground-slab", "workshop"];
+    expect(floorRoomCoverage(damaged, slab, [room], levels, "horizontal_contact")).toMatchObject({ status: "not_checked" });
+    expect(floorRoomCoverage(damaged, slab, [room], levels)).toMatchObject({ status: "checked" });
+  }
+});
+
+it.each([null, false, 0, [], { mode: null }])("refuses malformed contact options %p without falling back to plan", async (options) => {
+  await expect(run(model, "deck", ALL, options as never)).rejects.toThrow("building.floorRoomCoverage");
+});
+
+it("compares the actual top of a bottom-justified slab including the 1 mm tolerance", () => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  const deck = model.elements.deck;
+  if (deck?.kind !== "slab" || deck.placement?.kind !== "area") throw new Error("expected a deck");
+  for (const gap of [-2, -1, 0, 1, 2]) {
+    const bottom = { ...deck, placement: { ...deck.placement, offsetMm: 2700 - deck.thickness - gap, vertical: "bottom" as const } };
+    const contact = floorRoomCoverage({ ...model.elements, deck: bottom }, "deck", ["office"], levels, "horizontal_contact");
+    expect(contact).toMatchObject({ status: "checked", checkedRoomIds: Math.abs(gap) <= 1 ? ["office"] : [] });
+  }
+});

@@ -90,7 +90,7 @@ function nearOrigin(ring: readonly Vec2[], origin: Vec2 | undefined = ring[0]): 
 }
 
 const readableSlope = (slope: { readonly rise: number; readonly directionDeg: number } | undefined) =>
-  slope === undefined || (Number.isFinite(slope.rise) && Number.isFinite(slope.directionDeg));
+  slope === undefined || (Number.isFinite(slope?.rise) && Number.isFinite(slope.directionDeg));
 
 const intersects = (a: Box, b: Box) => a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
 
@@ -236,6 +236,12 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
     if ((placement?.slope?.rise ?? 0) !== 0) {
       return notChecked("Contact mode reads a flat slab top only. This slab slopes; curved and gable surfaces are not read either. Read it in plan mode.");
     }
+    // Drawing readers can fall back to the level. A fallback cannot prove contact.
+    if (placement && (!Number.isFinite(placement.offsetMm) ||
+      !["top", "center", "bottom"].includes(placement.vertical) ||
+      (placement.vertical !== "top" && (!Number.isFinite(slab.thickness) || slab.thickness <= 0)))) {
+      return notChecked("The slab's top offset is not a readable height.");
+    }
     const top = (lookup.elevations.get(levelId) ?? NaN) + flatSlabTopOffsetMm(slab);
     if (!Number.isFinite(top)) return notChecked("The slab's level or top offset is not a readable height.");
     contactMm = top;
@@ -284,6 +290,10 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
       if (actual !== levelId) { skip("other_level", "This room is on another level."); continue; }
     } else {
       // A space's floor is its level. A room's floor is its area placement's offset above its level.
+      if (room.kind === "room" && room.placement && (!roomPlacement || !Number.isFinite(roomPlacement.offsetMm) || !readableSlope(roomPlacement.slope))) {
+        skip("unsupported", "This room's floor placement could not be read.");
+        continue;
+      }
       const floorMm = (lookup.elevations.get(actual) ?? NaN) + (room.kind === "room" ? roomBody(room).floorOffsetMm : 0);
       if (!Number.isFinite(floorMm)) { skip("unsupported", "This room's floor height could not be read."); continue; }
       if (roomPlacement?.slope && roomPlacement.slope.rise !== 0) { skip("unsupported", "Contact mode needs the room's floor to be flat."); continue; }
