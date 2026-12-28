@@ -1123,6 +1123,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["estimate", "bill of quantities", "arithmetic", "subtotal", "deduction", "cost"],
   },
   {
+    name: "reconcile-check-report",
+    title: "Reconcile an estimate and check its arithmetic",
+    builds: "Reconciles the synthetic G-906 estimate with an approved budget using cost.reconcile with checkReport: each line's standing beside the estimate's arithmetic findings on its rows (a transposed quantity × rate, an unmarked negative line, a copied-in subtotal), and the budget's own check. Reports only.",
+    topics: ["estimate", "budget", "reconcile", "checkReport", "arithmetic", "subtotal", "deduction", "cost", "G-906"],
+  },
+  {
     name: "power-variant-paths",
     title: "Power variant paths",
     builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",

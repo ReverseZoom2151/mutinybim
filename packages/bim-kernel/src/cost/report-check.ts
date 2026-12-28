@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { addMoney, isUnitCode, money, multiplyMoney, zeroMoney, type MoneyAmount } from "@permitzip/bim-units";
 import { z } from "zod";
-import { readCostReport, type CostReport, type CostReportLine } from "./reconciliation";
+import { readCostReport, reconcileCostReports, type CostReconciliation, type CostReport, type CostReportLine, type PinnedCostReport } from "./reconciliation";
 
 /** A total the supplied sheet printed for one category, or for the whole report when `category` is omitted. Never a leaf row. */
 export interface PrintedCostSubtotal {
@@ -184,4 +184,57 @@ export function checkCostReport(input: CostReport, options: CostReportCheckOptio
     status: findings.length ? "findings" : "clean", findings, subtotals, counts, subtotalSources,
     checked: { lines: report.lines.length, withQuantity, withRateAndQuantity },
   };
+}
+
+/** What `checkReport` on a reconciliation reads: each report's own printed subtotals, kept apart from its lines. */
+export interface CostReconcileReportCheck {
+  readonly budgetSubtotals?: readonly PrintedCostSubtotal[];
+  readonly estimateSubtotals?: readonly PrintedCostSubtotal[];
+}
+
+export interface CostReconcileOptions {
+  readonly roundingTolerance: MoneyAmount;
+  /** Also check each report's own arithmetic, as `checkCostReport` does, and carry the findings beside the standings. */
+  readonly checkReport?: true | CostReconcileReportCheck;
+}
+
+/** A reconciliation that also carries each report's arithmetic check. Its standings are the same as without it. */
+export interface CheckedCostReconciliation extends CostReconciliation {
+  readonly reportChecks: {
+    /** "findings" when either report has one. A finding never changes a standing: the amounts are compared as given. */
+    readonly status: "clean" | "findings";
+    readonly budget: CostReportCheck;
+    readonly estimate: CostReportCheck;
+  };
+}
+
+const reportCheckOptionSchema = z.union([z.literal(true), z.strictObject({ budgetSubtotals: z.array(z.unknown()).optional(), estimateSubtotals: z.array(z.unknown()).optional() })]);
+
+/**
+ * Reconcile two pinned reports, and with `checkReport` also check each one's own arithmetic with the same tolerance.
+ * The reconciliation is the one `reconcileCostReports` gives; the checks only report. Nothing is changed or approved.
+ */
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions & { readonly checkReport: true | CostReconcileReportCheck }): CheckedCostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: Omit<CostReconcileOptions, "checkReport">): CostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation {
+  const { checkReport, ...rest } = options ?? ({} as CostReconcileOptions);
+  const reconciliation = reconcileCostReports(budget, estimate, rest);
+  if (checkReport === undefined) return reconciliation;
+  if (!reportCheckOptionSchema.safeParse(checkReport).success) {
+    throw new Error("Give checkReport as true, or as { budgetSubtotals, estimateSubtotals } with each report's printed subtotals.");
+  }
+  const sides = checkReport === true ? {} : checkReport;
+  // Both reports were read and pinned by the reconciliation above, so each check reads the exact pinned copy.
+  const check = (pinned: PinnedCostReport, subtotals: readonly PrintedCostSubtotal[] | undefined, which: string) => {
+    try {
+      return checkCostReport(pinned.report, { roundingTolerance: reconciliation.roundingTolerance, ...(subtotals ? { subtotals } : {}) });
+    } catch (err) {
+      throw new Error(`Checking the ${which}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const budgetCheck = check(budget, sides.budgetSubtotals, "approved budget");
+  const estimateCheck = check(estimate, sides.estimateSubtotals, "detailed estimate");
+  const status = budgetCheck.status === "clean" && estimateCheck.status === "clean" ? "clean" : "findings";
+  return { ...reconciliation, reportChecks: { status, budget: budgetCheck, estimate: estimateCheck } };
 }

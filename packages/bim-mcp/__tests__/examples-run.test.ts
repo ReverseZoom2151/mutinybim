@@ -2528,6 +2528,27 @@ export default defineScript({
     } }]);
   }, 120_000);
 
+  it("reconcile-check-report carries each report's arithmetic beside the line standings without applying anything", async () => {
+    const result = await run("reconcile-check-report");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Reconciled, with each report's arithmetic", value: {
+      overall: "incomplete",
+      lines: [
+        { line: "03 Concrete / credit-rebar", status: "match", findings: [] },
+        { line: "03 Concrete / footings", status: "match", findings: [] },
+        { line: "03 Concrete / formwork", status: "material_difference", findings: ["negative_not_deduction"] },
+        { line: "03 Concrete / slab-on-grade", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "05 Metals / columns", status: "match", findings: [] },
+        { line: "05 Metals / girders", status: "match", findings: [] },
+        { line: "05 Metals / metals-total", status: "missing_budget", findings: ["possible_subtotal"] },
+      ],
+      arithmetic: { status: "findings", budget: "clean",
+        estimate: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 1, subtotal_mismatch: 2 } },
+    } }]);
+  }, 120_000);
+
   it("design-option-brief measures existing Showcase outlines without editing", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
       repoRoot: REPO_ROOT, start: freshShowcase("design-option-brief"),

@@ -5401,6 +5401,17 @@ export interface CostReportCheck {
   readonly counts: Readonly<Record<CostReportFindingKind, number>>;
   readonly checked: { readonly lines: number; readonly withQuantity: number; readonly withRateAndQuantity: number };
 }
+/** What checkReport on cost.reconcile reads: each report's own printed subtotals, kept apart from its lines. */
+export interface CostReconcileReportCheck { readonly budgetSubtotals?: readonly PrintedCostSubtotal[]; readonly estimateSubtotals?: readonly PrintedCostSubtotal[] }
+export interface CostReconcileOptions {
+  readonly roundingTolerance: MoneyAmount;
+  /** Also check each report's own arithmetic, as cost.checkReport does with the same tolerance, and carry it in reportChecks. */
+  readonly checkReport?: true | CostReconcileReportCheck;
+}
+/** A reconciliation with each report's arithmetic check beside it. Its standings are the same as without the check. */
+export interface CheckedCostReconciliation extends CostReconciliation {
+  readonly reportChecks: { readonly status: "clean" | "findings"; readonly budget: CostReportCheck; readonly estimate: CostReportCheck };
+}
 export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
 export type DeliverableTarget = "received" | "reviewed" | "signed";

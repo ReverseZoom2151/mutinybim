@@ -19,7 +19,7 @@ import {
   reopenCurrencyEvidence,
   priceQuantityDeltas,
   priceTakeoff,
-  reconcileCostReports,
+  reconcileCheckedCostReports,
   procurementPlanDigest,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
@@ -1031,8 +1031,12 @@ export const cost = {
   fromPricedTakeoff: pricedTakeoffToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */
   reportDigest: costReportDigest,
-  /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
-  reconcile: reconcileCostReports,
+  /**
+   * Reconcile an approved budget against a detailed estimate with exact line/category rollups. With `checkReport`,
+   * also check each report's own arithmetic (as `cost.checkReport` does, with the same tolerance) and carry the
+   * findings in `reportChecks` beside the standings. The standings are the same either way.
+   */
+  reconcile: reconcileCheckedCostReports,
   /**
    * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
    * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.

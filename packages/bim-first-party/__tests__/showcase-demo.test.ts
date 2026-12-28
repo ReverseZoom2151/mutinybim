@@ -3221,7 +3221,10 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "G-906") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         for (const text of ["ESTIMATE ARITHMETIC CHECK", "BOQ!A12:F12", "amount_mismatch", "BOQ!A15:F15", "negative_not_deduction",
-          "BOQ!A23:F23", "possible_subtotal", "equals BOQ!A21:F21 + BOQ!A22:F22", "BOQ!F16", "subtotal_mismatch", "material difference"]) expect(plainSvg).toContain(text);
+          "BOQ!A23:F23", "possible_subtotal", "equals BOQ!A21:F21 + BOQ!A22:F22", "BOQ!F16", "subtotal_mismatch", "material difference",
+          // The same estimate reconciled with the budget, with checkReport: standings beside the findings on each line's rows.
+          "RECONCILED WITH BUDGET-03 REV R2, WITH CHECKREPORT", "03 Concrete / slab-on-grade", "missing budget",
+          "Result: budget arithmetic clean; estimate arithmetic 5 findings."]) expect(plainSvg).toContain(text);
         expect(plainSvg).not.toMatch(/\$\d/);
       }
       if (sh.number === "G-902") {
