@@ -174,3 +174,69 @@ it("uses a clash at the origin, keeps spatial anchors and counts the plan union 
   const absent = finding("missing", { at: { level: "Lobby", x_ft: 0, y_ft: 0, z_ft: 0 }, elementIds: ["east"] });
   expect(evaluateRiskReport(built, [{ source: "ruleset:documents", findings: [absent] }], null).buckets[0]?.roomId).toBe("east");
 });
+
+describe("where recent changes landed (#2282, join with the version change of #2274)", () => {
+  const onLevel = (levelId: string) => Object.values(model.elements).filter((el) => el.kind === "run_segment" && "levelId" in el && el.levelId === levelId).map((el) => el.id).sort();
+
+  it("counts each changed element once in the room it stands in, else its level, beside the findings", async () => {
+    const l2 = onLevel("L2");
+    expect(l2.length).toBeGreaterThan(0);
+    const r = await report(model, { clashes: HARD, changes: { label: "Issue 1 to Issue 2", elementIds: [supply, supply, "room-102", ...l2, "gone-1"] } });
+    const by = Object.fromEntries(r.buckets.map((b) => [b.key, b]));
+    expect(by["room:room-101"]).toMatchObject({ total: 2, changed: 1, changedIds: [supply] });
+    // The room itself changed: it lands in its own bucket, beside its one question.
+    expect(by["room:room-102"]).toMatchObject({ total: 1, changed: 1, changedIds: ["room-102"] });
+    expect(by["level:L2"]).toMatchObject({ total: 1, changed: l2.length, changedIds: l2 });
+    expect(by["level:L1"]).toMatchObject({ total: 1, changed: 0, changedIds: [] });
+    // This script reads some kinds only, so an id it didn't load may be one of another kind: not read, not removed.
+    expect(r.changes).toEqual({ label: "Issue 1 to Issue 2", given: 3 + l2.length, located: 2 + l2.length, unlocated: 0, removed: 0, notRead: 1, outside: 0, unlocatedIds: [], removedIds: [], notReadIds: ["gone-1"] });
+    // The findings are counted as before.
+    expect(r.totals).toEqual({ clashes: 3, "questions:open": 2 });
+  });
+
+  it("says an element is removed only when the read is the whole model, and an element on no level is unlocated", () => {
+    const sheet = { id: "sheet-x", kind: "sheet", number: "X-1", name: "X" } as unknown as ModelState["elements"][string];
+    const withSheet: ModelState = { ...model, elements: { ...model.elements, "sheet-x": sheet } };
+    const r = evaluateRiskReport(withSheet, [], null, { changes: { label: "c", elementIds: [supply, "gone-1", "sheet-x"] } });
+    expect(r.changes).toMatchObject({ located: 1, removed: 1, removedIds: ["gone-1"], notRead: 0, unlocated: 1, unlocatedIds: ["sheet-x"] });
+    expect(r.buckets).toMatchObject([{ key: "room:room-101", total: 0, changed: 1 }]);
+    const partial = evaluateRiskReport(withSheet, [], null, { changes: { label: "c", elementIds: ["gone-1"], completeRead: false } });
+    expect(partial.changes).toMatchObject({ removed: 0, notRead: 1, notReadIds: ["gone-1"] });
+  });
+
+  it("lists a bucket that took changes but holds no findings, after those that hold findings", async () => {
+    const r = await report(model, { sources: ["questions:open"], changes: { label: "Moved ducts", elementIds: onLevel("L2") } });
+    expect(r.buckets.map((b) => [b.key, b.total, b.changed])).toEqual([
+      ["room:room-101", 1, 0],
+      ["room:room-102", 1, 0],
+      ["level:L2", 0, onLevel("L2").length],
+    ]);
+    expect(r.buckets[2]).toMatchObject({ counts: { "questions:open": 0 }, density: null, findingIds: [] });
+  });
+
+  it("takes what cost.versionDelta returns: the measured elements behind its lines, and how many changed in all", async () => {
+    const line = (ids: readonly string[]) => ({ measure: "length", group: "duct", delta: 1, unit: "ft", label: "+1 ft of duct", contributors: ids.map((elementId) => ({ elementId, delta: 1 })) });
+    const delta = { fromVersion: "v1", toVersion: "v2", fromName: "Issue 1", toName: "Issue 2", fromRevision: 3, toRevision: 9, changedCount: 12, lines: [line([supply]), line([supply, "gone-2"])], digest: "sha256:0" };
+    const r = await report(model, { clashes: HARD, changes: delta as never });
+    expect(r.changes).toMatchObject({ label: "Issue 1 to Issue 2", given: 2, changedCount: 12, located: 1, notRead: 1, notReadIds: ["gone-2"] });
+    expect(r.buckets.find((b) => b.key === "room:room-101")).toMatchObject({ changed: 1 });
+  });
+
+  it("keeps only the levels asked for, counting the other changes as outside", async () => {
+    const r = await report(model, { clashes: HARD, levels: ["L1"], changes: { label: "c", elementIds: [supply, ...onLevel("L2")] } });
+    expect(r.changes).toMatchObject({ located: 1, outside: onLevel("L2").length });
+    expect(r.buckets.some((b) => b.key === "level:L2")).toBe(false);
+  });
+
+  it("leaves the report as it was without changes, and refuses changes it can't read, in words", async () => {
+    const r = await report(model, { clashes: HARD });
+    expect(r.changes).toBeUndefined();
+    expect(r.buckets.every((b) => b.changed === undefined && b.changedIds === undefined)).toBe(true);
+    await expect(report(model, { changes: ["a"] as never })).rejects.toThrow(/changes is what cost.versionDelta returns, or \{ label, elementIds \}/);
+    await expect(report(model, { changes: { label: "", elementIds: [] } })).rejects.toThrow(/changes.label says what changed/);
+    await expect(report(model, { changes: { label: "c", elementIds: [7] as never } })).rejects.toThrow(/changes.elementIds must be a list/);
+    await expect(report(model, { changes: { label: "c", elementIds: [], changedCount: -1 } })).rejects.toThrow(/changedCount is a whole number/);
+    await expect(report(model, { changes: { label: "c", elementIds: [], ids: [] } as never })).rejects.toThrow(/ids/);
+    await expect(report(model, { changes: { lines: "x" } as never })).rejects.toThrow(/changes.lines must be the lines/);
+  });
+});
