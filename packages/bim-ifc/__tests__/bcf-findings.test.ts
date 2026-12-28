@@ -9,6 +9,9 @@
  * visinfo.xsd, extensions.xsd), checked here element by element, and the
  * import preview reads the file back.
  */
+import { asElementId } from "@permitzip/bim-kernel";
+import { bcfClashTopicsSheetSpec } from "@permitzip/bim-pack-architecture";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { bcfFindingTopicGuidIn, bcfImportPlan, projectNamespace, readBcfFile, type BcfFindingInput } from "@permitzip/bim-kernel";
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import { BCF_EXPORT_TARGET, exportIfc, readStoredZip, writeBcf } from "../src";
@@ -145,4 +148,28 @@ describe("#2273 check findings as BCF 3.0 topics", () => {
     expect(() => writeBcf({ model, project, timeStamp: TIME, findings: FINDINGS, questions: ["Q-1"] })).toThrow(/questions or findings, not both/);
     expect(() => writeBcf({ model, project, timeStamp: TIME, findings: [FINDINGS[0]!, FINDINGS[0]!] })).toThrow(/listed twice/);
   });
+});
+
+it("G-984 agrees with the written viewpoint when walls share an imported id", () => {
+  installFirstPartyAddOns();
+  const base = syntheticModel();
+  const wall = base.elements["wall-1"];
+  if (wall?.kind !== "wall") throw new Error("Missing test wall");
+  const provenance = { ifcGlobalId: LINKED_GUID, source: "import-1" };
+  const a = { ...wall, provenance, start: { x: 3000, y: 0 }, end: { x: 3000, y: 2400 } };
+  const b = { ...wall, provenance, id: asElementId("wall-2"), start: { x: 4700, y: 0 }, end: { x: 4700, y: 2400 } };
+  const model = { ...base, elements: { ...base.elements, [a.id]: a, [b.id]: b } };
+  const project = { id: "explicit-bcf-project", name: "Wall coordination" };
+  const sheet = bcfClashTopicsSheetSpec(model, { options: { projectId: project.id, level: "Level 1", limit: 20 } });
+  if ("refused" in sheet) throw new Error(sheet.refused);
+  const rows = sheet.sections?.[0]?.rows ?? [];
+  const clashes = rows.map((row) => row[4]).join(" ");
+  expect(clashes).toContain(a.id);
+  expect(clashes).toContain(b.id);
+  const result = writeBcf({ model, project, timeStamp: TIME, findings: [{ ...FINDINGS[0]!, id: "walls", elementIds: [a.id, b.id] }] });
+  const topic = result.findingTopics[0]!;
+  const xml = new TextDecoder().decode(readStoredZip(result.bytes).get(`${topic.topicGuid}/viewpoint.bcfv`));
+  const guids = child(child(parseXml(xml), "Components")!, "Selection")!.children.map((c) => c.attrs.IfcGuid);
+  expect(new Set(guids).size).toBe(2);
+  for (const guid of guids) expect(clashes).toContain(guid);
 });

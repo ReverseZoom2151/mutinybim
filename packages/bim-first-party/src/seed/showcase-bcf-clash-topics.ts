@@ -20,7 +20,7 @@ export function showcaseBcfClashTopicsSheet(): readonly Command[] {
     { type: "create_sheet", sheetId: BCF_CLASH_TOPICS_SHEET, number: "G-984", name: "CLASHES AS BCF 3.0 TOPICS", discipline: "general", group: "General", sortOrder: 984, titleBlock: "ansi_b_mutinybim" },
     {
       type: "add_field_block", itemId: BCF_CLASH_TOPICS_BLOCK, sheetId: BCF_CLASH_TOPICS_SHEET, at: { x: 150, y: 18 }, textSize: 1.4,
-      block: { template: "BCF clash topics", title: "HARD CLASHES ON LEVEL 2 AS BCF TOPICS (LIVE)", calc: { template: BCF_CLASH_TOPICS_SHEET_ID, options: { ...BCF_CLASH_TOPICS_GROUP } } },
+      block: { template: "BCF clash topics", title: "HARD CLASHES ON LEVEL 2 AS BCF TOPICS (LIVE)", calc: { template: BCF_CLASH_TOPICS_SHEET_ID, options: { ...BCF_CLASH_TOPICS_GROUP, projectId: "local" } } },
     },
     {
       type: "create_text_note", itemId: "note-g984-bcf-clash-topics", ownerId: BCF_CLASH_TOPICS_SHEET, at: { x: 19, y: 20 }, width: 120, textSize: 2.4,
@@ -28,7 +28,7 @@ export function showcaseBcfClashTopicsSheet(): readonly Command[] {
         { runs: [{ text: "CLASHES AS BCF 3.0 TOPICS FOR A COORDINATION TOOL", bold: true }] },
         { runs: [{ text: "Right: the first hard clashes on Level 2, read from the coordination check each time this sheet is drawn, as the topics a BCF file carries. Clear a clash and its row goes." }] },
         { runs: [{ text: "Each topic is titled with the finding, typed Clash, its severity is the priority and its rule a label. Its elements are selected by the IFC GlobalIds the IFC export gives them. A linked-model element keeps its own file's GlobalId." }] },
-        { runs: [{ text: "The topic GUID is made from the finding id and the project, so sending the same clash again updates the same topic in the other tool." }] },
+        { runs: [{ text: "This example uses project id local. For another project, set the block’s projectId to the same id used by the IFC and BCF exports." }] },
         { runs: [{ text: "WRITE THE FILE", bold: true }] },
         { runs: [{ text: "documents.exportModel(ctx, { format: \"bcf\", findings: checks.clashes(ctx, { onlyRules: [\"clash-hard\"], level: \"Level 2\", maxFindings: 5 }) }). The clash-findings-bcf example does this. Each topic's viewpoint looks from the south-east at a 3 m box around the clash point." }] },
       ],

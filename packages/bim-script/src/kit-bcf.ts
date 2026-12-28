@@ -61,7 +61,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 /**
  * The findings a script gives (`checks.clashes`), as the `bcf` export takes
- * them: the clash point in model millimetres (a check's legacy 0, 0, 0 with no
+ * them: the clash point in model millimetres (a check's legacy zero X and Y with no
  * `hasPoint` is no point), the fix hint as text. Only these fields go into the
  * request; the kernel checks each one.
  */
@@ -74,7 +74,7 @@ export function bcfFindingInputs(findings: unknown, helper: string): readonly Bc
     const at = isRecord(f.at) ? f.at : undefined;
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
     const [x, y, z] = [num(at?.x_ft), num(at?.y_ft), num(at?.z_ft)];
-    const hasFeet = x !== undefined && y !== undefined && z !== undefined && (at?.hasPoint === true || x !== 0 || y !== 0 || z !== 0);
+    const hasFeet = x !== undefined && y !== undefined && z !== undefined && (at?.hasPoint === true || (at?.hasPoint !== false && (x !== 0 || y !== 0)));
     const point = hasFeet ? { x: x * MM_PER_FT, y: y * MM_PER_FT, z: z * MM_PER_FT } : isRecord(f.point) ? f.point : undefined;
     const level = typeof at?.level === "string" && at.level.trim() ? at.level : typeof f.level === "string" ? f.level : undefined;
     const hint = isRecord(f.fix) && typeof f.fix.hint === "string" ? f.fix.hint : typeof f.fixHint === "string" ? f.fixHint : undefined;

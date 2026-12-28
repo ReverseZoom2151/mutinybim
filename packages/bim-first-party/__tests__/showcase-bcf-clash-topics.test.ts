@@ -7,6 +7,7 @@
  * writes with (bim-ifc's bcf-findings and IFC GlobalId tests hold the writer
  * to them); clearing a clash changes the print, and undo restores it.
  */
+import "@permitzip/bim-ifc";
 import { bcfFindingTopicGuidIn, buildSheetSceneFor, elementsOfKind, preferredIfcGlobalId, projectNamespace, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { evaluateGroupedLint } from "@permitzip/bim-lint";
@@ -37,7 +38,7 @@ describe("Showcase G-984: hard clashes as BCF 3.0 topics", () => {
     expect(model.elements[BCF_CLASH_TOPICS_SHEET]).toMatchObject({ kind: "sheet", number: "G-984" });
     const block = model.elements[BCF_CLASH_TOPICS_BLOCK];
     if (block?.kind !== "drawing_item" || block.shape !== "field_block") throw new Error("G-984 has no live block");
-    expect(block.block?.calc).toEqual({ template: BCF_CLASH_TOPICS_SHEET_ID, options: { rule, level, limit } });
+    expect(block.block?.calc).toEqual({ template: BCF_CLASH_TOPICS_SHEET_ID, options: { rule, level, limit, projectId: "local" } });
     const notes = elementsOfKind(model.elements, "drawing_item").filter((d) => d.ownerId === BCF_CLASH_TOPICS_SHEET && d.shape === "text");
     expect(notes).toHaveLength(1);
     expect(JSON.stringify(notes)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
@@ -47,13 +48,13 @@ describe("Showcase G-984: hard clashes as BCF 3.0 topics", () => {
     const model = freshShowcase("showcase-g984-print");
     const p = page(model);
     expect(p.findings).toHaveLength(limit);
-    const spec = bcfClashTopicsSheetSpec(model, { options: { rule, level, limit } });
+    const spec = bcfClashTopicsSheetSpec(model, { options: { rule, level, limit, projectId: "local" } });
     if ("refused" in spec) throw new Error(spec.refused);
     const rows = spec.sections?.[0]?.rows ?? [];
     expect(rows.map((r) => r[2])).toEqual(p.findings.map((f) => f.message));
     expect(spec.title).toBe(`${rule} on ${level} as BCF 3.0 topics: ${limit} of ${p.total}`);
 
-    const ns = projectNamespace(model.modelId);
+    const ns = projectNamespace("local");
     expect(rows.map((r) => r[1])).toEqual(p.findings.map((f) => bcfFindingTopicGuidIn(ns, f.id)));
     for (const [i, f] of p.findings.entries()) {
       for (const id of f.elements) expect(rows[i]![4]).toContain(`${id} ${preferredIfcGlobalId(model.elements[id]!, ns)}`);

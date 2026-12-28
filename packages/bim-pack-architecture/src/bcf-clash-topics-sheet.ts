@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { bcfFindingTopicGuidIn, bcfFindingTopicPlans, preferredIfcGlobalId, projectNamespace, type ModelState } from "@permitzip/bim-kernel";
+import { bcfFindingTopicGuidIn, bcfFindingTopicPlans, projectNamespace, type ModelState } from "@permitzip/bim-kernel";
+import { exportReportOf, exportTargets, ExportTargetError } from "@permitzip/bim-kernel/formats";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { activePackSet, withDefaultModelStatePacks, type PackSet } from "@permitzip/bim-kernel/packs";
 import { GroupedLintOptionsError, LINT_PAGE_MAX, evaluateGroupedLint, type LintFindingRow } from "@permitzip/bim-lint";
@@ -23,19 +24,21 @@ const DEFAULT = { rule: "clash-hard", level: "Level 2", limit: 5 } as const;
 
 const printable = (text: string) => text.replace(/…/g, "...").replace(/[–—]/g, "-").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
 
-interface SheetOptions { readonly rule: string; readonly level: string; readonly limit: number }
+interface SheetOptions { readonly projectId?: string; readonly rule: string; readonly level: string; readonly limit: number }
 
 function optionsOf(raw: Readonly<Record<string, unknown>> | undefined): SheetOptions | { readonly refused: string } {
   const o = raw ?? {};
-  const unknown = Object.keys(o).filter((k) => k !== "rule" && k !== "level" && k !== "limit");
-  if (unknown.length > 0) return { refused: `The BCF clash topics block takes rule, level and limit; ${unknown.join(", ")} is not one of them.` };
+  const unknown = Object.keys(o).filter((k) => k !== "rule" && k !== "level" && k !== "limit" && k !== "projectId");
+  if (unknown.length > 0) return { refused: `The BCF clash topics block takes rule, level, limit and projectId; ${unknown.join(", ")} is not one of them.` };
   const rule = o.rule ?? DEFAULT.rule;
   const level = o.level ?? DEFAULT.level;
   if (typeof rule !== "string" || !rule.trim()) return { refused: "rule is a coordination rule id." };
   if (typeof level !== "string" || !level.trim()) return { refused: "level is a level name." };
   const limit = o.limit ?? DEFAULT.limit;
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > LINT_PAGE_MAX) return { refused: `limit is a whole number from 1 to ${LINT_PAGE_MAX}.` };
-  return { rule, level, limit };
+  const projectId = o.projectId;
+  if (projectId !== undefined && (typeof projectId !== "string" || !projectId.trim())) return { refused: "projectId must be the nonempty project id used for the export." };
+  return { rule, level, limit, ...(projectId === undefined ? {} : { projectId }) };
 }
 
 /** One lint pass per model and options: a redraw of an unchanged model reads it again. */
@@ -60,6 +63,30 @@ function rowsOf(model: ModelState, o: SheetOptions): { readonly rows: readonly L
   });
 }
 
+// Identity allocation depends on every exported record, including those outside the
+// clash. Reuse the host writer once per immutable model, project and pack set.
+const assignments = new WeakMap<ModelState, { packs: PackSet; projectId: string; ids: Readonly<Record<string, string>> }>();
+function assignedIds(model: ModelState, projectId: string) {
+  return withDefaultModelStatePacks(model, () => {
+    const packs = activePackSet();
+    const cached = assignments.get(model);
+    if (cached?.projectId === projectId && cached.packs === packs) return cached.ids;
+    if (!exportTargets().some((target) => target.id === "ifc" && target.report)) return undefined;
+    try {
+      const ids = exportReportOf("ifc", {
+        model, scope: { kind: "model" }, project: { id: projectId, name: model.modelId || "Building Model" },
+        timeStamp: "1970-01-01T00:00:00.000Z",
+      }).elementIdentities;
+      if (ids) assignments.set(model, { packs, projectId, ids });
+      return ids;
+    } catch (error) {
+      // not skipped: each affected component prints "(IFC mapping unavailable)" in place of a guessed GUID.
+      if (error instanceof ExportTargetError) return undefined;
+      throw error;
+    }
+  });
+}
+
 export function bcfClashTopicsSheetSpec(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
   const o = optionsOf(request.options);
   if ("refused" in o) return o;
@@ -75,8 +102,10 @@ export function bcfClashTopicsSheetSpec(model: ModelState, request: CalcSheetBui
   } finally {
     drawing = false;
   }
-  const ns = projectNamespace(model.modelId || "model");
+  const projectId = o.projectId ?? (model.modelId || "model");
+  const ns = projectNamespace(projectId);
   const plans = read.rows.length > 0 ? bcfFindingTopicPlans(model, read.rows.map((r) => ({ id: r.id, rule: r.rule, severity: r.severity, message: r.message, elementIds: r.elements, level: r.level }))) : [];
+  const identities = plans.length ? assignedIds(model, projectId) : undefined;
   const rows = plans.map((p, i) => [
     String(i + 1),
     bcfFindingTopicGuidIn(ns, p.findingId),
@@ -84,8 +113,8 @@ export function bcfClashTopicsSheetSpec(model: ModelState, request: CalcSheetBui
     `${p.topicType}, ${p.priority}`,
     [
       ...p.elementIds.map((id) => {
-        const el = model.elements[id];
-        return el ? `${id} ${preferredIfcGlobalId(el, ns)}` : id;
+        const guid = identities && Object.hasOwn(identities, id) ? identities[id] : undefined;
+        return `${id} ${guid ?? (identities ? "(not exported)" : "(IFC mapping unavailable)")}`;
       }),
       ...p.missingElementIds.map((id) => `${id} (not in the model)`),
     ].join("; "),
@@ -98,7 +127,7 @@ export function bcfClashTopicsSheetSpec(model: ModelState, request: CalcSheetBui
     steps: [],
     checks: [],
     citations: [
-      { section: "Same topics as the file", note: "documents.exportModel(ctx, { format: \"bcf\", findings }) with these findings from checks.clashes writes one topic per row, with this GUID and these GlobalIds." },
+      { section: "Same topics as the file", note: "documents.exportModel(ctx, { format: \"bcf\", findings }) with these findings from checks.clashes writes one topic per row, with this GUID and the available GlobalIds when the export uses the same project id." },
       { section: "The same topic next time", note: "The topic GUID is made from the finding id and the project, so sending the clash again updates the topic in the other tool." },
     ],
     sections: [{

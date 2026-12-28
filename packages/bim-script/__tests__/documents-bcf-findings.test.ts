@@ -28,7 +28,7 @@ function makeModel(): ModelState {
 
 /** Two findings as checks.clashes gives them: feet, a fix hint, one with a point and one with the legacy 0, 0, 0. */
 const CLASH = { id: "clash-hard:w-1|w-2", rule: "clash-hard", severity: "error", elementIds: ["w-1", "w-2"], at: { level: "Level 1", x_ft: 9.8, y_ft: 0, z_ft: 4.9 }, message: "Wall w-1 crosses wall w-2", fix: { tool: "bim_edit", hint: "Join the walls or move one." } } as const;
-const NO_POINT = { id: "clearance-front:w-2", rule: "clearance-front", severity: "warning", elementIds: ["w-2"], at: { level: "Level 1", x_ft: 0, y_ft: 0, z_ft: 0 }, message: "Wall w-2 blocks a working space" } as const;
+const NO_POINT = { id: "clearance-front:w-2", rule: "clearance-front", severity: "warning", elementIds: ["w-2"], at: { level: "Level 1", x_ft: 0, y_ft: 0, z_ft: 15 }, message: "Wall w-2 blocks a working space" } as const;
 
 async function run(body: (ctx: ScriptContext) => void, opts: { kinds?: string[]; model?: ModelState } = {}) {
   const script = defineScript({ kind: "layout", reads: opts.kinds ? { kinds: opts.kinds } : { all: true }, parameters: {}, run: body });
