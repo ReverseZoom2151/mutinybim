@@ -10,6 +10,7 @@ import { asElementId } from "@permitzip/bim-kernel";
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import { exportIfc } from "../src";
 import { reportIfc } from "../src/export";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 
 const options = { project: { id: PROJECT_ID, name: "Synthetic kitchen" }, timeStamp: TIME_STAMP };
@@ -62,4 +63,15 @@ test("the report-only run and the export row give the same list as the file's ow
   expect(row.schema).toBe("IFC4X3_ADD2");
   expect(row.coverage).toEqual(written.coverage);
   expect(row.approximated).toEqual(written.approximated.map((a) => ({ elementId: a.elementId, entity: a.ifcClass, kind: a.kind, why: a.why })));
+});
+
+test("identifies the ordinary swing door simplified to a box in both reports", () => {
+  installFirstPartyAddOns();
+  const m = twoLevels("plain-door-ifc");
+  m.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 150, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  m.ok({ type: "create_hosted", elementId: "d1", kind: "opening", openingType: "door", mark: "D1", hostId: "w1", s: 3000, side: 1, size: { widthMm: 800, heightMm: 2032 } });
+  const input = { ...options, model: m.head };
+  const report = exportIfc(input).report;
+  expect(report.approximated).toContainEqual(expect.objectContaining({ elementId: "d1", ifcClass: "IfcDoor", kind: "placeholder_body" }));
+  expect(reportIfc(input).report.approximated).toEqual(report.approximated);
 });

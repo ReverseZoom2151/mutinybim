@@ -1919,7 +1919,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               body = fileMesh ? geo.meshes([{ positions: mountedPositions(fileMesh.positions, el.mount), indices: fileMesh.indices }], true, true)
                 : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
               // A mesh file is triangles already; a modelled solid's curved faces become flat ones.
-              if (!fileMesh) noteApproximation(el.id, "mesh", `${el.id}: its modelled solid is written as triangles`);
+              if (!body) approximate(el.id, "no_body", `${el.id}: its geometry has no triangles, so it has no body in the file`);
+              else if (!fileMesh) noteApproximation(el.id, "mesh", `${el.id}: its modelled solid is written as triangles`);
             } else if (!body) {
               if (type.definition.model) approximate(el.id, "placeholder_body", `${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const solids = resolveGeometry(type.definition, el.values);
@@ -2043,6 +2044,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
             body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle, materialIn(els, parts.find((p) => p.look === "glazing")?.materialId));
           }
+          if (!body && parts?.length) noteApproximation(el.id, "placeholder_body", `${el.id}: its opening parts are written as one box`);
           // Its frame fills the hole, so in one that reaches further past one end its middle is not the middle of its body.
           const cut = openingCutOf(el, els);
           if (body && cut.start !== cut.end) bag.set("MutinyBIM_Placement", { kind: "text", name: "Origin", value: "Centre" });
