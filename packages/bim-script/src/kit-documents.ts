@@ -375,6 +375,7 @@ import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingSchedule
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
 import { billOfMaterialsSchedule, longLeadTimelineSchedule } from "./kit-bill-of-materials";
+import { ffeScheduleView } from "./kit-ffe";
 import { spoolSheets } from "./kit-spools";
 import { assetRegisterSchedule } from "./kit-asset-register";
 import { commissioningChecklistBlock, commissioningChecklistRead } from "./kit-commissioning";
@@ -3557,6 +3558,8 @@ export const documents = {
   billOfMaterialsSchedule,
   /** Creates a live long-lead timeline schedule: long-lead types by 4D stage, with NEED BY (stage start) and ORDER BY dates. */
   longLeadTimelineSchedule,
+  /** Creates a live FF&E schedule: furniture by tag, item, item code and room, with vendor, finish, fabric, the vendor's size and a count. */
+  ffeSchedule: ffeScheduleView,
   /** One sheet per prefab pipe spool, each printing its cut list, fittings and joints live; optionally a spool schedule sheet. */
   spoolSheets,
   /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
