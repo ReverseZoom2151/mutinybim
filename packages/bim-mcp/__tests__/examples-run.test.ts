@@ -873,6 +873,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("reference-area-deductions records the G-929 floor plate as two wings less the shaft", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["reference-area-deductions"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    // The measurement and its Storybook note.
+    expect(result.steps).toBe(2);
+    expect(result.report).toMatchObject([
+      { label: "Floor plate from the page", value: { outlines: 2, deductions: 1, grossM2: 200, deductedM2: 6, netM2: 194, review: "pending" } },
+    ]);
+    const page = result.model.elements["underlay-g929-floor-plate"] as { referenceMeasurements?: readonly { label: string; deductions?: unknown[]; review: string }[] } | undefined;
+    expect(page?.referenceMeasurements?.map((r) => [r.label, r.deductions?.length ?? 0, r.review])).toEqual([
+      ["Level 2 floor plate less the shaft", 1, "accepted"], ["Floor plate less the shaft (script)", 1, "pending"],
+    ]);
+  }, 120_000);
+
   it("site-yield-sheet places a live yield block whose figures follow the parcel's stored FAR", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["site-yield-sheet"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.report).toMatchObject([

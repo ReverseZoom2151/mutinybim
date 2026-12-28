@@ -1129,6 +1129,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["compare declared grid and island source paths", "power variants", "grid", "island", "source path", "pinned source"],
   },
   {
+    name: "reference-area-deductions",
+    title: "An area from a PDF page, less a shaft (G-929)",
+    builds: "Records the Showcase's synthetic Level 2 floor plate page as one area: two wings as outlines and the shaft as a deduction. Reports the gross, deducted and net areas. The measurement stays pending and the model's quantities are unchanged.",
+    fixture: "showcase",
+    topics: ["reference measurement", "PDF takeoff", "area deductions", "net area", "shaft", "outlines"],
+  },
+  {
     name: "fire-evidence",
     title: "Fire evidence for a handoff",
     builds: "Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.",
