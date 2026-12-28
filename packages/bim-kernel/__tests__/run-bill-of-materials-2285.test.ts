@@ -98,6 +98,30 @@ describe("runs in the bill of materials (#2285)", () => {
     expect(bill.problems).toEqual([{ typeId: "sys-bus-a", message: expect.stringMatching(/^Busway A: .*has no source/) }]);
   });
 
+  it("revisits filtered systems as their first segment arrives and is removed", () => {
+    const elements = model();
+    const first = elements["tray-1"];
+    if (!first || first.kind !== "run_segment") throw new Error("missing fixture run");
+    delete elements["tray-1"];
+    const def = runBillOfMaterialsScheduleDefinition({});
+    const session = openScheduleWithFallback({ elements, connections: [] }, def, { viewId: "v", revision: 1 });
+    expect(session.rows().rowKeys).not.toContain("sys-tray");
+    const added = { ...elements, "tray-1": first };
+    session.apply({ model: { elements: added, connections: [] }, revision: 2, changedIds: ["tray-1"] });
+    expect(session.rows().rowKeys).toContain("sys-tray");
+    session.apply({ model: { elements, connections: [] }, revision: 3, changedIds: [], removedIds: ["tray-1"] });
+    expect(session.rows().rowKeys).not.toContain("sys-tray");
+  });
+
+  it("links a submittal offered for the whole system through elementIds", () => {
+    const elements = model();
+    elements["sub-bus"] = el({ id: "sub-bus", kind: "submittal", submittal: {
+      title: "System data", offeredFor: { elementIds: ["sys-bus-a"] }, revision: "0", review: { state: "approved_as_noted" }, items: [],
+    } });
+    const bill = billOfMaterials(elements, { runs: {} });
+    expect(bill.runs.find((r) => r.systemId === "sys-bus-a")?.submittals.map((r) => r.id)).toEqual(["sub-bus"]);
+  });
+
   it("builds a live schedule over the systems that prints the same rows and lengths", () => {
     const elements = model(BUS_PRODUCT);
     // A system with no runs isn't listed.

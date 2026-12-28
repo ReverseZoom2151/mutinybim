@@ -19,7 +19,7 @@ export interface RunBillOfMaterialsScheduleOptions {
   readonly name?: string;
   /** LONG LEAD marks a system whose stored lead time is over this many weeks. Absent: the column is left out. */
   readonly longLeadOverWeeks?: number;
-  /** Only systems of these kinds (`electrical.busway_path`). Absent: every run. */
+  /** Only systems of these kinds. Absent: every run. */
   readonly systemKinds?: readonly string[];
 }
 

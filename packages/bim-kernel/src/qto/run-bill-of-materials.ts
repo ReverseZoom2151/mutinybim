@@ -2,15 +2,15 @@
 import { readValueBasis } from "../basis/read";
 import { sizeLabel } from "../routing/rules";
 import type { MepSystem, RunSegment } from "../routing/types";
-import { elementsOfKind } from "../store";
+import { elementsOfKind, isFrozenElements, isLiveElement } from "../store";
 import type { SubmittalElement } from "../submittals/types";
 import type { BimElement, ParamValue } from "../types";
 import { measureElement } from "./measure";
 import { basisRung, GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, leadTimeInputProblem, productValues, type BillBasis, type BillLeadTime, type LeadTimeInput } from "./product-values";
 
 /**
- * Runs in the bill of materials (#2285, third step): busway, cable tray,
- * duct and pipe are bought by length, and they are run segments, not part
+ * Runs in the bill of materials (#2285, third step): systems bought by length
+ * are measured from their run segments, independent of placed part
  * types. A run's product is stored on its system (`mep_system` values: the
  * manufacturer, model, cut sheet and lead time a person entered), so one
  * system names one product line. The bill gives one row per system, with
@@ -116,7 +116,7 @@ export interface BillOfMaterialsRunRow {
 
 export interface RunBillOptions {
   readonly longLeadOverWeeks?: number;
-  /** Only systems of these kinds (`electrical.busway_path`), case-insensitive. Absent: every system with runs. */
+  /** Only systems of these kinds, case-insensitive. Absent: every system with runs. */
   readonly systemKinds?: readonly string[];
 }
 
@@ -126,7 +126,7 @@ const LENGTH_MEASURE = { key: "qto.length", unit: "m", label: "Length" } as cons
 
 function covers(s: SubmittalElement, systemId: string, segmentIds: ReadonlySet<string>): boolean {
   const refs = [s.submittal.offeredFor, ...s.submittal.items.map((i) => i.offeredFor)];
-  return refs.some((r) => (r?.typeIds ?? []).some((id) => String(id) === systemId) || (r?.elementIds ?? []).some((id) => segmentIds.has(String(id))));
+  return refs.some((r) => (r?.typeIds ?? []).some((id) => String(id) === systemId) || (r?.elementIds ?? []).some((id) => String(id) === systemId || segmentIds.has(String(id))));
 }
 
 interface SystemRuns {
@@ -161,10 +161,26 @@ function sizesOf(runs: SystemRuns): readonly BillRunSize[] {
     .sort((a, b) => b.quantity - a.quantity || a.size.localeCompare(b.size));
 }
 
+// A schedule reads a length and a list of sizes for every system. Partition
+// segments once per immutable snapshot. Measures still use the active rule set.
+const segmentIndex = new WeakMap<Elements, ReadonlyMap<string, RunSegment[]>>();
+function segmentsOfSystems(elements: Elements): ReadonlyMap<string, RunSegment[]> {
+  const cached = segmentIndex.get(elements);
+  if (cached) return cached;
+  const grouped = new Map<string, RunSegment[]>();
+  for (const seg of elementsOfKind(elements, "run_segment")) {
+    const row = grouped.get(seg.systemId);
+    if (row) row.push(seg);
+    else grouped.set(seg.systemId, [seg]);
+  }
+  if (isFrozenElements(elements)) segmentIndex.set(elements, grouped);
+  return grouped;
+}
+
 /** A system's runs measured: total length (metres), sizes (largest first) and segment ids. For the live fields. */
 export function systemRunLength(elements: Elements, systemId: string): { readonly quantity: number; readonly sizes: readonly BillRunSize[]; readonly segmentIds: readonly string[] } | null {
   const runs: SystemRuns = { quantity: 0, measure: null, segmentIds: [], sizes: new Map() };
-  for (const seg of elementsOfKind(elements, "run_segment")) if (seg.systemId === systemId) addSegment(elements, runs, seg);
+  for (const seg of segmentsOfSystems(elements).get(systemId) ?? []) addSegment(elements, runs, seg);
   if (runs.segmentIds.length === 0) return null;
   return { quantity: round(runs.quantity), sizes: sizesOf(runs), segmentIds: runs.segmentIds.sort() };
 }
@@ -177,20 +193,17 @@ export function runBillRows(
 ): { readonly rows: readonly BillOfMaterialsRunRow[]; readonly problems: readonly { readonly typeId: string; readonly message: string }[] } {
   const over = options.longLeadOverWeeks;
   const kinds = options.systemKinds ? new Set(options.systemKinds.map((k) => k.trim().toLowerCase()).filter(Boolean)) : null;
-  const bySystem = new Map<string, { system: MepSystem; runs: SystemRuns }>();
-  for (const seg of elementsOfKind(elements, "run_segment")) {
-    const system = elements[seg.systemId];
-    if (system?.kind !== "mep_system") continue;
+  const bySystem: { system: MepSystem; runs: SystemRuns }[] = [];
+  for (const [id, segments] of segmentsOfSystems(elements)) {
+    const system = elements[id];
+    if (!isLiveElement(system) || system.kind !== "mep_system") continue;
     if (kinds && !kinds.has(String(system.systemKind).toLowerCase())) continue;
-    let entry = bySystem.get(system.id);
-    if (!entry) {
-      entry = { system, runs: { quantity: 0, measure: null, segmentIds: [], sizes: new Map() } };
-      bySystem.set(system.id, entry);
-    }
-    addSegment(elements, entry.runs, seg);
+    const runs: SystemRuns = { quantity: 0, measure: null, segmentIds: [], sizes: new Map() };
+    for (const seg of segments) addSegment(elements, runs, seg);
+    bySystem.push({ system, runs });
   }
   const problems: { typeId: string; message: string }[] = [];
-  const rows = [...bySystem.values()].map(({ system, runs }): BillOfMaterialsRunRow => {
+  const rows = bySystem.map(({ system, runs }): BillOfMaterialsRunRow => {
     const values = system.values ?? {};
     const systemId = String(system.id);
     const { manufacturer, model, weeks, source, problem } = productValues(values);

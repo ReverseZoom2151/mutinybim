@@ -71,7 +71,7 @@ export interface BillOfMaterialsProblem {
 
 export interface BillOfMaterials {
   readonly rows: readonly BillOfMaterialsRow[];
-  /** Runs bought by length (busway, tray, duct, pipe): one row per system, its product stored on the system. Empty unless `runs` was asked for. */
+  /** Runs bought by length: one row per system, its product stored on the system. Empty unless `runs` was asked for. */
   readonly runs: readonly BillOfMaterialsRunRow[];
   /** Type ids with no manufacturer. */
   readonly notSelected: readonly string[];
