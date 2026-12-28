@@ -317,6 +317,8 @@ import { ScrollStrip, useStudioAppearance, MutinyMark, MutinySplash, WindowContr
 import { SessionChromeStore, useSessionChrome } from './state/session-chrome-store'
 import { partTypeEditBlockedReason } from './parts-list/part-edit'
 import { catalogSketchCopy, type CatalogSketchAction } from './parts-list/catalog-sketch'
+import { editorIdle, editorIdleAttributes } from './editor-idle/editor-idle'
+import { EditorBusyMarks, EditorBusyMarksProvider, useEditorBusyMarks, useFontsLoading } from './editor-idle/busy-marks'
 
 /** The session's sync channel (branch, version and merge requests). */
 type SurfaceSyncChannel = NonNullable<ReturnType<ModelSession['syncChannel']>>
@@ -1059,6 +1061,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   )
   /** Active sheet/view cuts always take priority over idle background warming so multi-viewport sheets never starve. */
   const activeBackgroundsLoading = Object.values(backgroundStates).some((s) => s.state === 'loading' || s.state === 'updating')
+  // Read-only readiness for screen checks (#3522): panels hold a reason while their code loads.
+  const [busyMarks] = useState(() => new EditorBusyMarks())
+  const heldBusyMarks = useEditorBusyMarks(busyMarks)
+  const fontsLoading = useFontsLoading()
   /** Every plan and section, so opening a sheet draws the architect's background from this tab. */
   const warmViews = useMemo(() => (documentsModel ? elementsOfKind(documentsModel.elements, 'view') : []), [documentsModel])
   useWarmViewBackgroundsFrom(
@@ -4529,8 +4535,20 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // A host page has its own main region, and each hub page has its own heading.
   const Workspace = hosted ? 'div' : 'main'
   const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
+  const idleState = editorIdle({
+    modelPhase: phase,
+    loadFailed: !!loadError,
+    connection: status,
+    save,
+    drawingViewsLoading: activeBackgroundsLoading,
+    openKind: open.kind === 'sheet' ? 'sheet' : showDrawing ? 'view' : 'other',
+    referencesLoading: loadingReferenceIds.size > 0,
+    fontsLoading,
+    marks: heldBusyMarks,
+  })
 
   return (
+    <EditorBusyMarksProvider marks={busyMarks}>
     <WorkspaceProvider enabled={!!studio}>
     <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
     <div
@@ -4540,6 +4558,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       data-testid="building-model-root"
       data-phase={loadError ? 'error' : phase ? 'loading' : 'ready'}
       data-open={open.kind === 'model' ? open.mode : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}`}
+      {...editorIdleAttributes(idleState)}
     >
       <div className={partEditor || shapeEditor ? 'hidden' : 'contents'} inert={!!partEditor || !!shapeEditor}>
       {hosted && HostHeaderTrailing ? <HostHeaderTrailing>{headerStatus}</HostHeaderTrailing> : null}
@@ -6561,6 +6580,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     </div>
     </LayoutPrefsProviderFrom>
     </WorkspaceProvider>
+    </EditorBusyMarksProvider>
   )
 }
 

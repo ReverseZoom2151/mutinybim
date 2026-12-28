@@ -83,6 +83,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
+import { EditorBusyMark } from '../editor-idle/busy-marks'
 
 const LazyScenarioComparePanel = lazy(() =>
   import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
@@ -2375,13 +2376,13 @@ export function ThermalLoadsPanel({
         </TabsContent>
 
         <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
-          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+          <Suspense fallback={<><Skeleton className="h-32 w-full" /><EditorBusyMark reason="opening-panel" /></>}>
             <LazyScenarioComparePanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
           </Suspense>
         </TabsContent>
 
         <TabsContent value="library" className="flex flex-col gap-3" data-testid="thermal-library-tab-content">
-          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+          <Suspense fallback={<><Skeleton className="h-32 w-full" /><EditorBusyMark reason="opening-panel" /></>}>
             <LazyPerformanceLibraryPanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
           </Suspense>
         </TabsContent>

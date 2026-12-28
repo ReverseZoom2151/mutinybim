@@ -1,8 +1,9 @@
 'use client'
 
-import { Suspense, createElement, lazy, useEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
+import { Fragment, Suspense, createElement, lazy, useEffect, useRef, useSyncExternalStore, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { isStaleChunkError } from './editor/contributions/chunk-error'
+import { EditorBusyMark } from './editor/editor-idle/busy-marks'
 
 /**
  * A part of the editor that loads on demand and only in the browser (it needs
@@ -145,7 +146,9 @@ export function clientOnly<P extends object>(load: () => Promise<Loaded<P>>, opt
     // Null on the server and while the page hydrates.
     const Part = useSyncExternalStore(subscribe, () => part, () => null)
     if (!Part) return loading()
-    return createElement(Suspense, { fallback: loading() }, createElement(Part as ComponentType<P>, props))
+    // While its code arrives the editor reads busy, so a screen check waits for it (#3522).
+    const fallback = createElement(Fragment, null, loading(), createElement(EditorBusyMark, { reason: 'opening-panel' }))
+    return createElement(Suspense, { fallback }, createElement(Part as ComponentType<P>, props))
   }
   return ClientOnly
 }
