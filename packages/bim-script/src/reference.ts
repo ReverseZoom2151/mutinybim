@@ -10639,6 +10639,8 @@ export interface ScriptExportRequest {
   readonly zones?: readonly ScriptSiteZone[];
   /** The questions a \`bcf\` file writes, by id. Absent: every question. */
   readonly questions?: readonly string[];
+  /** Check findings a \`bcf\` file writes instead of questions, model millimetres. */
+  readonly findings?: readonly { readonly id: string; readonly rule: string; readonly severity: string; readonly message: string; readonly elementIds: readonly string[]; readonly linked?: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[]; readonly level?: string; readonly point?: { readonly x: number; readonly y: number; readonly z: number }; readonly fixHint?: string }[];
   /** The metric set a \`metrics-json\` file computes on the saved revision. */
   readonly metrics?: MetricSet;
 }
@@ -10733,6 +10735,8 @@ export interface ExportModelSpec {
   readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** Format "bcf" only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question; an empty list is refused. */
   readonly questions?: readonly string[];
+  /** Format "bcf" only, instead of questions: check findings to write as BCF 3.0 topics, one each (checks.clashes, 1 to 500). */
+  readonly findings?: readonly BcfFindingLike[];
   /** Format "metrics-json" only, and required there: the metric set the file computes on the saved revision. */
   readonly metrics?: MetricSet;
 }
@@ -10802,6 +10806,41 @@ export interface BcfTopicPlan {
   /** Private notes on the question and its answers that the file leaves out. */
   readonly privateNotesLeftOut: number;
   readonly problems: readonly string[];
+}
+/** A check finding as \`checks.clashes\` gives it: what \`documents.bcfFindingTopics\` and the bcf export read of one. */
+export interface BcfFindingLike {
+  readonly id: string;
+  readonly rule: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly elementIds: readonly string[];
+  readonly linked?: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[];
+  readonly at?: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean };
+  readonly fix?: { readonly tool: string; readonly hint: string };
+}
+/** \`documents.bcfFindingTopics\`: what one BCF 3.0 topic of a check finding holds. Camera positions are metres on IFC axes. */
+export interface BcfFindingTopicPlan {
+  readonly findingId: string;
+  readonly rule: string;
+  /** The finding's message (its first line). */
+  readonly title: string;
+  /** "Clash", "Clearance" or "Issue". */
+  readonly topicType: string;
+  readonly topicStatus: "Open";
+  /** The severity in words: "Error", "Warning", "Info". */
+  readonly priority: string;
+  /** The rule id. */
+  readonly labels: readonly string[];
+  readonly description: string;
+  /** Native elements the model still has; the file names them by IFC GlobalId. */
+  readonly elementIds: readonly string[];
+  /** Element ids the model no longer has: listed in the topic, never dropped. */
+  readonly missingElementIds: readonly string[];
+  /** Linked-model elements, by their own file's GlobalId. */
+  readonly linked: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[];
+  /** Orthographic from the south-east at a 3 m box around the clash point, or the box around its elements when the check gave no point. */
+  readonly viewpoint: { readonly aimedAt: "clash point" | "elements"; readonly camera: { readonly kind: "orthogonal" | "perspective"; readonly point: readonly [number, number, number]; readonly direction: readonly [number, number, number]; readonly up: readonly [number, number, number]; readonly aspectRatio: number; readonly viewToWorldScale?: number; readonly fieldOfView?: number } } | null;
+  readonly viewpointProblem: string | null;
 }
 /** \`documents.previewBcfImport\`: what a BCF 3.0 file would do to this model, topic by topic. Nothing changes until documents.applyBcfImport is approved. */
 export interface BcfImportPlan {

@@ -1867,6 +1867,7 @@ describe("createShowcaseDemoModel", () => {
       "G-979",
       "G-980",
       "G-982",
+      "G-984",
       "G-985",
       "G-986",
       "G-988",
@@ -2925,6 +2926,10 @@ describe("createShowcaseDemoModel", () => {
         // One live schedule: the questions as BCF 3.0 topics (showcase-bcf-topics.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g980-bcf-topics")).toBe(true);
+      } else if (sh.number === "G-984") {
+        // One live block: the hard clashes on Level 2 as BCF 3.0 topics (showcase-bcf-clash-topics.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(60);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g984-bcf-clash-topics")).toBe(true);
       } else if (sh.number === "G-012") {
         // One live schedule: the design metrics, area by use and level (showcase-design-metrics.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);

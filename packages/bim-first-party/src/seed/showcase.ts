@@ -386,6 +386,7 @@ import { showcaseSiteSafetySeries } from "./showcase-site-safety-series";
 import { showcaseSimilarSpacesSheet } from "./showcase-similar-spaces";
 import { showcaseRoomConstraintsSheet } from "./showcase-room-constraints";
 import { showcaseBcfTopicsSheet } from "./showcase-bcf-topics";
+import { showcaseBcfClashTopicsSheet } from "./showcase-bcf-clash-topics";
 import { showcaseMetricsPackageSheet } from "./showcase-metrics-package";
 import { showcaseBcfImportSheet } from "./showcase-bcf-import";
 import { showcaseRecordSet } from "./showcase-record-set";
@@ -9843,6 +9844,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLightingSheetCheck());
   // G-957 (#2351): coordination findings grouped by rule and level, with the first page of one group, drawn live.
   m = runCmds(m, showcaseGroupedFindingsSheet());
+  // G-984 (#2273): the same hard clashes on Level 2 as the BCF 3.0 topics a file carries, drawn live.
+  m = runCmds(m, showcaseBcfClashTopicsSheet());
   // G-962 (#2261): a duct through a beam, the RFI on both, the determination answering it and the clash accepted citing the RFI, printed as live log blocks.
   m = runCmds(m, showcaseFindingTrace());
   m = runCmds(m, showcaseFindingTraceSheet());

@@ -2541,6 +2541,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["bcf", "bcf 3.0", "bcf export", "issues", "coordination", "rfi", "questions", "topics", "viewpoint", "ifc globalid", "solibri", "navisworks", "bimcollab", "documents.bcfTopics", "G-980"],
   },
   {
+    name: "clash-findings-bcf",
+    title: "Clashes as a BCF 3.0 file",
+    fixture: "showcase",
+    builds: "Lists the hard clashes on Level 2 as the BCF 3.0 topics they become (title, type, priority from severity, rule label, elements by IFC GlobalId, linked elements by their own GlobalId, a camera aimed at the clash point) and writes them as a .bcf file for a coordination tool (G-984 on Showcase). The topic GUID comes from the finding id, so sending the clash again updates the same topic.",
+    topics: ["bcf", "bcf 3.0", "bcf export", "clash", "clashes", "clash report", "coordination", "issues", "findings", "topics", "viewpoint", "ifc globalid", "solibri", "navisworks", "bimcollab", "documents.bcfFindingTopics", "checks.clashes", "G-984"],
+  },
+  {
     name: "metrics-package",
     title: "Metrics package for a performance-based contract",
     fixture: "showcase",
