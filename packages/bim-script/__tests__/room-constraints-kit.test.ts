@@ -186,6 +186,26 @@ describe("building.roomConstraints", () => {
     expect(doors?.value).toEqual([]);
   });
 
+  it("binds the washroom example to its own space even if another floor already uses WR-1", async () => {
+    const setup = await run(defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const upper = building.level(ctx, { name: "Upper floor", elevation: mm(4000) });
+        building.space(ctx, { level: upper, number: "WR-1", name: "Existing", outline: [at(0, 0), at(900, 0), at(0, 900)] });
+      },
+    }));
+    if (setup.kind !== "edits") throw new Error(JSON.stringify(setup));
+    const model = withUpgradePolicy(() => true, () => setup.batches.reduce<ModelState>((m, cmd) => {
+      const r = executeCommand(m, cmd);
+      if (!r.ok) throw new Error(r.error.message);
+      return { ...r.model, revision: (m.revision + 1) as Revision };
+    }, empty));
+    const out = await run(washroomLayout, model);
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    expect(out.report?.[0]?.value).toMatchObject({ room: "WR-1 Washroom", complete: true });
+    expect(out.report?.[3]?.value).toMatchObject({ fixtures: 5, reached: 5 });
+  });
+
   it("runs its washroom example: five fixtures past the door's swing, each with its clear floor and a 36 in. route", async () => {
     const out = await run(washroomLayout);
     if (out.kind !== "edits") throw new Error(JSON.stringify(out));

@@ -20745,10 +20745,10 @@ export default defineScript({
     building.door(ctx, { wall: walls.element(4), along: mm(1000), width: units.in(36), height: units.in(84), mark: "D-1", swing: "inward" });
     building.window(ctx, { wall: walls.element(2), along: mm(1800), width: mm(1200), height: mm(600), sill: mm(1800), mark: "W-1" });
     building.column(ctx, { level, at: at(5625, 3225), width: mm(600), depth: mm(600), height: mm(3000), mark: "PR-1" });
-    building.space(ctx, { level, number: "WR-1", name: "Washroom", outline: rect(75, 75, 5925, 3525), use: "toilet_public" });
+    const space = building.space(ctx, { level, number: "WR-1", name: "Washroom", outline: rect(75, 75, 5925, 3525), use: "toilet_public" });
 
     // --- 1. Read what the layout must work round. ---
-    const room = building.roomConstraints(ctx, { space: "WR-1" });
+    const room = building.roomConstraints(ctx, { space });
     const blocked = [
       ...room.obstructions.flatMap((o) => o.outlines.map((outline) => boxOf(outline, OFF_OBSTRUCTIONS))),
       ...room.keepOut.map((k) => boxOf(k.outline)),
@@ -20778,21 +20778,22 @@ export default defineScript({
     }
 
     // --- 3. Check: nothing in a door's zone, and every fixture's own clear floor empty. ---
-    const after = building.roomConstraints(ctx, { space: "WR-1" });
+    const after = building.roomConstraints(ctx, { space });
     const fixtureIds = new Set(placed.map((p) => p.id));
     const inDoorZones = after.keepOut
       .filter((k) => k.source !== "part_clearance" && k.standing.some((id) => fixtureIds.has(id)))
       .map((k) => k.label);
     const clearFloors = after.keepOut.filter((k) => k.source === "part_clearance" && fixtureIds.has(k.of));
     const blockedFloors = clearFloors.filter((k) => k.standing.length > 0).map((k) => ({ zone: k.label, standing: k.standing }));
-    const everyFloorClear = clearFloors.length === placed.length && blockedFloors.length === 0;
+    const everyFloorClear = after.complete && placed.length > 0 && inDoorZones.length === 0 &&
+      new Set(clearFloors.map((k) => k.of)).size === placed.length && blockedFloors.length === 0;
 
     // --- 4. Check: a 36 in. route from in front of every fixture to the door. ---
     const routes = building.pathOfTravel(ctx, {
-      level, from: placed.map((p) => ({ label: p.mark, at: p.front })), to: room.doors.map((d) => d.mark || d.id),
+      level, from: placed.map((p) => ({ label: p.mark, at: p.front })), to: room.doors.map((d) => d.id),
       width: units.in(36), doorWidth: units.in(32),
     });
-    const everyFixture = routes.summary.reached === placed.length && routes.routes.every((r) => r.clear);
+    const everyFixture = placed.length > 0 && routes.summary.reached === placed.length && routes.routes.every((r) => r.clear);
     const doorFindings = checks.doorClearance(ctx, { level });
 
     ctx.report("Room constraints read", {
