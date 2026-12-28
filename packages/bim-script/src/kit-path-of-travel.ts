@@ -173,7 +173,8 @@ export interface PathOfTravelResult {
   };
 }
 
-const len = (mmv: number): Measure => measure("length", Math.round(mmv * 10) / 10, "mm");
+const len = (mmv: number): Measure => measure("length", mmv, "mm");
+const displayedShift = (mmv: number): Measure => len(Math.round(mmv * 10) / 10);
 const pt = (p: Vec2): PlanPoint => ({ x: len(p.x), y: len(p.y) });
 
 function lengthMm(m: Measure | undefined, what: string): number {
@@ -257,7 +258,9 @@ function readBand(model: ModelState, spec: BandSpec, phaseStanding?: PhaseStandi
       const id = `keep-out:${i + 1}`;
       labels.set(id, k.label);
       const outline = k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`));
-      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: convexHull2D(outline) };
+      const hull = convexHull2D(outline);
+      if (hull.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline enclosing an area.`);
+      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: hull };
     });
     const labelOf = (id: string) => labels.get(id) ?? nameOf(model, id);
     const label = (id: string | null) => (id === null ? null : labelOf(id));
@@ -346,8 +349,8 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
         length: len(r.lengthMm),
         ...(within !== undefined ? { withinLimit: within } : {}),
         points: r.route.map(pt),
-        startMoved: len(r.startMovedMm),
-        targetMoved: len(r.targetMovedMm),
+        startMoved: displayedShift(r.startMovedMm),
+        targetMoved: displayedShift(r.targetMovedMm),
         minClearance: measure("length", r.minClearanceMm, "mm"),
         minClearanceIsLowerBound: r.minClearanceIsLowerBound,
         through: r.through.map((id) => doorName.get(id) ?? id),
@@ -545,7 +548,7 @@ export function measurePathOfTravel(ctx: ScriptContext, spec: MeasurePathOfTrave
       length: len(m.lengthMm),
       ...(limitMm !== undefined ? { withinLimit: m.lengthMm <= limitMm } : {}),
       points: route.map(pt),
-      minClearance: measure("length", m.minClearanceMm, "mm"),
+      minClearance: len(m.minClearanceMm),
       minClearanceIsLowerBound: m.minClearanceIsLowerBound,
       through: m.through.map((id) => doorName.get(id) ?? id),
       narrowest: m.narrowest ? { width: len(m.narrowest.widthMm), at: pt(m.narrowest.at), between: [label(m.narrowest.between[0]), label(m.narrowest.between[1])] } : null,

@@ -218,11 +218,24 @@ export function indexed(o: PlanObstacle): Indexed {
 /** Outlines by where they are, so asking what is near a point never reads them all. */
 export class Buckets {
   private readonly cells = new Map<number, Indexed[]>();
-  constructor(items: readonly Indexed[], private readonly size: number) {
-    for (const it of items) for (const k of this.keys(it.x0, it.y0, it.x1, it.y1)) {
-      const list = this.cells.get(k);
-      if (list) list.push(it); else this.cells.set(k, [it]);
+  private readonly broad: Indexed[] = [];
+  constructor(private readonly items: readonly Indexed[], private readonly size: number) {
+    for (const it of items) {
+      if (this.tooBroad(it.x0, it.y0, it.x1, it.y1)) {
+        this.broad.push(it);
+        continue;
+      }
+      for (const k of this.keys(it.x0, it.y0, it.x1, it.y1)) {
+        const list = this.cells.get(k);
+        if (list) list.push(it); else this.cells.set(k, [it]);
+      }
     }
+  }
+  // A supplied diagonal can span millions of empty cells. Scan the boxes directly
+  // for wide extents or coordinates where incrementing an index could stall.
+  private tooBroad(x0: number, y0: number, x1: number, y1: number): boolean {
+    return Math.max(Math.abs(x0), Math.abs(y0), Math.abs(x1), Math.abs(y1)) / this.size >= Number.MAX_SAFE_INTEGER ||
+      ((x1 - x0) / this.size + 2) * ((y1 - y0) / this.size + 2) > 100_000;
   }
   private *keys(x0: number, y0: number, x1: number, y1: number): Iterable<number> {
     const i0 = Math.floor(x0 / this.size), i1 = Math.floor(x1 / this.size), j0 = Math.floor(y0 / this.size), j1 = Math.floor(y1 / this.size);
@@ -230,11 +243,13 @@ export class Buckets {
   }
   /** Outlines whose box comes within `pad` of the box (x0, y0)-(x1, y1); each once. */
   near(x0: number, y0: number, x1: number, y1: number, pad: number): Indexed[] {
-    const seen = new Set<Indexed>(), out: Indexed[] = [];
+    const overlaps = (it: Indexed) => it.x1 >= x0 - pad && it.x0 <= x1 + pad && it.y1 >= y0 - pad && it.y0 <= y1 + pad;
+    if (this.tooBroad(x0 - pad, y0 - pad, x1 + pad, y1 + pad)) return this.items.filter(overlaps);
+    const seen = new Set<Indexed>(), out: Indexed[] = this.broad.filter(overlaps);
     for (const k of this.keys(x0 - pad, y0 - pad, x1 + pad, y1 + pad)) for (const it of this.cells.get(k) ?? []) {
       if (seen.has(it)) continue;
       seen.add(it);
-      if (it.x1 < x0 - pad || it.x0 > x1 + pad || it.y1 < y0 - pad || it.y0 > y1 + pad) continue;
+      if (!overlaps(it)) continue;
       out.push(it);
     }
     return out;
@@ -280,6 +295,8 @@ class Heap {
     return [topK, topV];
   }
 }
+
+interface DoorPasses { through: string[]; last: string | null }
 
 /**
  * The exact checks a route is held to, shared by the search and by a route a caller gives:
@@ -329,18 +346,22 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
     return out;
   };
   /** The exact check of one straight piece: the least margin over what each part needs, and where it is least. */
-  const check = (a: Vec2, b: Vec2) => {
+  const check = (a: Vec2, b: Vec2, journey?: DoorPasses) => {
     let margin = Infinity, d = Infinity, id: string | null = null;
     let nearest = Infinity;
-    const through: string[] = [];
     for (const part of parts(a, b)) {
       const c = clearanceOf(part.a, part.b);
       // The least distance and the least margin can occur on different sides of a throat.
       nearest = Math.min(nearest, c.d);
       if (c.d - part.need < margin) { margin = c.d - part.need; d = c.d; id = c.id; }
-      if (part.throat && through[through.length - 1] !== part.throat) through.push(part.throat);
+      // Joining two legs inside a throat is one pass. Leaving it resets the pass, even
+      // when the next doorway the traveller enters is the same one on the way back.
+      if (journey) {
+        if (part.throat && journey.last !== part.throat) journey.through.push(part.throat);
+        journey.last = part.throat;
+      }
     }
-    return { margin, d, id, through, nearest };
+    return { margin, d, id, nearest };
   };
   const passes = (a: Vec2, b: Vec2) => check(a, b).margin >= -1e-9;
   /** Every outline one straight piece comes closer to than the body allows, each with its least distance (0: the piece crosses it). */
@@ -356,16 +377,25 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
         worst.set(it.o.id, { d: Math.min(e, was?.d ?? Infinity), exact: exact || (was?.exact ?? false) });
       }
     }
+    // A body can be closest in a narrower part of the leg where its clearance
+    // actually suffices. Report the whole leg's distance for each known blocker.
+    if (worst.size) for (const it of index.near(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y), r)) {
+      const hit = worst.get(it.o.id);
+      if (hit) hit.d = Math.min(hit.d, segmentOutlineDistance(a, b, it.o.outline));
+    }
     return [...worst].map(([id, w]) => ({ id, ...w })).sort((p, q) => p.d - q.d || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
   };
   const readWidths = (route: readonly Vec2[]): PathOfTravelNarrowest | null => {
     let best: PathOfTravelNarrowest | null = null;
     const reach = 20_000;
+    let samples = 0;
     for (let k = 0; k + 1 < route.length; k++) {
       const a = route[k], b = route[k + 1];
       if (!a || !b) throw new Error("The route has a corner with no position.");
       const L = Math.hypot(b.x - a.x, b.y - a.y);
       if (L < 1e-6) continue;
+      samples += Math.ceil(L / sample);
+      if (!Number.isFinite(samples) || samples > 3_000_000) throw new Error("The route needs too many width readings. Use a shorter route or a wider sample spacing.");
       const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, left = { x: -u.y, y: u.x }, right = { x: u.y, y: -u.x };
       // Nearest outline boxes first, by distance from the piece's middle. A sample p is at
       // most |p - mid| closer to any box than the middle is, and a ray cannot hit an outline
@@ -379,6 +409,9 @@ function routeTools(items: readonly Indexed[], allThroats: readonly PathOfTravel
         const p = { x: a.x + u.x * s, y: a.y + u.y * s };
         // In a doorway the door's own width governs, and the route was held to its throat's width there.
         if (throats.some((t) => inside(p, t.outline))) continue;
+        // A supplied path may run inside a solid. The two faces bounding such a
+        // sample delimit material, not a width available for travel.
+        if (index.near(p.x, p.y, p.x, p.y, 0).some((it) => pointOutlineDistance(p, it.o.outline) === 0)) continue;
         let l = reach, rr = reach, lid: string | null = null, rid: string | null = null, lo = Infinity, ro = Infinity;
         const off = Math.abs(s - L / 2);
         for (const { it, order, gap } of near) {
@@ -581,18 +614,17 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
     }
     if (ahead) route.push(ahead);
     let length = 0, minClear = Infinity;
-    const through: string[] = [];
+    const journey: DoorPasses = { through: [], last: null };
     // Two relocated endpoints can share a single cell. Check that point too.
     for (let k = 0; k < Math.max(1, route.length - 1); k++) {
       const a = route[k];
       if (!a) break;
       const b = route[k + 1] ?? a;
-      const c = check(a, b);
+      const c = check(a, b, journey);
       if (c.margin < -1e-9) {
         return { origin: o.id, status: "not_checked", reason: "exact_check_refused",
           message: `A grid step passes ${fineLengthText(c.d, input.unitSystem)} from ${c.id ?? "an outline"}, closer than the body allows there.`, at: a };
       }
-      for (const t of c.through) if (through[through.length - 1] !== t) through.push(t);
       minClear = Math.min(minClear, c.nearest);
       length += Math.hypot(b.x - a.x, b.y - a.y);
     }
@@ -600,7 +632,7 @@ export function findPathsOfTravel(input: PathOfTravelInput): PathsOfTravel {
     const end = route[route.length - 1] ?? start;
     const targetMovedMm = Math.hypot(end.x - target.at.x, end.y - target.at.y);
     return { origin: o.id, status: "reached", target: target.id, route, startMovedMm, targetMovedMm, lengthMm: length,
-      minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through, narrowest: readWidths(route) };
+      minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through: journey.through, narrowest: readWidths(route) };
   });
   return { cellMm: cell, cells: N, routes, targetsBlocked };
 }
@@ -659,18 +691,18 @@ export function measureRouteOfTravel(input: RouteOfTravelInput): RouteOfTravel {
   const items = input.obstacles.filter((o) => o.outline.length >= 3).map(indexed);
   const { far, check, blockers, readWidths } = routeTools(items, input.throats ?? [], r, sample, 1000);
   let lengthMm = 0, minClear = Infinity;
-  const through: string[] = [], blockedBy: RouteOfTravelBlock[] = [];
+  const journey: DoorPasses = { through: [], last: null };
+  const blockedBy: RouteOfTravelBlock[] = [];
   for (let k = 0; k + 1 < route.length; k++) {
     const a = route[k], b = route[k + 1];
     if (!a || !b) throw new Error("The route has a corner with no position.");
-    const c = check(a, b);
-    for (const t of c.through) if (through[through.length - 1] !== t) through.push(t);
+    const c = check(a, b, journey);
     minClear = Math.min(minClear, c.nearest);
     lengthMm += Math.hypot(b.x - a.x, b.y - a.y);
     if (c.margin < -1e-9) for (const hit of blockers(a, b)) blockedBy.push({ leg: k, id: hit.id, distanceMm: hit.d, grade: hit.exact ? "exact" : "outer" });
   }
   const status = blockedBy.length === 0 ? "clear" : blockedBy.some((x) => x.grade === "exact") ? "blocked" : "not_checked";
-  return { status, lengthMm, blockedBy, minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through, narrowest: readWidths(route) };
+  return { status, lengthMm, blockedBy, minClearanceMm: Math.min(minClear, far), minClearanceIsLowerBound: minClear > far, through: journey.through, narrowest: readWidths(route) };
 }
 
 /**

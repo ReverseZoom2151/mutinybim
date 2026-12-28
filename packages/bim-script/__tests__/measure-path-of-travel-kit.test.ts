@@ -56,6 +56,24 @@ describe("building.measurePathOfTravel", () => {
     expect(again.measured).toEqual(again.found);
   }, 180_000);
 
+  it("returns the exact marked positions and distances even next to a keep-out edge", async () => {
+    const out = await run(empty(), defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        const queue = { label: "Queue", outline: [at(500, 0), at(700, 0), at(700, 300), at(500, 300)] };
+        ctx.report("marked", building.measurePathOfTravel(ctx, {
+          level, points: [at(0, -0.04), at(1000.04, -0.04)], width: mm(600), keepOut: [queue], limit: mm(1000),
+        }));
+      },
+    }));
+    const marked = report<MeasurePathOfTravelResult>(out, "marked");
+    expect(marked).toMatchObject({ status: "blocked", withinLimit: false });
+    expect(marked.points).toEqual([at(0, -0.04), at(1000.04, -0.04)]);
+    expect(marked.length).toEqual(mm(1000.04));
+    expect(measureIn(marked.blockedBy[0]!.distance, "mm")).toBeCloseTo(0.04, 8);
+  });
+
   it("names a keep-out zone it passes through, holds a route as not_checked while only a larger outline is in the way, and refuses bad input", async () => {
     const script = defineScript({
       kind: "layout", reads: { all: true }, parameters: {},
@@ -64,6 +82,8 @@ describe("building.measurePathOfTravel", () => {
         const points = [at(0, 0), at(4000, 0)];
         const queue = { label: "Queue", outline: [at(1800, -300), at(2200, -300), at(2200, 300), at(1800, 300)] };
         ctx.report("zone", building.measurePathOfTravel(ctx, { level, points, width: mm(800), keepOut: [queue] }));
+        const triangle = { label: "Triangle", outline: [at(500, -300), at(700, 0), at(500, 300)] };
+        ctx.report("triangle", building.measurePathOfTravel(ctx, { level, points, width: mm(800), keepOut: [triangle] }));
         // An L-shaped zone is kept clear as its hull, which can be larger than the zone.
         const ell = { label: "Ell", outline: [at(1800, 500), at(2600, 500), at(2600, 1300), at(2200, 1300), at(2200, 900), at(1800, 900)] };
         ctx.report("hull", building.measurePathOfTravel(ctx, { level, points: [at(0, 1250), at(4000, 1250)], width: mm(800), keepOut: [ell] }));
@@ -72,6 +92,7 @@ describe("building.measurePathOfTravel", () => {
     });
     const out = await run(empty(), script);
     expect(report<MeasurePathOfTravelResult>(out, "zone")).toMatchObject({ status: "blocked", blockedBy: [{ leg: 1, by: "Queue", distance: { value: 0 }, exact: true }] });
+    expect(report<MeasurePathOfTravelResult>(out, "triangle")).toMatchObject({ status: "blocked", blockedBy: [{ by: "Triangle", exact: true }] });
     expect(report<MeasurePathOfTravelResult>(out, "hull")).toMatchObject({ status: "not_checked", approximate: ["Ell"], blockedBy: [{ by: "Ell", exact: false }] });
     const open = report<MeasurePathOfTravelResult>(out, "open");
     expect(open).toMatchObject({ status: "clear", withinLimit: false, minClearanceIsLowerBound: true, through: [], narrowest: null });
@@ -85,6 +106,7 @@ describe("building.measurePathOfTravel", () => {
       },
     });
     await expect(run(empty(), bad({ points: [at(0, 0)] }))).rejects.toThrow("at least two plan points");
+    await expect(run(empty(), bad({ keepOut: [{ label: "Missing area", outline: [at(500, -300), at(500, 0), at(500, 300)] }] }))).rejects.toThrow(/Missing area.*area/);
     await expect(run(empty(), bad({ from: [at(0, 0)] }))).rejects.toThrow("from");
     await expect(run(empty(), bad({ level: "Nowhere" }))).rejects.toThrow('No level "Nowhere"');
 

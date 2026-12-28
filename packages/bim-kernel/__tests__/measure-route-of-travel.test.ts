@@ -53,6 +53,28 @@ describe("measureRouteOfTravel", () => {
     expect(through).toMatchObject({ status: "clear", through: ["D1"] });
   });
 
+  it("never reports the thickness of solid material as a clear aisle", () => {
+    const solid = box("SOLID", 0, -2000, 4000, 2000);
+    const m = measureRouteOfTravel({ obstacles: [solid], route: [p(-1500, 0), p(5500, 0)], widthMm: WIDTH });
+    expect(m.status).toBe("blocked");
+    expect(m.narrowest).toBeNull();
+  });
+
+  it("uses the whole leg to measure and order blockers, even when nearest inside a narrower throat", () => {
+    const door: PathOfTravelThroat = { id: "D1", outline: [p(1000, -500), p(1600, -500), p(1600, 500), p(1000, 500)], widthMm: 400 };
+    const obstacles = [box("corner", 1210, 200, 1250, 400), box("post", 200, 270, 250, 400)];
+    const m = measureRouteOfTravel({ obstacles, route: [p(0, 0), p(2400, 0)], widthMm: 800, throats: [door] });
+    expect(m.minClearanceMm).toBe(200);
+    expect(m.blockedBy.map((hit) => [hit.id, hit.distanceMm])).toEqual([["corner", 200], ["post", 270]]);
+  });
+
+  it("counts a throat once across adjoining legs, twice after leaving and returning", () => {
+    const door: PathOfTravelThroat = { id: "D1", outline: [p(900, 0), p(1100, 0), p(1100, 2000), p(900, 2000)], widthMm: 813 };
+    const route = [p(0, 700), p(1000, 700), p(2000, 700), p(2000, 800), p(0, 800)];
+    const measured = measureRouteOfTravel({ obstacles: [SOUTH, NORTH], route, widthMm: WIDTH, throats: [door] });
+    expect(measured.through).toEqual(["D1", "D1"]);
+  });
+
   it("gives a route the search found the same length, the same doors and the same narrowest reading", () => {
     const obstacles = [SOUTH, NORTH, CAB];
     const found = findPathsOfTravel({ obstacles, origins: [{ id: "west", at: p(500, 1000) }], targets: [{ id: "east", at: p(11500, 1000) }], widthMm: WIDTH }).routes[0];
@@ -63,6 +85,15 @@ describe("measureRouteOfTravel", () => {
     expect(m.minClearanceMm).toBe(found.minClearanceMm);
     expect(m.through).toEqual(found.through);
     expect(m.narrowest).toEqual(found.narrowest);
+  });
+
+  it("keeps broad diagonals and obstacles in the exact check, and bounds width sampling", () => {
+    const broad = box("large", 500_000, 500_000, 1_000_000, 1_000_000);
+    const obstacles = [broad, box("small", 25, 25, 35, 35)];
+    const route = [p(0, 0), p(650_000, 650_000), p(650_000, 651_000)];
+    expect(measureRouteOfTravel({ obstacles, route, widthMm: WIDTH, sampleMm: 10000 }).blockedBy.map((b) => [b.leg, b.id]))
+      .toEqual([[0, "large"], [0, "small"], [1, "large"]]);
+    expect(() => measureRouteOfTravel({ obstacles, route, widthMm: WIDTH, sampleMm: 0.01 })).toThrow("too many width readings");
   });
 
   it("refuses a route of fewer than two points, a point that is not a position, and a width of zero", () => {
