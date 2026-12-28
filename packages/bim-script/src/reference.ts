@@ -11145,6 +11145,31 @@ export interface UnderlayControlReview {
     readonly residualMm?: number;
   }[];
 }
+/** A change from the exemplar that a script must allow before a copy counts. Moving a mark always counts. */
+export type VectorMarkTransform = "quarter_turn" | "uniform_scale" | "mirror";
+export interface VectorMarkReviewSpec {
+  readonly underlayId: string;
+  /** Indexes into the PDF underlay's vectors.segments, 2 to 16, joined end to end on one layer, in any order. */
+  readonly exemplar: readonly number[];
+  readonly candidate: readonly number[];
+  /** Transforms that still count as a match. Default none. */
+  readonly allow?: readonly VectorMarkTransform[];
+}
+export interface VectorMarkFit {
+  readonly transform: "exact" | VectorMarkTransform | "combined";
+  readonly transforms: readonly VectorMarkTransform[];
+  /** Counterclockwise on the page (PDF y is up); 0 when mirrored. */
+  readonly turnDeg: 0 | 90 | 180 | 270;
+  readonly mirrorAxisDeg?: 0 | 45 | 90 | 135;
+  /** Candidate size over exemplar size, 0.5 to 2. */
+  readonly scale: number;
+  readonly corners: number;
+  readonly closed: boolean;
+}
+/** unavailable (raster, no stored vectors, a bad pick) never means "no match". */
+export type VectorMarkReview =
+  | ({ readonly status: "match" | "needs_opt_in"; readonly reason: string } & VectorMarkFit)
+  | { readonly status: "no_match" | "unavailable"; readonly reason: string };
 export interface ReadDrawingScheduleSpec {
   /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
   readonly edges: readonly number[];

@@ -1862,6 +1862,7 @@ describe("createShowcaseDemoModel", () => {
       "G-950",
       "G-955",
       "G-957",
+      "G-958",
       "G-962",
       "G-963",
       "G-965",
@@ -2691,6 +2692,12 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("IFC GLOBALID");
         expect(text).toContain("Hidden by GlobalId");
+      } else if (sh.number === "G-958") {
+        // One small plan of the linked marks page beside the table of what the read says about each mark, and the note.
+        expect(scene.primitives.length).toBeGreaterThan(40);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("IS EACH MARK A COPY OF MARK A?");
+        expect(text).toContain("needs opt in");
       } else if (sh.number === "P-115") {
         // One small plan of the linked staff-room sheet beside the table of what the read returns, and the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
