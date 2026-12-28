@@ -3,8 +3,11 @@ import {
   CAD_UNIT_MM,
   isCalibrated,
   isLiveElement,
+  parseLengthText,
   resolveUnderlayFrame,
+  stockSizeText,
   underlayPointToModel3d,
+  unitSystemOf,
   type CadUnit,
   type DrawingUnderlay,
   type ModelState,
@@ -129,9 +132,23 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function unitOf(mmPerUnit: number): string {
+function unitOf(mmPerUnit: number, model: ModelState): string {
   const named = CAD_UNITS.find((u) => Math.abs(CAD_UNIT_MM[u] - mmPerUnit) <= 1e-9 * CAD_UNIT_MM[u]);
-  return named ?? `${mmPerUnit} mm per unit`;
+  if (named) return named;
+
+  // A custom calibration can be finer than a displayed length. Quote it over
+  // a block of drawing units until it round-trips at the same tolerance.
+  const units = unitSystemOf(model);
+  let span = mmPerUnit;
+  let power = 0;
+  while (span < 1e6) {
+    const shown = parseLengthText(stockSizeText(span, units), units);
+    if (shown !== null && Math.abs(shown - span) <= 1e-9 * span) break;
+    span *= 1000;
+    power += 3;
+  }
+  const count = power > 15 ? `10^${power}` : String(10 ** power);
+  return `${stockSizeText(span, units)} per ${power === 0 ? "drawing unit" : count + " drawing units"}`;
 }
 
 interface Drawing {
@@ -148,10 +165,10 @@ function readDrawing(model: ModelState, underlayId: string, unit: CadUnit): Draw
   }
   if (el.source.format !== "dwg" && el.source.format !== "dxf") throw new Error(`${underlayId} is not a linked DWG or DXF. Only CAD lines carry heights.`);
   if (!el.vectors) throw new Error(`${underlayId} has no stored linework. Reload it from its file.`);
-  if (!isCalibrated(el) || el.calibration.method !== "cad_units") {
+  if (!isCalibrated(el) || !finite(el.calibration.mmPerUnit) || el.calibration.method !== "cad_units") {
     throw new Error(`${underlayId} is not scaled by its CAD units, so its heights have no unit. Link it with the drawing's unit.`);
   }
-  const linked = unitOf(el.calibration.mmPerUnit);
+  const linked = unitOf(el.calibration.mmPerUnit, model);
   if (linked !== unit) throw new Error(`${underlayId} is linked in ${linked}, not ${unit} as stated. Check the drawing's unit.`);
   if (el.vectors.cadUnit !== undefined && el.vectors.cadUnit !== unit) {
     throw new Error(`${underlayId}'s file header says ${el.vectors.cadUnit}, not ${unit} as stated. Check the drawing's unit.`);
@@ -225,12 +242,17 @@ function reviewLine(
     state: "read",
     reversed: !forward,
     endsMm: [{ x: round(ps.x), y: round(ps.y) }, { x: round(pe.x), y: round(pe.y) }],
-    invertsMm: [round(inverts[0]), round(inverts[1])],
+    invertsMm: inverts,
     slope: roundSlope((inverts[1] - inverts[0]) / lengthMm),
     planShiftMm: [round(plan(ps, start)), round(plan(pe, end))],
     invertShiftMm: [round(inverts[0] - saved.invertsMm[0]), round(inverts[1] - saved.invertsMm[1])],
     endCoverMm: [cover(ps, inverts[0]), cover(pe, inverts[1])],
   };
+}
+
+/** Round the two elevations for display only. The change uses the surveyed elevations. */
+function reportedLine(line: CadRevisionLine): CadRevisionLine {
+  return line.state === "read" ? { ...line, invertsMm: [round(line.invertsMm[0]), round(line.invertsMm[1])] } : line;
 }
 
 /**
@@ -303,8 +325,8 @@ export function reviewCadUtilityRevision(model: ModelState, input: unknown): Cad
         slope: roundSlope((last.invertElevationMm - first.invertElevationMm) / lengthMm),
         endCoverMm: [first.coverMm === null ? null : round(first.coverMm), last.coverMm === null ? null : round(last.coverMm)],
       },
-      before: was,
-      after: now,
+      before: reportedLine(was),
+      after: reportedLine(now),
       revisionInvertShiftMm: was.state === "read" && now.state === "read"
         ? [round(now.invertsMm[0] - was.invertsMm[0]), round(now.invertsMm[1] - was.invertsMm[1])]
         : null,

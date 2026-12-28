@@ -147,6 +147,27 @@ describe("civil.cad_utility_revision", () => {
     expect(() => review(m, bindings)).toThrow("rev-b's file header says ft, not m as stated");
   });
 
+  it.each([
+    ["metric", 12.7, "12.7 mm per drawing unit"],
+    ["imperial", 12.7, '0.5" per drawing unit'],
+    ["metric", 0.0000000125, "0.0125 mm per 1000000 drawing units"],
+    ["imperial", 0.0000000127, '0.0005" per 1000000 drawing units'],
+  ] as const)("shows the %s calibration of %s without rounding it to zero", (unitSystem, mmPerUnit, shown) => {
+    const a = drawing("rev-a", { A: [SURVEYED] });
+    const m = model({ ...a, calibration: { ...a.calibration, mmPerUnit } }, drawing("rev-b", { A: [RESHOT] }), pipe("san-1"));
+    const configured = { ...m, settings: { ...m.settings, unitSystem } };
+    expect(() => review(configured, [{ segmentId: "san-1", layer: "A", z: "invert" }])).toThrow(shown);
+  });
+
+  it("rounds the change once after subtracting the original invert heights", () => {
+    const a: Line = [0, 0, -0.15004, 10, 0, -0.25004];
+    const b: Line = [10, 0, -0.25006, 0, 0, -0.15006];
+    const m = model(drawing("rev-a", { A: [a] }), drawing("rev-b", { A: [b] }), pipe("san-1"));
+    const row = readRow(review(m, [{ segmentId: "san-1", layer: "A", z: "invert" }]).rows[0]);
+    expect(readLine(row.after).invertsMm).toEqual([-150.1, -250.1]);
+    expect(row.revisionInvertShiftMm).toEqual([0, 0]);
+  });
+
   it("refuses the same drawing twice, a layer bound to two pipes, and a drawing that isn't flat", () => {
     const tilted = drawing("rev-b", { A: [RESHOT] }, {}, {
       placement: { kind: "plane", origin: { x: 0, y: 0, z: 0 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 } },
