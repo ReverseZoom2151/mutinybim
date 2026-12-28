@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementValues } from "../store";
+import { elementValues, isLiveElement } from "../store";
 import type { BimElement } from "../types";
 import { installStatusOn, readInstallRecord } from "./install-status";
 import { constructionStages, stageMembersOf } from "./members";
@@ -14,7 +14,8 @@ import { datesOf, isPlannedDate, stateAt } from "./stage-dates";
  * Only elements with something to say are classed: an element in a
  * construction stage, or one with an installed record. Every other element
  * keeps its own look. A record that can't be read is its own class, never
- * shown as not started.
+ * shown as not started. A deleted element (a tombstone) is never classed,
+ * whatever record it kept.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -71,7 +72,7 @@ export function installStatusFilter(elements: Elements, on: string): InstallStat
     const dates = datesOf(stage);
     const complete = dates !== null && stateAt(dates.start, dates.finish, on) === "complete";
     for (const id of members.byStage.get(String(stage.id)) ?? []) {
-      if (!elements[id]) continue;
+      if (!isLiveElement(elements[id])) continue;
       staged.add(id);
       if (complete) due.add(id);
     }
@@ -79,6 +80,7 @@ export function installStatusFilter(elements: Elements, on: string): InstallStat
   const byClass = new Map<InstallFilterClass, string[]>(INSTALL_FILTER_CLASSES.map((c) => [c, []]));
   const problems: { elementId: string; message: string }[] = [];
   for (const el of elementValues(elements)) {
+    if (!isLiveElement(el)) continue;
     const id = String(el.id);
     const hasRecord = "installStatus" in el && el.installStatus !== undefined;
     if (!hasRecord && !staged.has(id)) continue;

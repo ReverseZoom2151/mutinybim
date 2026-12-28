@@ -63,6 +63,17 @@ describe("#2291 installed-status view filter", () => {
     expect(f.problems).toEqual([{ elementId: "W-12", message: "its installed day is not a date" }]);
   });
 
+  it("leaves out a deleted element (a tombstone), even one with the same installed record as a live one", () => {
+    let m = planned();
+    m = commit(m, set(["W-11", "W-12"], { status: "installed", on: "2027-01-10" }));
+    // A tombstone keeps its last record. W-12 was installed; W-13, staged with no install, would be late by the 29th.
+    const tomb = (id: string) => ({ ...m.elements[id]!, deleted: true }) as BimElement;
+    const elements = { ...m.elements, "W-12": tomb("W-12"), "W-13": tomb("W-13") };
+    const f = installStatusFilter(elements, "2027-01-29");
+    expect(classes(f)).toEqual({ inspected: [], installed: ["W-11"], late: ["D-12"], not_started: ["W-14", "W-15"], unreadable: [] });
+    expect(f.classed).toBe(4);
+  });
+
   it("follows an edit and its undo, and refuses a day that isn't a date", () => {
     const m = planned();
     const after = commit(m, set(["W-13"], { status: "installed", on: "2027-01-20" }));
