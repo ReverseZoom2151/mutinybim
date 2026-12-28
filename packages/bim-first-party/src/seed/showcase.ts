@@ -79,6 +79,7 @@ import { gasPressurePair, partInventoryOf, requiredFixturesOf, densityLoads, noT
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { showcaseBillOfMaterials } from "./showcase-bill-of-materials";
 import { showcaseSubmittalCoverageRecords, showcaseSubmittalCoverageSheet } from "./showcase-submittal-coverage";
+import { showcaseSubmittalLinesSheet } from "./showcase-submittal-lines";
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
 import { showcaseAssetRegister } from "./showcase-asset-register";
 import { showcaseInspectionChecklist } from "./showcase-inspection-checklist";
@@ -8616,6 +8617,8 @@ function buildShowcase(modelId: string): ModelState {
   // M-154: which data hall mechanical equipment has a submittal (#2303), beside SUB-26-01.
   m = runCmds(m, showcaseSubmittalCoverageRecords());
   m = runCmds(m, showcaseSubmittalCoverageSheet(m));
+  // M-156: SUB-26-01's bill lines against the selection and the catalog ratings (#2346).
+  m = runCmds(m, showcaseSubmittalLinesSheet(m));
   // E-154 (#2285): the long-lead types against the 4D stage that needs them, with order-by dates.
   m = runCmds(m, showcaseLongLeadTimeline(m));
 

@@ -322,6 +322,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect((report["Submittal coverage"] as { notInDesign: string[] }).notInDesign).toEqual([expect.stringMatching(/^Duct heater DH-1 names .*, which the model doesn't have$/)]);
   }, 120_000);
 
+  // #2346: one submittal's lines against the selected parts and the catalog ratings; the cover's disagreement is listed.
+  it("supplier-submittal reads each line against the selection and its rating at the design condition", async () => {
+    const result = await run("supplier-submittal");
+    expect(ofKind(result.model, "submittal")).toHaveLength(1);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Submittal lines"]).toMatchObject({ lines: 3, matchesSelection: 2, notInSelection: 1, selectionNotInBill: 0, meets: 1, outsideTestedRange: 1, notChecked: 1, coverDisagrees: 1 });
+    expect((report.Lines as { line: string; selection: string; rating: string }[]).map((l) => [l.line, l.selection, l.rating])).toEqual([
+      ["1", "matches_selection", "meets"], ["2", "matches_selection", "outside_tested_range"], ["3", "not_in_selection", "not_checked"],
+    ]);
+    expect(report["Cover and bill disagree"]).toEqual(["Line 2: cover says ahu-standard, bill says ahu-compact"]);
+  }, 120_000);
+
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
   it("pipe-grade-chain previews the inverts, then the grade it applies matches the preview", async () => {
     const result = await run("pipe-grade-chain");

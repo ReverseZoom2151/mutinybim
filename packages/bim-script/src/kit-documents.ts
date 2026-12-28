@@ -6,7 +6,7 @@ import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
-import { submittalCoverage, type SubmittalCoverage, type SubmittalCoverageScope } from "@permitzip/bim-kernel";
+import { submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
@@ -2445,6 +2445,8 @@ function basisCommand(b: SubmittalBasisSpec): Record<string, string[]> {
 }
 const COVERAGE_OPTIONS = knownOptionKeys<{ readonly scope: SubmittalCoverageScope }>({ scope: true });
 const COVERAGE_SCOPE_OPTIONS = knownOptionKeys<SubmittalCoverageScope>({ typeIds: true, elementIds: true, categories: true, classes: true, requirementRefs: true });
+const LINE_REVIEW_OPTIONS = knownOptionKeys<SubmittalLineReviewInput>({ submittalId: true, lines: true, cover: true, selection: true, catalog: true, condition: true });
+const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>({ id: true, label: true, partIds: true, typeId: true, variantId: true, quantity: true, need: true });
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
@@ -4938,6 +4940,34 @@ export const documents = {
     return onCompleteWorking(ctx, helper, (model) => {
       try {
         return submittalCoverage(model.elements, spec.scope);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  },
+  /**
+   * One supplier submittal's bill lines against the selected parts and types, and each line's stated catalog variant
+   * against its design need (#2346). Each line names model parts, a type or both, the catalog variant the author says
+   * it is (never inferred), a quantity and an optional need (`{ metric, atLeast, atMost }`). The selection defaults to
+   * what the submittal record is offered for. Per line: `matches_selection` or `not_in_selection`, and the rating at
+   * the design `condition` from the pinned `catalog`: `meets`, `does_not_meet`, `outside_tested_range`, `no_rating`
+   * or `not_checked`. Selected parts and types no line names are listed as `selection_not_in_bill`, and a cover that
+   * disagrees with the bill is listed with both values and no winner. Reads only; it never sets a review state or
+   * approves the submittal. Needs `reads: { all: true }`.
+   */
+  submittalLineReview(ctx: ScriptContext, spec: SubmittalLineReviewInput): SubmittalLineReview {
+    const helper = "documents.submittalLineReview";
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ScriptRunError(`${helper} takes an options object.`);
+    assertKnownOptions(spec, LINE_REVIEW_OPTIONS, helper);
+    if (!Array.isArray(spec.lines)) throw new ScriptRunError(`${helper} takes lines: [{ id, partIds, typeId, variantId, quantity, need }].`);
+    for (const line of spec.lines) {
+      if (typeof line !== "object" || line === null || Array.isArray(line)) throw new ScriptRunError(`${helper}: each line is an object.`);
+      assertKnownOptions(line, LINE_OPTIONS, `${helper} line`);
+    }
+    const input = structuredClone(spec);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return submittalLineReview(model.elements, input);
       } catch (error) {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }
