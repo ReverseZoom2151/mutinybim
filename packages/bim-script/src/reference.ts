@@ -7851,6 +7851,8 @@ export interface ViewChanges {
   symbolScale?: number;
   hide?: string[];
   hideElements?: readonly string[];
+  /** Replaces the element ids drawn halftone (greyed) in this view only; [] puts them back in ink. A hidden element stays hidden. */
+  halftoneElements?: readonly string[];
   showClearanceLabels?: boolean;
   hideDeviceMarks?: boolean;
   /** Drafting categories hidden on this view. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); enlarged-plan callouts stay until callouts is listed. */
@@ -11379,7 +11381,7 @@ export interface ViewSettingsReport {
   };
   readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null; readonly surfaceColors: "material" | "gray"; readonly cutFill: "solid" | "material"; readonly embeddedBeyond: boolean;
   readonly offsetStackedRuns: boolean; readonly stackedRunSpacingMm: number; readonly stackedRunCallout: boolean;
-  readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
+  readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[]; readonly halftoneElementIds: readonly string[];
   readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
 }
 export interface StandardNoteSetSummary {

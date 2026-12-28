@@ -1786,6 +1786,12 @@ export interface ViewChanges {
   readonly hide?: ViewProps["hiddenCategories"];
   /** Replaces the individual element ids hidden in this view (`[]` shows all). A level's id hides its line and head in a section or elevation. */
   readonly hideElements?: readonly string[];
+  /**
+   * Replaces the individual element ids drawn halftone (greyed) in this view only (`[]` puts them back in ink), whatever
+   * their category or discipline says, in the view and where it prints; a hidden element stays hidden. Install sheets
+   * grey what earlier steps put in this way.
+   */
+  readonly halftoneElements?: readonly string[];
   /** Plans: draw text labels inside clearance zones (dashed outlines always draw). */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
@@ -1826,7 +1832,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2979,6 +2985,8 @@ export interface ViewSettingsReport {
   readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
+  /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
+  readonly halftoneElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
 }
 
@@ -4178,6 +4186,7 @@ export const documents = {
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
+        ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
@@ -4388,6 +4397,7 @@ export const documents = {
         stackedRunCallout: props.stackedRunCallout === true,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
+        halftoneElementIds: props.halftoneElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
       };
     });
