@@ -1617,6 +1617,23 @@ describe("createShowcaseDemoModel", () => {
     expect(noteText).not.toContain("Both schedules");
   });
 
+  it("places A-1263's wall opening from the DXF line on A-OPENING and refuses the wall face and the arc", () => {
+    const opening = model.elements["a1263-opening"];
+    if (opening?.kind !== "opening") throw new Error("Missing A-1263 opening");
+    // 1100 mm wide and centred 2950 mm along: the A-OPENING line from 2400 to 3500 mm, not a typed size.
+    expect(opening).toMatchObject({ openingType: "opening", hostId: "a1263-wall", mark: "OP-1", offset: 2950, width: 1100, height: 1100 });
+    expect(opening.values).toMatchObject({ "coordination.cad_opening_underlay": "a1263-arch-dxf", "coordination.cad_opening_layer": "A-OPENING",
+      "coordination.cad_opening_line": "2400,0 3500,0" });
+    expect(model.elements["a1263-not-placed"]).toBeUndefined();
+    const sheet = active.find((el) => el.kind === "sheet" && el.number === "A-1263");
+    if (!sheet) throw new Error("Missing A-1263");
+    const svg = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("Placed: OP-1, 1100 mm wide");
+    expect(svg).toContain("which is not one of the named opening layers");
+    expect(svg).toContain("as an arc or polyline does");
+    expect(sheetProof(model, sheet.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+  });
+
   it("renders all expected sheets cleanly with resolved callouts and passing normal + egress photometrics", () => {
     const sheets = active.filter((el): el is Extract<typeof el, { kind: "sheet" }> => el.kind === "sheet");
     const doorHoleSheet = "A-1098";
@@ -1671,6 +1688,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1165",
       "A-1170",
       "A-1260",
+      "A-1263",
       "A-151",
       "A-201",
       "A-202",
@@ -3060,6 +3078,10 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["3 FINDINGS", "2 CHANGED", "NO FINDINGS", "1 CHANGED"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g947-risk-changes")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "A-1263") {
+        // A small plan of one wall over the linked DXF, and one note (the A-1263 test above checks the opening).
+        expect(scene.primitives.length).toBeGreaterThan(40);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);

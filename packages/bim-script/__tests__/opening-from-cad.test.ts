@@ -1,0 +1,146 @@
+/** @jest-environment node */
+// SPDX-License-Identifier: Apache-2.0
+import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, OPENING_SILL_KEY, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { building, defineScript, documents, runScript, searchReference, sliceModel, units } from "../src";
+import type { OpeningFromCadSpec } from "../src/underlay-opening";
+import openingFromCadExample from "../examples/opening-from-cad";
+
+const PIN = `sha256:${"9".repeat(64)}`;
+const LEVEL = "L2";
+
+function apply(model: ModelState, command: Command): ModelState {
+  const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+  if (!result.ok) throw new Error(result.error.message);
+  return result.model;
+}
+
+function base(): ModelState {
+  return apply({ modelId: "cad-opening-test", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS },
+    { type: "create_level", levelId: LEVEL, name: "Level 2", elevationMm: 3600 });
+}
+
+type Line = { x1: number; y1: number; x2: number; y2: number; layer: string };
+interface Case {
+  readonly unit?: "mm" | "in";
+  readonly rotationDeg?: number;
+  readonly wallFrom?: { x: number; y: number };
+  readonly wallTo?: { x: number; y: number };
+  readonly segments: readonly Line[];
+  readonly ask: Omit<OpeningFromCadSpec, "underlay" | "wall" | "height" | "sill"> & { height?: number; sill?: number };
+}
+
+async function run(c: Case) {
+  const script = defineScript({
+    kind: "layout", reads: { levels: true, kinds: ["wall", "opening", "drawing_underlay"] }, parameters: {},
+    run(ctx) {
+      const unit = c.unit ?? "mm";
+      const drawing = documents.linkCad(ctx, {
+        id: "arch-plan", name: "A-201.dxf", format: "dxf", host: { kind: "level", level: LEVEL }, cadUnit: unit,
+        modelAt: { x: units.mm(10_000), y: units.mm(20_000) }, ...(c.rotationDeg !== undefined ? { rotationDeg: c.rotationDeg } : {}),
+        vectors: { unit, layers: [{ name: "A-WALL" }, { name: "A-OPENING" }], segments: c.segments },
+      });
+      const from = c.wallFrom ?? { x: 10_000, y: 20_000 }, to = c.wallTo ?? { x: 16_000, y: 20_000 };
+      const wall = building.wall(ctx, { level: LEVEL, from: { x: units.mm(from.x), y: units.mm(from.y) }, to: { x: units.mm(to.x), y: units.mm(to.y) },
+        height: units.mm(3000), thickness: units.mm(200) });
+      const { height = 1100, sill = 300, ...rest } = c.ask;
+      ctx.report("result", documents.openingFromCad(ctx, { underlay: drawing, wall, height: units.mm(height), sill: units.mm(sill), ...rest }));
+    },
+  });
+  const initial = base();
+  const out = await runScript(script, { slice: sliceModel(initial, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN });
+  if (out.kind !== "edits") throw new Error("expected an edit preview");
+  const result = out.report?.[0]?.value as { status: string; reason?: string; openingId?: string; wall?: string; along?: unknown; width?: unknown };
+  return { result, model: out.batches.reduce(apply, initial) };
+}
+
+const wallFaces: Line[] = [{ x1: 0, y1: -100, x2: 6000, y2: -100, layer: "A-WALL" }, { x1: 0, y1: 100, x2: 6000, y2: 100, layer: "A-WALL" }];
+const openingLine: Line = { x1: 2400, y1: 0, x2: 3500, y2: 0, layer: "A-OPENING" };
+const ask = { line: { from: { x: 3500, y: 0 }, to: { x: 2400, y: 0 } }, openingLayers: ["a-opening"], id: "op-1" };
+
+describe("documents.openingFromCad", () => {
+  it("stages one unfilled opening centred on the line, with the line's width and the given height and sill", async () => {
+    const { result, model } = await run({ segments: [...wallFaces, openingLine], ask });
+    expect(result).toMatchObject({ status: "staged", openingId: "op-1", layer: "A-OPENING" });
+    const opening = model.elements["op-1"];
+    if (opening?.kind !== "opening") throw new Error("expected a native opening");
+    expect(model.elements[opening.hostId]?.kind).toBe("wall");
+    expect(opening).toMatchObject({ openingType: "opening", hostId: result.wall, offset: 2950, width: 1100, height: 1100 });
+    expect(opening.values).toMatchObject({ [OPENING_SILL_KEY]: 300, "coordination.cad_opening_underlay": "arch-plan",
+      "coordination.cad_opening_layer": "A-OPENING", "coordination.cad_opening_line": "2400,0 3500,0" });
+  });
+
+  it("honours the drawing's units and its rotation on the level", async () => {
+    // Inches, turned 90 degrees: the drawing's x axis runs up the model's y axis.
+    const inch = (n: number) => n / 25.4;
+    const { result, model } = await run({ unit: "in", rotationDeg: 90, wallFrom: { x: 10_000, y: 20_000 }, wallTo: { x: 10_000, y: 26_000 },
+      segments: [{ x1: inch(2400), y1: 0, x2: inch(3500), y2: 0, layer: "A-OPENING" }],
+      ask: { ...ask, line: { from: { x: inch(2400), y: 0 }, to: { x: inch(3500), y: 0 } } } });
+    expect(result.status).toBe("staged");
+    const opening = model.elements["op-1"];
+    if (opening?.kind !== "opening") throw new Error("expected a native opening");
+    expect(opening.offset).toBeCloseTo(2950, 3);
+    expect(opening.width).toBeCloseTo(1100, 3);
+  });
+
+  it("refuses a line off the wall, on another layer, part of an arc, or not in the drawing, and places nothing", async () => {
+    const off = await run({ wallFrom: { x: 10_000, y: 20_040 }, wallTo: { x: 16_000, y: 20_040 }, segments: [openingLine], ask });
+    expect(off.result).toEqual({ status: "not_placed", reason: expect.stringContaining("40 mm off the line of wall") });
+    expect(off.model.elements["op-1"]).toBeUndefined();
+
+    const face = await run({ segments: [...wallFaces, openingLine], ask: { ...ask, line: { from: { x: 0, y: 100 }, to: { x: 6000, y: 100 } } } });
+    expect(face.result).toEqual({ status: "not_placed", reason: expect.stringContaining("layer A-WALL, which is not one of the named opening layers") });
+
+    const chained = await run({ segments: [openingLine, { x1: 3500, y1: 0, x2: 3700, y2: 150, layer: "A-OPENING" }], ask });
+    expect(chained.result).toEqual({ status: "not_placed", reason: expect.stringContaining("arc or polyline") });
+
+    const missing = await run({ segments: [openingLine], ask: { ...ask, line: { from: { x: 2400, y: 0 }, to: { x: 3400, y: 0 } } } });
+    expect(missing.result).toEqual({ status: "not_placed", reason: expect.stringContaining("no stored line with those two ends") });
+
+    const tall = await run({ segments: [openingLine], ask: { ...ask, height: 2800 } });
+    expect(tall.result).toEqual({ status: "not_placed", reason: expect.stringContaining("would be above wall") });
+    for (const r of [face, chained, missing, tall]) expect(r.model.elements["op-1"]).toBeUndefined();
+  });
+
+  it("refuses an empty opening layer list as misuse", async () => {
+    await expect(run({ segments: [openingLine], ask: { ...ask, openingLayers: [" "] } })).rejects.toThrow(/Name at least one opening layer/);
+  });
+
+  it("runs the worked example: one opening staged, the wall face and arc refused", async () => {
+    const initial = base();
+    const out = await runScript(openingFromCadExample, { slice: sliceModel(initial, openingFromCadExample.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN });
+    if (out.kind !== "edits") throw new Error("expected an edit preview");
+    const model = out.batches.reduce(apply, initial);
+    expect(model.elements["dxf-opening-example"]).toMatchObject({ kind: "opening", openingType: "opening", width: 1100, offset: 2950, mark: "OP-1" });
+    const refused = out.report?.find((r) => r.label === "Refused, nothing placed")?.value as Record<string, { status: string }>;
+    expect(refused.wallFace?.status).toBe("not_placed");
+    expect(refused.arc?.status).toBe("not_placed");
+  });
+
+  it("a later drawing revision that moves the line flags the opening it placed", async () => {
+    const { model: placed } = await run({ segments: [...wallFaces, openingLine], ask });
+    const step = async (model: ModelState, body: Parameters<typeof defineScript>[0]["run"]) => {
+      const script = defineScript({ kind: "layout", reads: { levels: true, kinds: ["wall", "opening", "drawing_underlay"] }, parameters: {}, run: body });
+      const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN });
+      if (out.kind !== "edits") throw new Error("expected an edit preview");
+      return { model: out.batches.reduce(apply, model), report: out.report };
+    };
+    // Revision 2 moves the A-OPENING line 200 mm east; the wall faces are unchanged.
+    const { model: revised } = await step(placed, (ctx) => {
+      documents.linkCad(ctx, {
+        id: "arch-plan-r2", name: "A-201-r2.dxf", format: "dxf", host: { kind: "level", level: LEVEL }, cadUnit: "mm",
+        modelAt: { x: units.mm(10_000), y: units.mm(20_000) },
+        vectors: { unit: "mm", layers: [{ name: "A-WALL" }, { name: "A-OPENING" }], segments: [...wallFaces, { ...openingLine, x1: 2600, x2: 3700 }] },
+      });
+    });
+    const { report } = await step(revised, (ctx) => {
+      ctx.report("impacts", documents.reviewUnderlayOpeningImpacts(ctx, "arch-plan", "arch-plan-r2", { openingIds: ["op-1"], grid: units.mm(1) }));
+    });
+    const impacts = report?.[0]?.value as { affected: readonly { openingId: string }[] };
+    expect(impacts.affected.map((a) => a.openingId)).toEqual(["op-1"]);
+  });
+
+  it("is found when someone looks for an opening from a DXF line", () => {
+    expect(searchReference("place a wall opening from a dxf line", 5).map((hit) => hit.name)).toContain("documents.openingFromCad");
+  });
+});

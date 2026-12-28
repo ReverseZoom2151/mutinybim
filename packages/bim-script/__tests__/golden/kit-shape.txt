@@ -593,6 +593,7 @@ documents.metricsPackage :: metricsPackage(ctx: ScriptContext, spec: MetricsPack
 documents.moveTag :: moveTag(ctx: ScriptContext, tagId: string, at: { x: Measure; y: Measure }, opts?: { leader?: boolean; perpendicular?: boolean }): void
 documents.moveViewport :: moveViewport(ctx: ScriptContext, viewportId: string, to: SheetPoint | { by: { x: Measure; y: Measure } }): { x: number; y: number }
 documents.oneLine :: oneLine(ctx: ScriptContext, spec: { name: string; diagram: { demolition?: boolean; title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | ({ name: string; live: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints)): string
+documents.openingFromCad :: openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult
 documents.packSheet :: packSheet(ctx: ScriptContext, sheet: string, spec?: { mode?: "pack" | "grid"; columns?: number; fitScales?: boolean; minScale?: number; order?: readonly string[]; gap?: Measure }): { moved: number }
 documents.pageRevisionSet :: pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet
 documents.pcfLinework :: pcfLinework(ctx: ScriptContext, spec: PcfLineworkSpec): PcfLineworkRead

@@ -11055,6 +11055,18 @@ export interface UnderlayControlReview {
     readonly residualMm?: number;
   }[];
 }
+/** One line of a linked DXF or DWG, given by its two ends in drawing units, placed as an unfilled wall opening. */
+export interface OpeningFromCadSpec {
+  readonly underlay: string;
+  readonly line: { readonly from: { readonly x: number; readonly y: number }; readonly to: { readonly x: number; readonly y: number } };
+  readonly wall: string;
+  readonly openingLayers: readonly string[];
+  readonly height: Measure; readonly sill: Measure;
+  readonly tolerance?: Measure; readonly id?: string; readonly mark?: string;
+}
+export type OpeningFromCadResult =
+  | { readonly status: "staged"; readonly openingId: string; readonly wall: string; readonly layer: string; readonly along: Measure; readonly width: Measure }
+  | { readonly status: "not_placed"; readonly reason: string };
 export interface ReadDrawingScheduleSpec {
   /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
   readonly edges: readonly number[];

@@ -5097,6 +5097,13 @@ export default defineScript({
     topics: ["underlay", "revision compare", "opening", "drawing changes"],
   },
   {
+    name: "documents.openingFromCad",
+    summary: "Places one unfilled opening in a wall from one line of a linked DXF or DWG. Give the line by its two ends in drawing units, exactly as the drawing has them, and name the opening layers: the line must be a stored line on one of them, not part of an arc or polyline (a layer name alone never makes an opening). Both ends, mapped through the drawing's saved scale and placement, must lie on the wall's centreline within tolerance (default 5 mm). The line gives the width and centre; give height and sill. Otherwise returns not_placed with the reason and stages nothing. The opening keeps the drawing, layer and line ends in its values; documents.reviewUnderlayOpeningImpacts flags it when a later revision moves the line. Usual preview and approval apply.",
+    signature: "openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult",
+    example: kitExampleSource("opening-from-cad"),
+    topics: ["underlay", "dxf", "dwg", "opening", "wall opening", "linked drawing", "opening from drawing", "sleeve"],
+  },
+  {
     name: "documents.reviewUnderlayControls",
     summary: "Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks. Reports residuals and an exact saved-basis digest for stale rechecks. Does not verify original files, reproject, or apply alignment.",
     signature: "reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview",
