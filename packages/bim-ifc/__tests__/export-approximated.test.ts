@@ -75,3 +75,20 @@ test("identifies the ordinary swing door simplified to a box in both reports", (
   expect(report.approximated).toContainEqual(expect.objectContaining({ elementId: "d1", ifcClass: "IfcDoor", kind: "placeholder_body" }));
   expect(reportIfc(input).report.approximated).toEqual(report.approximated);
 });
+
+test("a placed part whose type is missing is named once as having no body; a planned one keeps its own warning only", () => {
+  const model = syntheticModel();
+  const ahu = model.elements[asElementId("ahu-1")];
+  const fryer = model.elements[asElementId("fryer-1")];
+  if (ahu?.kind !== "part" || fryer?.kind !== "part") throw new Error("Expected the fixture parts");
+  const lost = asElementId("pt-gone");
+  const report = exportIfc({ ...options, model: { ...model, elements: { ...model.elements, [ahu.id]: { ...ahu, typeId: lost }, [fryer.id]: { ...fryer, typeId: lost } } } }).report;
+  // Without its type no class recognises it, so it is a proxy too; its lost body is named once beside that.
+  expect(report.approximated.filter((a) => a.elementId === "ahu-1" && a.kind !== "proxy")).toEqual([
+    { elementId: "ahu-1", ifcClass: "IfcBuildingElementProxy", kind: "no_body", why: "ahu-1: its part type pt-gone is not in the model, so it has no body in the file" },
+  ]);
+  expect(report.warnings.filter((w) => w.startsWith("ahu-1:") && w.includes("part type"))).toEqual(["ahu-1: its part type pt-gone is not in the model, so it has no body in the file"]);
+  // A planned part has no body by design: no body is approximated, and its missing type is still said once.
+  expect(report.approximated.some((a) => a.elementId === "fryer-1" && a.kind !== "proxy")).toBe(false);
+  expect(report.warnings.filter((w) => w.startsWith("fryer-1:") && w.includes("part type"))).toEqual(["fryer-1: its part type pt-gone is not in the model"]);
+});

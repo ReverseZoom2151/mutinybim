@@ -69,7 +69,7 @@ export const RECORDED_IFC_EXPORT_COVERAGE: { readonly modelId: string; readonly 
     },
     {
       "kind": "placeholder_body",
-      "ifcClasses": "IfcAirTerminal, IfcBoiler, IfcBuildingElementProxy, IfcCovering, IfcDamper, IfcDistributionChamberElement, IfcElectricDistributionBoard, IfcFilter, IfcFireSuppressionTerminal, IfcFlowMeter, IfcGeographicElement, IfcLightFixture, IfcOutlet, IfcPipeFitting, IfcPump, IfcSanitaryTerminal, IfcStackTerminal, IfcSwitchingDevice, IfcTank, IfcUnitaryEquipment, IfcValve, IfcWasteTerminal"
+      "ifcClasses": "IfcAirTerminal, IfcBoiler, IfcBuildingElementProxy, IfcCovering, IfcDamper, IfcDistributionChamberElement, IfcDoor, IfcElectricDistributionBoard, IfcFilter, IfcFireSuppressionTerminal, IfcFlowMeter, IfcGeographicElement, IfcLightFixture, IfcOutlet, IfcPipeFitting, IfcPump, IfcSanitaryTerminal, IfcStackTerminal, IfcSwitchingDevice, IfcTank, IfcUnitaryEquipment, IfcValve, IfcWasteTerminal"
     },
     {
       "kind": "no_body",

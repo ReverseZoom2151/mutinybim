@@ -1954,6 +1954,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             approximate(el.id, "no_body", `${el.id}: its part geometry did not resolve, so it has no body in the file`);
           }
         }
+        // A part whose type is missing has nothing to draw: it is placed, but has no body in the file.
+        if (!type) approximate(el.id, "no_body", `${el.id}: its part type ${el.typeId} is not in the model, so it has no body in the file`);
         product = writeElement(el, cls, name, mark, placement, body);
         bag.set("MutinyBIM_Placement", { kind: "text", name: "State", value: "PLACED" });
       }
@@ -1966,7 +1968,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         t.members.push(product.ref);
         typeObjectSources.set(t.ref.ref, type.id);
         partValues(bag, type.definition, el.values, "instance");
-      } else warn(`${el.id}: its part type ${el.typeId} is not in the model`);
+      } else if (planned) warn(`${el.id}: its part type ${el.typeId} is not in the model`);
     } else if (el.kind === "wall") {
       const dx = el.end.x - el.start.x;
       const dy = el.end.y - el.start.y;
