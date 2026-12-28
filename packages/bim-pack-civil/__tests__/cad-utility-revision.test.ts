@@ -159,6 +159,19 @@ describe("civil.cad_utility_revision", () => {
     expect(() => review(configured, [{ segmentId: "san-1", layer: "A", z: "invert" }])).toThrow(shown);
   });
 
+  it.each(["level placement", "legacy level"])("requires the live survey datum for a %s", (kind) => {
+    const id = asElementId("survey-level");
+    const host = kind === "level placement" ? { placement: { kind: "level", levelId: id } } : { placement: undefined, levelId: id };
+    const m = model(drawing("rev-a", { A: [SURVEYED] }), drawing("rev-b", { A: [RESHOT] }, {}, host), pipe("san-1"));
+    const bindings = [{ segmentId: "san-1", layer: "A", z: "invert" }];
+    expect(() => review(m, bindings)).toThrow("rev-b's host level");
+    const datum = { ...base, kind: "level" as const, id, name: "Survey", elevationMm: 1000 };
+    const deleted = { ...datum, deleted: true };
+    expect(() => review({ ...m, elements: { ...m.elements, [id]: deleted } }, bindings)).toThrow("rev-b's host level");
+    const result = review({ ...m, elements: { ...m.elements, [id]: datum } }, bindings);
+    expect(readLine(readRow(result.rows[0]).after).invertsMm).toEqual([850, 710]);
+  });
+
   it("rounds the change once after subtracting the original invert heights", () => {
     const a: Line = [0, 0, -0.15004, 10, 0, -0.25004];
     const b: Line = [10, 0, -0.25006, 0, 0, -0.15006];

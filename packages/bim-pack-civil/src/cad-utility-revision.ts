@@ -6,6 +6,7 @@ import {
   parseLengthText,
   resolveUnderlayFrame,
   stockSizeText,
+  underlayHostLevelId,
   underlayPointToModel3d,
   unitSystemOf,
   type CadUnit,
@@ -172,6 +173,14 @@ function readDrawing(model: ModelState, underlayId: string, unit: CadUnit): Draw
   if (linked !== unit) throw new Error(`${underlayId} is linked in ${linked}, not ${unit} as stated. Check the drawing's unit.`);
   if (el.vectors.cadUnit !== undefined && el.vectors.cadUnit !== unit) {
     throw new Error(`${underlayId}'s file header says ${el.vectors.cadUnit}, not ${unit} as stated. Check the drawing's unit.`);
+  }
+  // A missing level defaults to zero in drawing previews. Survey elevations need its actual datum.
+  if (!el.placement || el.placement.kind === "level") {
+    const id = underlayHostLevelId(el);
+    const level = id && Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
+    if (!isLiveElement(level) || level.kind !== "level" || !finite(level.elevationMm)) {
+      throw new Error(`${underlayId}'s host level is missing or invalid. Include levels in reads.`);
+    }
   }
   const frame = resolveUnderlayFrame(model.elements, el);
   if (!frame) throw new Error(`${underlayId}'s host is not in what the script reads. Include levels in reads.`);
