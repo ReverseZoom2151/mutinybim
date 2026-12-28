@@ -83,6 +83,27 @@ describe("zoning envelope", () => {
     expect(env.footprint?.map(ft)).toEqual([{ x: 10, y: 10 }, { x: 90, y: 10 }, { x: 90, y: 50 }, { x: 30, y: 50 }, { x: 30, y: 110 }, { x: 10, y: 110 }]);
   });
 
+  test.each(["forward", "reverse"])("keeps a small inside corner on a large parcel, %s", (order) => {
+    const lot = [[0, 0], [100000, 0], [100000, 100000], [50025, 100000], [50025, 99950], [49975, 99950], [49975, 100000], [0, 100000]]
+      .map(([x, y]) => ({ x: x!, y: y! }));
+    if (order === "reverse") lot.reverse();
+    const env = run(site("ze-notch-" + order, lot), { edges: lot.map(() => "side"), setbacks: { side: { valueMm: 0, ...src("side") } } });
+    expect(env.geometry).toBe("approximate");
+    expect(env.footprintAreaMm2).toBeCloseTo(9_999_997_500, 3);
+  });
+
+  test("compares both boundaries, allowing split edges but not an 800 mm chamfer", () => {
+    const square = [{ x: 0, y: 0 }, { x: 100000, y: 0 }, { x: 100000, y: 100000 }, { x: 0, y: 100000 }];
+    const read = (d: number) => {
+      const outline = [{ x: 5000 + d, y: 5000 }, { x: 50000, y: 5000 }, { x: 95000, y: 5000 },
+        { x: 95000, y: 95000 }, { x: 5000, y: 95000 }, { x: 5000, y: 5000 + d }];
+      const m = site("ze-chamfer-" + d, square, [{ type: "create_zone", zoneId: "drawn", name: "Setbacks", purpose: SITE_LAYOUT_CLASS.setback, outline: { levelId: "lvl", outline } }]);
+      return run(m, { edges: square.map(() => "side"), setbacks: { side: { valueMm: 5000, ...src("side") } } }).drawn;
+    };
+    expect(read(800)?.fit).toBe("inside");
+    expect(read(1)?.fit).toBe("matches");
+  });
+
   test("a concave lot whose offset folds over itself is blocked, not guessed", () => {
     const l = [pt(0, 0), pt(100, 0), pt(100, 60), pt(40, 60), pt(40, 120), pt(0, 120)];
     const big = { valueMm: 25 * FT, ...src("big") };
@@ -139,6 +160,30 @@ describe("zoning envelope", () => {
     expect(stale.drawn?.fit).toBe("outside");
     expect(stale.drawn?.breaches).toEqual([{ edge: 2, role: "rear", overMm: expect.closeTo(5 * FT, 3) }]);
     expect(stale.drawn?.message).toMatch(/reaches past the rear setback on edge 2 by 5 ft\. It is stale or drawn wrong\./);
+  });
+
+  test("distinguishes a narrow notch from an exact fit and reports small breaches", () => {
+    const zone = (outline: readonly Vec2[]) => [{ type: "create_zone", zoneId: "drawn", name: "Lot 7 setbacks", purpose: SITE_LAYOUT_CLASS.setback, outline: { levelId: "lvl", outline } }];
+    const footprint = rect(5, 20, 95, 185);
+    const notch = [pt(5, 20), pt(30, 20), pt(30, 21), pt(31, 21), pt(31, 20), ...footprint.slice(1)];
+    expect(run(site("ze-recess", rect(0, 0, 100, 200), zone(notch))).drawn?.fit).toBe("inside");
+    const over = site("ze-small", rect(0, 0, 100, 200), zone(rect(5, 20, 95, 185 + 2 / FT)));
+    expect(run(over, { display: "metric" }).drawn?.message).toContain("edge 2 by 2 mm");
+    expect(run(over).drawn?.message).not.toContain("by 0 ft");
+  });
+
+  test("blocks a deleted parcel or explicitly selected setback", () => {
+    const m = site("ze-deleted", rect(0, 0, 100, 200), [
+      { type: "create_zone", zoneId: "drawn", name: "Lot 7 setbacks", purpose: SITE_LAYOUT_CLASS.setback, outline: { levelId: "lvl", outline: rect(5, 20, 95, 185) } },
+    ]);
+    for (const id of ["parcel", "drawn"]) {
+      const zone = m.elements[id];
+      if (zone?.kind !== "zone") throw new Error("Test zone missing");
+      const deleted = { ...zone, deleted: true };
+      const env = run({ ...m, elements: { ...m.elements, [id]: deleted } }, { drawnZoneId: "drawn" });
+      expect(env.state).toBe("blocked");
+      expect(env.drawn).toBeNull();
+    }
   });
 
   test("metric display prints metres, and the sheet round-trips its options", () => {
