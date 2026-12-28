@@ -7747,6 +7747,14 @@ export default defineScript({
     searchPhrases: ["put the yield study on a sheet", "live yield table", "site yield sheet"],
   },
   {
+    name: "civil.zoningEnvelope",
+    summary: "Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored. Each edge moves inward by its setback: a convex parcel's footprint is exact, a concave one's is flagged approximate (corners mitred), and one whose offset folds over itself is blocked, never guessed. Reports every edge with its role, length, setback and source, the parcel and footprint areas, and checks the drawn civil.setback zone in the parcel against the footprint (matches, inside, or outside with which setback it breaks and by how much), so a hand-drawn envelope left stale by a changed lot or setback is caught. A missing role or setback gives not_checked with no footprint; an unverified one gives the footprint, still not_checked. Nothing is assumed. Writes nothing.",
+    signature: "zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope",
+    example: kitExampleSource("zoning-envelope"),
+    topics: ["civil", "zoning envelope", "buildable footprint", "buildable area", "setbacks", "setback per edge", "front setback", "side setback", "rear setback", "edge roles", "inward offset", "parcel", "stale setback line", "not checked", "C-117"],
+    searchPhrases: ["derive the buildable footprint from setbacks", "offset the parcel by its setbacks", "where can I build on this lot", "check the drawn setback line is still right", "buildable envelope from zoning"],
+  },
+  {
     name: "civil.massingFit",
     summary: "Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap. Each breach says by how much and where (floor outside the setbacks as plan pieces, by storey). A slab with use struct.roof* is the roof: it sets the top and is not floor area. A control not stated leaves its check open (envelope unknown, unless another check fails); a slab that can't be measured is named, not dropped. Needs every slab and zone in the script's reads. Writes nothing.",
     signature: "massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit",

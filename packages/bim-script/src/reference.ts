@@ -14447,6 +14447,41 @@ export interface CivilYieldStudy {
   readonly controls: readonly { readonly control: "height" | "far" | "coverage"; readonly label: string; readonly value: string; readonly source: string; readonly verified: boolean }[];
   readonly steps: readonly { readonly label: string; readonly value: string; readonly source: string }[];
 }
+export type CivilEdgeRole = "front" | "side" | "rear";
+/** A setback with its source, or \`fromParcel: true\` for the feet value civil.setZoningRequirements stored on the parcel. */
+export type CivilSetbackControl =
+  | { readonly value: Measure; readonly source: string; readonly verified?: boolean }
+  | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
+export interface CivilZoningEnvelopeSpec {
+  readonly display: "imperial" | "metric";
+  /** One role per parcel edge, in outline order: edge 0 runs from the parcel's first point to its second. */
+  readonly edges?: readonly CivilEdgeRole[];
+  /** A setback for each role the edges use. A missing one gives not_checked naming it. */
+  readonly setbacks?: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
+  /** The drawn setback zone to check. Left out: the one civil.setback zone inside the parcel, if exactly one. */
+  readonly drawnZone?: string;
+}
+export interface CivilZoningEnvelope {
+  readonly schema: "civil-zoning-envelope/1";
+  readonly parcelId: string; readonly parcelName: string | null;
+  /** derived: every edge has a role and a verified setback. not_checked: missing (no footprint) or unverified (footprint shown). blocked: no parcel outline, or the offset can't be worked. */
+  readonly state: "derived" | "not_checked" | "blocked";
+  /** exact (convex parcel) or approximate (concave: edges moved in, corners mitred). */
+  readonly geometry: "exact" | "approximate" | null;
+  readonly reasons: readonly string[]; readonly missing: readonly string[]; readonly unverified: readonly string[];
+  readonly display: "imperial" | "metric";
+  readonly parcelArea: Measure | null;
+  /** Counter-clockwise. Empty when the setbacks leave nothing; null when not worked. */
+  readonly footprint: readonly PlanPoint[] | null;
+  readonly footprintArea: Measure | null;
+  readonly edges: readonly { readonly index: number; readonly role: CivilEdgeRole | null; readonly from: PlanPoint; readonly to: PlanPoint; readonly length: Measure; readonly setback: Measure | null; readonly source: string | null; readonly verified: boolean }[];
+  /** The drawn setback zone against the footprint. outside: it reaches past a setback (stale or wrong). */
+  readonly drawn: {
+    readonly zoneId: string; readonly zoneName: string | null; readonly area: Measure;
+    readonly fit: "matches" | "inside" | "outside"; readonly message: string;
+    readonly breaches: readonly { readonly edge: number; readonly role: CivilEdgeRole; readonly over: Measure }[];
+  } | null;
+}
 /** One band of storeys for building.stackFloors. inset is measured from the outline, not the band below. */
 export interface MassingBandSpec { readonly storeys: number; readonly use: string; readonly floorToFloor: Measure; readonly inset?: Measure }
 /** The zoning envelope to check an option against: a parcel and the controls, as civil.yieldStudy states them. */
