@@ -10119,6 +10119,40 @@ export interface VehicleMoveAnswer extends Pick<MoveAnswer, "state" | "clearBefo
   halt: { reason: "invalid-input" | "steering-lock"; segment: number | null; detail: string } | null;
   assumes: string;
 }
+/** checks.clearanceEvidence input (#2316). */
+export interface ClearanceEvidenceSpec {
+  readonly first: string;
+  readonly second: string;
+  /** Between services (default 1 in.). */
+  readonly softClearance?: Measure;
+  /** To architecture and structure (default 2 in.). */
+  readonly structureClearance?: Measure;
+}
+/** How one body of the pair was measured. */
+export interface ClearanceEvidenceBody {
+  readonly id: string;
+  readonly name: string;
+  readonly role: "structure" | "service" | null;
+  /** exact | sampled (round or oval on 12 corners on its curve) | mesh | box (box only) | unread | none (no body). */
+  readonly read: "exact" | "sampled" | "mesh" | "box" | "unread" | "none";
+  /** With sampled: how far its real surface can stand outside the corners. */
+  readonly facet?: Measure;
+}
+/** The numbers behind one pair's clearance. It tests nothing: compare least with clearance. */
+export interface ClearanceEvidence {
+  readonly status: "measured" | "broad_phase_only" | "unread" | "unsupported";
+  readonly first: ClearanceEvidenceBody;
+  readonly second: ClearanceEvidenceBody;
+  /** The clearance the soft clash check holds this pair to; null when not measured. */
+  readonly clearance: Measure | null;
+  /** measured: on the solids, the most the real gap can be. broad_phase_only: between boxes, the least it can be. */
+  readonly gap?: Measure;
+  /** measured: the least the real gap can be; equal to gap when both bodies are exact. */
+  readonly least?: Measure;
+  /** measured: how deep the solids overlap, when they do. */
+  readonly overlap?: Measure;
+  readonly note: string;
+}
 export interface ClashReport {
   /** With compare, counts before truncation. Details list new, then resolved, then retained findings. */
   readonly changes?: {

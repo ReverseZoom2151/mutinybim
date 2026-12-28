@@ -297,6 +297,7 @@ checks.blockingInputs :: blockingInputs(ctx: ScriptContext, results: readonly { 
 checks.buildingCode :: buildingCode(ctx: ScriptContext, spec?: BuildingCodeSpec): BuildingCodeReport
 checks.clashReport :: clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { compare?: boolean; detail?: "summary" | "compact" | "full"; offset?: number }): ClashReport
 checks.clashes :: clashes(ctx: ScriptContext, spec?: ClashCheckSpec): readonly Finding[]
+checks.clearanceEvidence :: clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence
 checks.collapseHistoryRows :: collapseHistoryRows(ctx: ScriptContext, spec: { nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; minRunLength?: number; expandedGroupIds?: readonly string[] }): { rows: readonly Record<string, unknown>[]; rowIndexByNodeId: Record<string, number> }
 checks.compareOptions :: compareOptions(ctx: ScriptContext, spec: CompareOptionsSpec): DesignOptionComparison
 checks.compareRegisters :: compareRegisters(ctx: ScriptContext, spec: CompareRegistersSpec): RegisterComparison

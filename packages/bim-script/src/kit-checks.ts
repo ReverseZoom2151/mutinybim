@@ -77,7 +77,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
@@ -110,6 +110,7 @@ import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./
 import { disciplinesInUseRead } from "./kit-disciplines";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "@permitzip/bim-lint";
+import { clearanceEvidence as lintClearanceEvidence, type ClearanceEvidence as LintClearanceEvidence, type ClearanceEvidenceStatus } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
@@ -1692,6 +1693,66 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
   });
 }
 
+/** `checks.clearanceEvidence`'s input (#2316). */
+export interface ClearanceEvidenceSpec {
+  /** The two elements, by id: two ducts, a duct and a slab, a pipe and a beam. */
+  readonly first: string;
+  readonly second: string;
+  /** The clearance between services the check would hold the pair to (default 1 in.). */
+  readonly softClearance?: Measure;
+  /** The clearance to architecture and structure (default 2 in.). */
+  readonly structureClearance?: Measure;
+}
+
+const CLEARANCE_EVIDENCE_OPTIONS = knownOptionKeys<ClearanceEvidenceSpec>({ first: true, second: true, softClearance: true, structureClearance: true });
+
+/** What one body of the pair was measured on (see `ClearanceEvidence.status`). */
+export interface ClearanceEvidenceBody {
+  readonly id: string;
+  readonly name: string;
+  /** "structure" (architecture, structure, roofs) or "service"; null when the body was not read. */
+  readonly role: "structure" | "service" | null;
+  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. box: only its box. unread: not worked out. none: no body the check measures. */
+  readonly read: "exact" | "sampled" | "mesh" | "box" | "unread" | "none";
+  /** With `sampled`: how far its real surface can stand outside the corners. */
+  readonly facet?: Measure;
+}
+
+/** The numbers behind one pair's clearance. It tests nothing: compare `least` with `clearance` yourself. */
+export interface ClearanceEvidence {
+  readonly status: ClearanceEvidenceStatus;
+  readonly first: ClearanceEvidenceBody;
+  readonly second: ClearanceEvidenceBody;
+  /** The clearance the soft clash check holds this pair to; null when it was not measured. */
+  readonly clearance: Measure | null;
+  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes, the least it can be. */
+  readonly gap?: Measure;
+  /** measured: the least the real gap can be; equal to `gap` when both bodies are exact. */
+  readonly least?: Measure;
+  /** measured: how deep the solids overlap, when they do. */
+  readonly overlap?: Measure;
+  readonly note: string;
+}
+
+const evidenceLength = (mm: number): Measure => measure("length", mm, "mm");
+
+function evidenceOf(e: LintClearanceEvidence): ClearanceEvidence {
+  const body = (b: LintClearanceEvidence["first"]): ClearanceEvidenceBody => {
+    const { facetMm, ...rest } = b;
+    return { ...rest, ...(facetMm !== undefined ? { facet: evidenceLength(facetMm) } : {}) };
+  };
+  return {
+    status: e.status,
+    first: body(e.first),
+    second: body(e.second),
+    clearance: e.clearanceMm === null ? null : evidenceLength(e.clearanceMm),
+    ...(e.gapMm !== undefined ? { gap: evidenceLength(e.gapMm) } : {}),
+    ...(e.leastMm !== undefined ? { least: evidenceLength(e.leastMm) } : {}),
+    ...(e.overlapMm !== undefined ? { overlap: evidenceLength(e.overlapMm) } : {}),
+    note: e.note,
+  };
+}
+
 export const checks = {
   /** Fire evidence for a handoff, one row per assembly. Read-only; never a pass. */
   assemblyFireEvidence,
@@ -1898,6 +1959,37 @@ export const checks = {
   /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     return runClashCheck(ctx, spec);
+  },
+  /**
+   * The numbers behind one pair's clearance (#2316), read the way the soft clash check reads it: what each body was
+   * measured on, the clearance the check holds the pair to, and the gap. `status`: `measured` on both bodies' solids;
+   * `broad_phase_only` when a body is known only by its box (`gap` is then between boxes, the least the real gap can
+   * be); `unread` when a body's solid could not be worked out (not clear); `unsupported` when the check does not
+   * measure the pair (the same element, pieces joined end to end, phases that never stand together, or an element
+   * with no body). A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
+   * real gap is between them. It tests no clearance and changes nothing. Needs `reads: { all: true }`.
+   */
+  clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptBuildError("checks.clearanceEvidence(ctx, spec) takes your script's ctx, then { first, second }.");
+    assertKnownOptions(spec, CLEARANCE_EVIDENCE_OPTIONS, "checks.clearanceEvidence");
+    for (const key of ["first", "second"] as const) {
+      if (typeof spec[key] !== "string" || !spec[key].trim()) throw new ScriptBuildError(`checks.clearanceEvidence needs ${key}: an element id.`);
+    }
+    const softClearanceMm = spec.softClearance === undefined ? undefined : measureIn(spec.softClearance, "mm");
+    const structureClearanceMm = spec.structureClearance === undefined ? undefined : measureIn(spec.structureClearance, "mm");
+    for (const [name, v] of [["softClearance", softClearanceMm], ["structureClearance", structureClearanceMm]] as const) {
+      if (v !== undefined && !(Number.isFinite(v) && v >= 0)) throw new ScriptBuildError(`checks.clearanceEvidence: ${name} must be a length of 0 or more.`);
+    }
+    return onCompleteWorking(ctx, "checks.clearanceEvidence", (model) => {
+      for (const id of [spec.first, spec.second]) {
+        const el = model.elements[id];
+        if (!el || (el as { deleted?: boolean }).deleted) throw new ScriptBuildError(`checks.clearanceEvidence: no element ${id} in this model.`);
+      }
+      return evidenceOf(lintClearanceEvidence(model.elements, spec.first, spec.second, {
+        ...(softClearanceMm !== undefined ? { softClearanceMm } : {}),
+        ...(structureClearanceMm !== undefined ? { structureClearanceMm } : {}),
+      }));
+    });
   },
   /**
    * Beams, pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
