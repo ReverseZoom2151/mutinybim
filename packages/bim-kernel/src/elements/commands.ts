@@ -61,6 +61,7 @@ import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterDetailedBy, sectionParameterFor } from "./section-parameter-point";
 import { ELEMENTS_LINKED_COPY_FEATURE } from "../reference-geometry/linked-copy-feature";
 import { storedField, storedFields } from "../stored-record";
+import { basisTable, KNOWN_BASIS_SOURCE_KINDS, VALUES_BASIS_FEATURE } from "../basis/types";
 
 /**
  * Typed-element commands: set an element's class, type, values or geometric
@@ -74,6 +75,10 @@ import { storedField, storedFields } from "../stored-record";
 const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const paramKey = z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (zz.section, material.layer_set)");
+/** A value key on a record: a native field (`height`, `widthMm`) or a stored value (`zz.risers`). */
+const BASIS_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]*(?:[.:][a-zA-Z0-9_]+)*$/;
+/** At most this many value entries on one record. */
+const MAX_VALUE_BASIS = 256;
 const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_MAX), z.boolean()]);
 /** One element edit (`set_element_values`, `set_element_type`, locks) names at most this many elements; a caller with more sends several. */
 export const MAX_ELEMENT_IDS_PER_EDIT = 500;
@@ -156,6 +161,25 @@ export const elementCommandSchemas = strictCommands([
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     /** A type element in this model; null clears it. */
     typeId: idSchema.nullable(),
+  }),
+  z.object({
+    type: z.literal("set_element_basis"),
+    elementId: idSchema,
+    /** One value's key as the record stores it (`height`, `zz.risers`). Omit for the whole record. */
+    key: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(BASIS_KEY_PATTERN, "a value key (height, zz.risers)").optional(),
+    /** Null clears this entry only. */
+    basis: z.object({
+      /** A registered rung (`assumed`, `calculated`, `measured`, a pack's `zz.rung`). */
+      maturity: paramKey,
+      source: z.object({
+        /** person, agent, calc, vendor_doc, survey, lidar or old_drawings. */
+        kind: paramKey,
+        ref: z.string().trim().min(1).max(500).optional(),
+      }).strict().optional(),
+      confidence: z.enum(["high", "medium", "low"]).optional(),
+      /** ISO 8601. */
+      at: z.iso.datetime({ offset: true }).optional(),
+    }).strict().nullable(),
   }),
   z.object({
     type: z.literal("set_element_values"),
@@ -1125,6 +1149,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       const edit = { elementId: slab.id, field: `edgeThickenings.${command.thickeningId}`, value: canonicalJson(next) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
     }
+    if (command.type === "set_element_basis") return setElementBasis(reader, working, command);
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");
       for (const { elementId, stamp } of command.stamps) {
@@ -1577,6 +1602,49 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     }
     return finish(reader, working, touched, valueWrites, () => [], { summary: [summary] });
   });
+}
+
+type BasisCommand = Extract<ElementCommand, { type: "set_element_basis" }>;
+
+/**
+ * Record or clear where one value, or a whole record, came from (#2315): `valueBasis[key]` or
+ * `provenance.basis`. Clearing one entry leaves the others, the record's own basis and the geometry as
+ * they were. Only to peers that store the value basis, only registered rungs and known source kinds.
+ */
+function setElementBasis(reader: TrackedReader, working: Record<string, BimElement>, command: BasisCommand): ExecuteResult {
+  const { elementId, key, basis } = command;
+  const el = reader.get(asElementId(elementId));
+  const addOn = !isCoreElement(el) && !isClassifiedElement(el);
+  if (addOn && !(el.kind.includes(".") && kindRowOf(el.kind))) refuse("wrong_kind", `${elementId} is a ${el.kind.replace(/_/g, " ")}; where a value came from is recorded on building elements, zones, spaces, systems, runs, parts and add-on elements`, [el.id]);
+  const name = addOn ? `${el.kind.split(".").pop()?.replace(/_/g, " ") ?? el.kind} ${el.id}` : elementName(el as CoreElement | ClassifiedElement);
+  if (!addOn) writable(el as CoreElement | ClassifiedElement);
+  if (!peerReads(VALUES_BASIS_FEATURE)) refuse("invalid_value", `Where ${name}'s values came from can't be recorded yet: the model server this model is open on is an older version. Try again once it is updated`, [el.id]);
+  if (basis && !basisTable().row(basis.maturity)) refuse("invalid_value", `"${basis.maturity}" isn't a rung this model knows. Use one of: ${basisTable().rows.map((r) => r.id).join(", ")}`, [el.id]);
+  if (basis?.source && !KNOWN_BASIS_SOURCE_KINDS.includes(basis.source.kind)) refuse("invalid_value", `"${basis.source.kind}" isn't a known source. Use one of: ${KNOWN_BASIS_SOURCE_KINDS.join(", ")}`, [el.id]);
+  const base: BimElement = addOn ? el : current(el as CoreElement | ClassifiedElement);
+  const stored = base as BimElement & { readonly valueBasis?: Readonly<Record<string, unknown>>; readonly provenance?: Readonly<Record<string, unknown>> };
+  let next: BimElement;
+  let field: string;
+  if (key !== undefined) {
+    const entries: Record<string, unknown> = { ...stored.valueBasis };
+    if (basis) entries[key] = basis;
+    else delete entries[key];
+    if (Object.keys(entries).length > MAX_VALUE_BASIS) refuse("invalid_value", `${name} already records where ${MAX_VALUE_BASIS} values came from`, [el.id]);
+    const { valueBasis: _was, ...rest } = stored;
+    next = (Object.keys(entries).length ? { ...rest, valueBasis: entries } : rest) as BimElement;
+    field = `valueBasis.${key}`;
+  } else {
+    const { basis: _was, ...other } = stored.provenance ?? {};
+    const provenance = basis ? { ...other, basis } : other;
+    const { provenance: _before, ...rest } = stored;
+    next = (Object.keys(provenance).length ? { ...rest, provenance } : rest) as BimElement;
+    field = "provenance.basis";
+  }
+  working[el.id] = next;
+  const what = key !== undefined ? `${name} ${key}` : name;
+  const summary = basis ? `Recorded ${what} as ${basisTable().row(basis.maturity)?.label.toLowerCase() ?? basis.maturity}${basis.source ? ` (${basis.source.kind}${basis.source.ref ? `: ${basis.source.ref}` : ""})` : ""}` : `Cleared where ${what} came from`;
+  const edit = { elementId: el.id, field, value: canonicalJson(basis) };
+  return finish(reader, working, [el.id], [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
 }
 
 /** For callers that hold a record, not a model: whether it carries any element-core field. */

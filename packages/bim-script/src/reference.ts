@@ -11115,6 +11115,21 @@ export interface RecordEvidenceList {
   readonly recordId: string; readonly kind: string; readonly version: number; readonly status?: string;
   readonly rows: readonly RecordEvidenceRow[]; readonly unreadable: number; readonly sourceBytes: "not_opened";
 }
+export interface ValueRef { readonly elementId: string; readonly key?: string }
+export interface ValueBasisWrite extends ValueRef {
+  readonly basis: { readonly maturity: string; readonly source?: { readonly kind: string; readonly ref?: string }; readonly confidence?: "high" | "medium" | "low"; readonly at?: string } | null;
+}
+export interface BasisInput {
+  readonly elementId: string; readonly key?: string; readonly kind: string;
+  readonly basis: { readonly maturity: string; readonly source?: { readonly kind: string; readonly ref?: string }; readonly confidence?: string; readonly at?: string } | null;
+  readonly words: string; readonly from: "value" | "record" | "none";
+}
+export interface ValueBasisResult<T = unknown> {
+  readonly value: T; readonly inputs: readonly BasisInput[];
+  readonly weakest: string | null; readonly weakestWords: string | null;
+  readonly placeholders: readonly BasisInput[]; readonly notRecorded: readonly BasisInput[]; readonly unranked: readonly BasisInput[];
+  readonly summary: string;
+}
 export interface ConflictSource { readonly source: string; readonly says: string }
 export interface ConflictSpec {
   readonly id?: string; readonly number?: string; readonly about: string;

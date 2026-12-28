@@ -1768,6 +1768,7 @@ describe("createShowcaseDemoModel", () => {
       "G-061",
       "G-063",
       "G-075",
+      "G-112",
       "G-439",
       "G-440",
       "G-441",
@@ -2554,6 +2555,14 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const words of ["SUPPORTS", "schedule.clearance = 900 mm", "schedule.clearance = 925 mm", "Clearances!B3", "g19-synthetic-clearance-schedule.csv"]) expect(text).toContain(words);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g019-record-evidence")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-112") {
+        // One small table of where each input of two results came from (building.valueBasisResult), plus the note.
+        // The stair's width is measured but the stair is a placeholder, so its row and the summary say so.
+        expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const words of ["READ FROM", "Rule of thumb", "old_drawings: 1962 section A, scaled", "Measured", "Depends on a placeholder: stair stair-main", "Weakest: Rule of thumb."]) expect(text).toContain(words);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g112-value-basis")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-930") {
         // One small table of what a recorded IFC export reported for four chosen records, with the wall's GlobalId, plus the note.

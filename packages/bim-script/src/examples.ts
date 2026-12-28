@@ -3521,6 +3521,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["document evidence", "citation", "source trace", "worksheet cell", "pdf page", "decision provenance", "disagreement"],
   },
   {
+    name: "value-basis",
+    title: "Where each value came from, carried into a result",
+    builds: "Records a wall's measured thickness, its height scaled off an old section, and a placeholder stair with a measured width, then works out the modelled stair width from them and from an earlier result. Each result lists every input's basis, the weakest rung and the placeholder it depends on. On Showcase it reads the wall and stair of sheet G-112.",
+    topics: ["value basis", "provenance", "placeholder", "measured", "estimated", "assumed", "renovation", "existing conditions", "evidence", "confidence", "setValueBasis", "valueBasisResult"],
+  },
+  {
     name: "schedule-footer-notes",
     title: "Edit list schedule footer notes",
     builds: "Creates a list schedule on sheet P-601, then replaces, patches, and removes its footer notes in one edit_schedule undo step using set_footer_notes, patch_footer_note, and remove_footer_note without resending the full schedule definition.",

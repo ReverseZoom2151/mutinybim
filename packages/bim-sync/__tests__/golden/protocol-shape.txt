@@ -380,6 +380,7 @@ submittals:records
 typicals:mirror
 underlays:cad_3d_placement
 validity:reliance
+values:basis
 views:analysis_overlay
 views:annotated_3d
 views:chart
@@ -578,6 +579,7 @@ submittals:records
 typicals:mirror
 underlays:cad_3d_placement
 validity:reliance
+values:basis
 views:analysis_overlay
 views:annotated_3d
 views:chart

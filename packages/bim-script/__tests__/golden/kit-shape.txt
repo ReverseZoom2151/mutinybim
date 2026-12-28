@@ -239,6 +239,7 @@ building.setStairArrival :: setStairArrival(ctx: ScriptContext, stairId: string,
 building.setStile :: setStile(ctx: ScriptContext, ids: string | readonly string[], width: Measure | null): void
 building.setType :: setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void
 building.setUnitSystem :: setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void
+building.setValueBasis :: setValueBasis(ctx: ScriptContext, write: ValueBasisWrite): void
 building.setWallBase :: setWallBase(ctx: ScriptContext, wallIds: string | readonly string[], base: WallBase): void
 building.setWallEndAttachment :: setWallEndAttachment(ctx: ScriptContext, wallId: string, end: "start" | "end", target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null): void
 building.setWallSupport :: setWallSupport(ctx: ScriptContext, spec: SetWallSupportSpec): SupportStatus
@@ -277,6 +278,7 @@ building.turningSpace :: turningSpace(ctx: ScriptContext, spec: TurningSpaceSpec
 building.unanchor :: unanchor(ctx: ScriptContext, element: string): void
 building.unbuttFooting :: unbuttFooting(ctx: ScriptContext, spec: { readonly strip: string; readonly from?: readonly string[] }): { strip: string; released: string[]; pads: string[] }
 building.unlock :: unlock(ctx: ScriptContext, elementIds: string | readonly string[]): void
+building.valueBasisResult :: valueBasisResult<T>(ctx: ScriptContext, inputs: readonly (ValueRef | ValueBasisResult)[], calculate: (values: readonly unknown[]) => T): ValueBasisResult<T>
 building.wall :: wall(ctx: ScriptContext, spec: WallSpec): string
 building.wallGapRepairPreview :: wallGapRepairPreview(ctx: ScriptContext, spec: { level: string; inside: PlanPoint }): WallGapRepairPreview
 building.wallOpening :: wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string
@@ -1477,6 +1479,7 @@ set_branch_approvals (kernel)
 set_classification (kernel)
 set_construction_stage (kernel)
 set_element_anchor (kernel)
+set_element_basis (kernel)
 set_element_class (kernel)
 set_element_linked_copy (kernel)
 set_element_locks (kernel)

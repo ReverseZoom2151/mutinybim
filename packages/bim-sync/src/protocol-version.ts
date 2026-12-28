@@ -177,7 +177,7 @@ export const PROTOCOL_FEATURES = {
   analysisResults: ANALYSIS_RESULTS_FEATURE,
   /** `gate` and `stage_plan` records (also gated record steps). */
   gatesRecords: GATES_RECORDS_FEATURE,
-  /** `provenance.basis` / `valueBasis` on records (reserved; no writer yet). */
+  /** `provenance.basis` / `valueBasis` on records, written by `set_element_basis`. */
   valuesBasis: VALUES_BASIS_FEATURE,
   /** Round 11 W11, served: per-copy rights (who may edit, propose, review); advertised by a hub that serves it. */
   lineagesGrants: LINEAGES_GRANTS_FEATURE,
@@ -522,6 +522,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.spacesBuiltinUse,
   PROTOCOL_FEATURES.spacesOccupantsBasis,
   PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.valuesBasis,
   PROTOCOL_FEATURES.partsUnitCodes,
   PROTOCOL_FEATURES.partsLineHost,
   PROTOCOL_FEATURES.partsBeamFollowXY,
@@ -700,6 +701,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.spacesBuiltinUse,
   PROTOCOL_FEATURES.spacesOccupantsBasis,
   PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.valuesBasis,
   PROTOCOL_FEATURES.partsUnitCodes,
   PROTOCOL_FEATURES.partsLineHost,
   PROTOCOL_FEATURES.partsBeamFollowXY,
