@@ -48,6 +48,19 @@ describe("checkTree", () => {
     expect(findings.map((f) => f.rule)).toEqual(["unnamed-control"]);
   });
 
+  it("does not count a roleless lone node as a screen", () => {
+    expect(checkTree({ nodes: [{ nodeId: "1" }] })).toContainEqual(expect.objectContaining({ severity: "fail", rule: "invalid-tree" }));
+  });
+
+  it("fails the real focusable Suggestions listbox if it loses its name", async () => {
+    const read = readTree(await readFile(path.join(TREES_DIR, "find-a-tool.json"), "utf8"), "find-a-tool.json");
+    if (!read.ok) throw new Error(read.reason);
+    const list = read.tree.nodes.find(n => n.role?.value === "listbox" && n.name?.value === "Suggestions");
+    expect(list?.properties).toContainEqual(expect.objectContaining({ name: "focusable", value: expect.objectContaining({ value: true }) }));
+    const nodes = read.tree.nodes.map(n => n === list ? { ...n, name: { value: "" } } : n);
+    expect(checkTree({ ...read.tree, nodes })).toContainEqual(expect.objectContaining({ severity: "fail", rule: "unnamed-control", role: "listbox" }));
+  });
+
   it("fails an empty tree", () => {
     const findings = checkTree({ nodes: [node("1", "RootWebArea", "Editor", undefined)] }, "plan");
     expect(findings).toEqual([expect.objectContaining({ severity: "fail", rule: "empty-tree", screen: "plan" })]);
@@ -141,6 +154,20 @@ describe("checkFiles and the exit codes", () => {
 });
 
 describe("compact", () => {
+  it("refuses a missing reference before compacting can discard it", () => {
+    const tree = page([node("3", "button", "Undo", "2")]);
+    expect(() => compact(tree.nodes.slice(0, -1))).toThrow(/parent or child/);
+  });
+
+  it.each([
+    [node("1", "toolbar", "Tools", undefined), node("1", "button", "Lost", "1")],
+    [node("1", "toolbar", "Tools", undefined), node("2", "button", "Lost", "1")],
+    [node("1", "toolbar", "Tools", undefined), node("2", "none", "", "2", ["2"], { ignored: true })],
+  ])("refuses duplicate ids, one-way links and detached cycles", (...nodes) => {
+    expect(() => compact(nodes)).toThrow();
+    expect(checkTree({ nodes })).toContainEqual(expect.objectContaining({ severity: "fail", rule: "invalid-tree" }));
+  });
+
   it("drops ignored wrappers and inline text boxes, joining each kept node to its nearest kept ancestor", () => {
     const nodes = compact([
       node("1", "RootWebArea", "Editor", undefined, ["2"]),

@@ -76,7 +76,7 @@ export function readTree(text: string, file: string): { ok: true; tree: SavedTre
  */
 export const ACTIONABLE_ROLES: ReadonlySet<string> = new Set([
   "button", "togglebutton", "popupbutton", "link", "checkbox", "radio", "switch", "tab", "menuitem",
-  "menuitemcheckbox", "menuitemradio", "option", "listboxoption", "combobox", "comboboxselect",
+  "menuitemcheckbox", "menuitemradio", "option", "listbox", "listboxoption", "combobox", "comboboxselect",
   "comboboxmenubutton", "textbox", "textfield", "searchbox", "slider", "spinbutton", "treeitem",
   "colorwell", "date", "datetime", "inputtime",
 ]);
@@ -88,7 +88,7 @@ export type Severity = "fail" | "warn";
 
 export interface Finding {
   readonly severity: Severity;
-  readonly rule: "unnamed-control" | "empty-tree" | "cut-short" | "duplicate-name" | "toggle-without-state";
+  readonly rule: "unnamed-control" | "empty-tree" | "invalid-tree" | "cut-short" | "duplicate-name" | "toggle-without-state";
   readonly screen: string;
   /** The node's role, lower case, or empty for a whole-tree finding. */
   readonly role: string;
@@ -101,6 +101,37 @@ const text = (value: { readonly value?: unknown } | undefined) => (typeof value?
 const roleOf = (node: AxNode) => text(node.role).toLowerCase();
 const property = (node: AxNode, name: string) => node.properties?.find((p) => p.name === name)?.value?.value;
 
+/** Verify links before dropping ignored nodes. A broken capture must not become a clean compact tree. */
+export function treeProblem(nodes: readonly AxNode[]): { rule: "invalid-tree" | "cut-short"; message: string } | null {
+  const invalid = (message: string) => ({ rule: "invalid-tree" as const, message });
+  const byId = new Map(nodes.map(n => [n.nodeId, n]));
+  if (byId.size !== nodes.length || byId.has("")) return invalid("Every node needs a unique, nonempty id.");
+  const roots = nodes.filter(n => n.parentId === undefined);
+  const missing = new Set<string>();
+  for (const node of nodes) {
+    for (const id of node.childIds ?? []) if (!byId.has(id)) missing.add(id);
+    if (node.parentId !== undefined && !byId.has(node.parentId)) missing.add(node.parentId);
+  }
+  if (missing.size > 0) {
+    return { rule: "cut-short", message: `${missing.size} node${missing.size === 1 ? " is" : "s are"} named as a parent or child but not in the file, such as ${[...missing].slice(0, 3).join(", ")}.` };
+  }
+  if (roots.length !== 1) return invalid("A tree needs exactly one root.");
+  const seen = new Set<string>();
+  const remaining = [...roots];
+  while (remaining.length) {
+    const node = remaining.pop()!;
+    if (seen.has(node.nodeId)) return invalid("A node is linked more than once.");
+    seen.add(node.nodeId);
+    if (!node.ignored && !roleOf(node)) return invalid("A visible node has no role.");
+    for (const id of node.childIds ?? []) {
+      const child = byId.get(id);
+      if (!child || child.parentId !== node.nodeId) return invalid("Parent and child links disagree.");
+      remaining.push(child);
+    }
+  }
+  return seen.size === nodes.length ? null : invalid("The tree contains disconnected nodes.");
+}
+
 /** Checks one saved tree. `screen` names it in every finding when the file does not say. */
 export function checkTree(tree: SavedTree, screen = tree.screen ?? "unnamed screen"): Finding[] {
   const findings: Finding[] = [];
@@ -110,13 +141,12 @@ export function checkTree(tree: SavedTree, screen = tree.screen ?? "unnamed scre
   if (tree.nodeCount !== undefined && tree.nodeCount !== tree.nodes.length) {
     whole("cut-short", `The capture wrote ${tree.nodeCount} nodes but the file holds ${tree.nodes.length}.`);
   }
-  const missing = new Set<string>();
-  for (const node of tree.nodes) {
-    for (const id of node.childIds ?? []) if (!byId.has(id)) missing.add(id);
-    if (node.parentId !== undefined && !byId.has(node.parentId)) missing.add(node.parentId);
-  }
-  if (missing.size > 0) {
-    whole("cut-short", `${missing.size} node${missing.size === 1 ? " is" : "s are"} named as a parent or child but not in the file, such as ${[...missing].slice(0, 3).join(", ")}.`);
+  if (tree.nodes.length) {
+    const problem = treeProblem(tree.nodes);
+    if (problem) {
+      whole(problem.rule, problem.message);
+      return findings;
+    }
   }
   const shown = tree.nodes.filter((node) => !node.ignored && roleOf(node) !== "rootwebarea" && roleOf(node) !== "none");
   if (shown.length === 0) {

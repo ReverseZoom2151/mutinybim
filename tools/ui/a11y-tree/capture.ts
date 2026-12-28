@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as z from "zod";
-import type { AxNode } from "./check";
+import { treeProblem, type AxNode } from "./check";
 
 /** A fixed screen: where the editor opens, and the controls to press (found by role and name) before saving. */
 export interface Screen {
@@ -43,6 +43,8 @@ const KEPT_PROPERTIES = new Set(["checked", "pressed", "expanded", "selected", "
  * do not read. The root is always kept.
  */
 export function compact(nodes: readonly AxNode[]): AxNode[] {
+  const problem = treeProblem(nodes);
+  if (problem) throw new Error(problem.message);
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const root = nodes.find((node) => node.parentId === undefined);
   const keep = (node: AxNode) => node === root || (!node.ignored && node.role?.value !== "InlineTextBox");
@@ -56,7 +58,7 @@ export function compact(nodes: readonly AxNode[]): AxNode[] {
     for (let depth = 0; up && !keep(up) && depth < 256; depth++) up = up.parentId === undefined ? undefined : byId.get(up.parentId);
     return up?.nodeId;
   };
-  return nodes.filter(keep).map((node) => {
+  const result = nodes.filter(keep).map((node) => {
     const properties = node.properties?.filter((p) => KEPT_PROPERTIES.has(p.name)).map((p) => ({ name: p.name, value: { type: p.value?.type, value: p.value?.value } }));
     const childIds = keptChildren(node);
     const parentId = keptParent(node);
@@ -69,6 +71,9 @@ export function compact(nodes: readonly AxNode[]): AxNode[] {
       ...(childIds.length ? { childIds } : {}),
     };
   });
+  const compactProblem = treeProblem(result);
+  if (compactProblem) throw new Error(compactProblem.message);
+  return result;
 }
 
 const targetsSchema = z.array(z.looseObject({ type: z.string(), webSocketDebuggerUrl: z.string().optional() }));
