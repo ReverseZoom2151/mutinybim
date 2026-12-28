@@ -143,6 +143,13 @@ The share page has these cards:
   Access they have through a team stays.
 - **Invitations.** The ones still waiting for an answer. **Cancel** stops one,
   and its link no longer works.
+- **Who can open this model.** A read-only list of every way in: you, each
+  personal share with its role and the accepted invitation behind it, and each
+  team grant by role and date. Team names and members aren't shown. It says how
+  many stored files everyone listed can download. Past invitations shows the
+  latest answer for each address you invited (accepted, declined or
+  cancelled), up to 20. Removed shares and role changes aren't recorded yet,
+  so they don't appear.
 - **Invite someone.** Type **Their email**, pick what they **Can** do
   (**Edit** or **View only**), and press **Invite**. Confirm your own email
   address first, or this card sends you to **Settings**.

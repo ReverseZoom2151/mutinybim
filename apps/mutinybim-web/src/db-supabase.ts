@@ -34,7 +34,8 @@ import {
 } from "./db";
 import type { Fetch } from "./oauth";
 import { withinLimit } from "./answer-limit";
-import { invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
+import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
+import { answeredInvitationSchema, readRows, teamGrantSchema } from "./model-audience";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { transferResult, transferRow } from "./model-transfers";
 
@@ -180,6 +181,14 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       async outgoing(modelId, ownerId) {
         return (await selectRows("model_invitations", { select: "id,model_id,email,role,invited_by,created_at,expires_at",
           model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), order: "created_at,id" })).map(invitationRow);
+      },
+      async answered(modelId, ownerId, limit) {
+        return readRows(answeredInvitationSchema, await selectRows("model_invitations", { select: ANSWERED_COLUMNS,
+          model_id: eq(modelId), invited_by: eq(ownerId), state: "neq.open", order: "answered_at.desc,id.desc", limit: String(limit) }), "answered invitations");
+      },
+      async accepted(modelId) {
+        return readRows(answeredInvitationSchema, await selectRows("model_invitations", { select: ANSWERED_COLUMNS,
+          model_id: eq(modelId), state: eq("accepted"), answered_by: "not.is.null", order: "answered_at.desc,id.desc" }), "accepted invitations");
       },
       async cancel(id, modelId, ownerId) {
         const { data } = await request(`/rest/v1/model_invitations?${new URLSearchParams({ id: eq(id), model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), select: "id" })}`,
@@ -483,6 +492,9 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         after = [...ids].at(-1);
       }
       return editors;
+    },
+    async teamGrantsOf(modelId) {
+      return readRows(teamGrantSchema, await selectRows("team_shares", { select: "role,created_at", model_id: eq(modelId), order: "created_at.asc" }), "team grants");
     },
     async sharesOf(modelId) {
       const rows = await selectRows("model_shares", {

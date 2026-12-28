@@ -527,6 +527,16 @@ still owns the model. Only its link's digest is stored.
   is confirmed by the operator (see Confirmed addresses).
 - The Share page lists open invitations by address. The owner can cancel one,
   and inviting the same address again replaces it.
+- The Share page's **Who can open this model** card lists, for the owner
+  only, every way in: the owner, each personal share with the accepted
+  invitation behind it, and each team grant by role and date (never the team's
+  name or members). It counts the stored files everyone listed can download and
+  shows the latest answer for each address the owner invited, up to 20, so a
+  replaced invitation doesn't show as cancelled. It is
+  read from existing records; removed shares and role changes aren't recorded,
+  so they don't appear. To see it on a local demo, share the demo model with a
+  second account and open **Share** as the owner. Teams have no form yet, so
+  a team grant shows only once a `team_shares` row exists.
 - Shares made before invitations keep working. Changing a share's role needs
   no invitation.
 
