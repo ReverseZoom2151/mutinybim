@@ -3,9 +3,9 @@
  * them offline. Jest's UI tests run in jsdom, which has no accessibility tree, so this runs Chrome
  * against a dev server instead, the way `tools/ui/check-drawing-length.mjs` does.
  *
- * Start a disposable Showcase first (`npm run demo`, see the local runbook), then:
+ * Start a fresh, unopened Showcase first (`BIM_DEV_DISPOSABLE_QC=1 npm run demo`), then:
  *
- *   node --import tsx tools/ui/a11y-tree/capture.ts <path-to-chrome> [http://127.0.0.1:3096]
+ *   node --import tsx tools/ui/a11y-tree/capture.ts <path-to-chrome> [http://127.0.0.1:3095]
  *
  * It writes `trees/<screen>.json`. Only the disposable Showcase is captured, so no project data is kept.
  */
@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as z from "zod";
+import { checkDemo, demoOrigin, readyForScreen } from "./capture-guard";
 import { treeProblem, type AxNode } from "./check";
 
 /** A fixed screen: where the editor opens, and the controls to press (found by role and name) before saving. */
@@ -117,9 +118,10 @@ const resolvedSchema = z.looseObject({ object: z.looseObject({ objectId: z.strin
  * The tree once the page has stopped changing: the same size three looks running and nothing still
  * says "Loading". Lazy panels and dialogs fill in after the header says the model is saved.
  */
-async function settledTree(cdp: Awaited<ReturnType<typeof connect>>, screen: string) {
+async function settledTree(cdp: Awaited<ReturnType<typeof connect>>, screen: string, verify: () => Promise<void>) {
   let last = -1, same = 0;
   for (let tries = 0; tries < 60; tries++) {
+    await verify();
     const answer = axTreeSchema.parse(await cdp.send("Accessibility.getFullAXTree"));
     const loading = (answer.nodes as AxNode[]).some((node) => typeof node.name?.value === "string" && /^Loading\b/.test(node.name.value));
     same = !loading && answer.nodes.length === last ? same + 1 : 0;
@@ -131,17 +133,62 @@ async function settledTree(cdp: Awaited<ReturnType<typeof connect>>, screen: str
 }
 
 /** Presses a control the way an agent would: found in the accessibility tree by role and name, not by pixel. */
-async function press(cdp: Awaited<ReturnType<typeof connect>>, role: string, name: string) {
+async function press(cdp: Awaited<ReturnType<typeof connect>>, role: string, name: string, verify: () => Promise<void>) {
   const root = z.looseObject({ root: z.looseObject({ backendNodeId: z.number() }) }).parse(await cdp.send("DOM.getDocument", { depth: 0 }));
   const found = queriedSchema.parse(await cdp.send("Accessibility.queryAXTree", { backendNodeId: root.root.backendNodeId, accessibleName: name, role }));
-  const target = found.nodes.find((node) => !node.ignored && node.backendDOMNodeId !== undefined);
+  const matches = found.nodes.filter((node) => !node.ignored && node.backendDOMNodeId !== undefined);
+  const target = matches.length === 1 ? matches[0] : null;
   if (!target) throw new Error(`No ${role} called "${name}" to press.`);
   const { object } = resolvedSchema.parse(await cdp.send("DOM.resolveNode", { backendNodeId: target.backendDOMNodeId }));
-  await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function () { this.click(); }" });
+  await verify();
+  const answer = await cdp.send("Runtime.callFunctionOn", {
+    objectId: object.objectId, returnByValue: true,
+    functionDeclaration: `function () {
+      if (!this.isConnected || this.tagName !== 'BUTTON' || this.disabled || !this.getClientRects().length ||
+          this.closest('[data-mutiny-approval-control],form,[role="dialog"],[role="alertdialog"]')) return false;
+      this.click();
+      return true;
+    }`,
+  });
+  if (!z.object({ result: z.object({ value: z.literal(true) }) }).safeParse(answer).success) throw new Error("The tool control is unavailable.");
   await pause(1500);
 }
 
+/** Keep the guarded path identical for offline simulations and for the local CLI. */
+export async function captureScreen(cdp: Awaited<ReturnType<typeof connect>>, base: string, run: string, screen: string,
+  save: (nodes: readonly AxNode[]) => Promise<void>): Promise<void> {
+  const preset = SCREENS.find(entry => entry.screen === screen);
+  if (!preset) throw new Error("Unknown editor screen.");
+  const { query } = preset;
+  await checkDemo(base, run, true);
+  await cdp.send("Page.enable");
+  const nav = z.object({ frameId: z.string(), loaderId: z.string(), errorText: z.never().optional() }).parse(
+    await cdp.send("Page.navigate", { url: `${base}/m/showcase-demo?${query}` }));
+  const verify = async (typing = false) => {
+    if (!await readyForScreen(cdp, base, query, run, nav, typing)) throw new Error("The expected Showcase screen is no longer ready.");
+  };
+  let ready = false;
+  for (let tries = 0; !ready && tries < 180; tries++) {
+    await pause(500);
+    ready = await readyForScreen(cdp, base, query, run, nav);
+  }
+  if (!ready) throw new Error("The requested Showcase screen did not settle.");
+  await cdp.send("Accessibility.enable");
+  await verify();
+  for (const { role, name } of screenPress(screen)) await press(cdp, role, name, verify);
+  const typed = SCREENS.find((s) => s.screen === screen)?.type;
+  if (typed) {
+    await verify(true);
+    await cdp.send("Input.insertText", { text: typed });
+  }
+  const answer = await settledTree(cdp, screen, verify);
+  const nodes = compact(answer.nodes as AxNode[]);
+  await verify();
+  await save(nodes);
+}
+
 async function capture(chrome: string, base: string, out: string) {
+  const run = await checkDemo(base);
   const temp = await mkdtemp(path.join(tmpdir(), "mutiny-a11y-tree-"));
   const browser = spawn(chrome, [
     "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
@@ -153,36 +200,24 @@ async function capture(chrome: string, base: string, out: string) {
       await pause(200);
       port = (await readFile(path.join(temp, "profile", "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0]?.trim() ?? "";
     }
-    if (!port) throw new Error("Chrome did not open its debugging port.");
+    if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error("Chrome did not open its debugging port.");
     for (const { screen, query } of SCREENS) {
-      const targets = targetsSchema.parse(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json());
-      const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+      const targets = targetsSchema.parse(await (await fetch(`http://127.0.0.1:${port}/json/list`, { redirect: "error" })).json());
+      const tabs = targets.filter(t => t.type === "page");
+      const page = tabs.length === 1 ? tabs[0] : null;
       if (!page?.webSocketDebuggerUrl) throw new Error("Chrome has no page to drive.");
-      const cdp = await connect(page.webSocketDebuggerUrl);
+      const socket = new URL(page.webSocketDebuggerUrl);
+      if (socket.origin !== `ws://127.0.0.1:${port}` || socket.username || socket.password || socket.search || socket.hash ||
+          !/^\/devtools\/page\/[A-Za-z0-9_-]+$/.test(socket.pathname)) throw new Error("Unexpected local browser target.");
+      const cdp = await connect(socket.href);
       try {
-        await cdp.send("Page.enable");
-        await cdp.send("Page.navigate", { url: `${base}/m/showcase-demo?${query}` });
-        // Ready when the header says the model is connected and saved, then a moment for lazy panels.
-        let ready = false;
-        for (let tries = 0; !ready && tries < 180; tries++) {
-          await pause(500);
-          const result = z.looseObject({ result: z.looseObject({ value: z.unknown() }) }).safeParse(
-            await cdp.send("Runtime.evaluate", { expression: "document.body?.innerText.includes('All changes saved') ?? false", returnByValue: true }));
-          ready = result.success && result.data.result.value === true;
-        }
-        if (!ready) throw new Error(`The ${screen} screen never said "All changes saved".`);
-        await pause(3000);
-        await cdp.send("Accessibility.enable");
-        for (const { role, name } of screenPress(screen)) await press(cdp, role, name);
-        const typed = SCREENS.find((s) => s.screen === screen)?.type;
-        if (typed) await cdp.send("Input.insertText", { text: typed });
-        const answer = await settledTree(cdp, screen);
-        const nodes = compact(answer.nodes as AxNode[]);
-        const file = path.join(out, `${screen}.json`);
-        const head = JSON.stringify({ format: "mutiny-ax-tree", version: 1, screen, source: `Showcase editor, ?${query}${typedNote(screen)}, 1366 x 920`, nodeCount: nodes.length });
-        // One node per line, so a change to the editor shows as a readable diff.
-        await writeFile(file, `${head.slice(0, -1)},"nodes":[\n${nodes.map((node) => JSON.stringify(node)).join(",\n")}\n]}\n`);
-        console.log(`Saved ${screen}: ${nodes.length} nodes.`);
+        await captureScreen(cdp, base, run, screen, async nodes => {
+          const file = path.join(out, `${screen}.json`);
+          const head = JSON.stringify({ format: "mutiny-ax-tree", version: 1, screen, source: `Showcase editor, ?${query}${typedNote(screen)}, 1366 x 920`, nodeCount: nodes.length });
+          // One node per line, so a change to the editor shows as a readable diff.
+          await writeFile(file, `${head.slice(0, -1)},"nodes":[\n${nodes.map((node) => JSON.stringify(node)).join(",\n")}\n]}\n`);
+          console.log(`Saved ${screen}: ${nodes.length} nodes.`);
+        });
       } finally {
         cdp.close();
       }
@@ -195,9 +230,9 @@ async function capture(chrome: string, base: string, out: string) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [chrome, base = "http://127.0.0.1:3096"] = process.argv.slice(2);
+  const [chrome, base = "http://127.0.0.1:3095"] = process.argv.slice(2);
   if (!chrome) throw new Error("Run node --import tsx tools/ui/a11y-tree/capture.ts <path-to-chrome> [dev server URL].");
-  capture(chrome, base.replace(/\/$/, ""), path.join(path.dirname(fileURLToPath(import.meta.url)), "trees")).catch((error: unknown) => {
+  capture(chrome, demoOrigin(base), path.join(path.dirname(fileURLToPath(import.meta.url)), "trees")).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
