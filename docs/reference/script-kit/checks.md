@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.articulatedYard`](#checksarticulatedyard): Check a caller-declared articulated chassis with changing hinge and signed front-axle speed.
 - [`checks.assemblyFireEvidence`](#checksassemblyfireevidence): Fire evidence for an engineering handoff, one row per assembly (wall, floor, roof, penetration, glazing, protection or join).
 - [`checks.steerSlew`](#checkssteerslew): Check an articulated vehicle that steers its hinge while its front axle stays put, such as a loader folding on the spot.
+- [`checks.vehicleSteer`](#checksvehiclesteer): Check a caller-declared planar vehicle program: all-wheel crab/steering, constant-articulation, differential drive or X-layout Mecanum.
 - [`checks.heldTrack`](#checksheldtrack): Check the pin, slot, stroke and spring torque of a declared centred Scotch yoke over a quarter turn.
 - [`checks.loadedHandover`](#checksloadedhandover): Check declared holder intervals and capacities in newtons.
 - [`checks.scissorLift`](#checksscissorlift): Check a declared symmetric scissor lift over the entire angle interval.
@@ -256,6 +257,49 @@ export default defineScript({
       const { witness } = await checks.steerSlew(input);
       const { check } = await checks.steerSlew(input, { witness });
       ctx.report(name, check.ok ? check.verdict : check.reason);
+    }
+  },
+});
+```
+
+</details>
+
+## checks.vehicleSteer
+
+Check a caller-declared planar vehicle program: all-wheel crab/steering, constant-articulation, differential drive or X-layout Mecanum. Use Measure lengths and linear velocities, angles in radians, durations in seconds and wheel rates in radians per second. Use { witness } to replay an independent receipt against the exact declaration; malformed or stale receipts are rejected, never solved again. Reports clearance of only listed rectangular bodies and static obstacles, a checked prefix and a separate minimum steady outer turning diameter requirement. Does not read the model, linked geometry or terrain; no height, traction, dynamic load, actuator transition or equipment safety claim. Changing articulation is not supported here.
+
+```ts
+vehicleSteer(input: VehicleSteerInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: VehicleSteerWitnessCheck }>
+```
+
+Topics: vehicle steer, crab steering, articulated, differential drive, Mecanum, turning circle, swept path, checks.vehicleSteer, replay
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Declared rectangles, not objects or routes read from a model. */
+import { units, checks, defineScript, type VehicleSteerInput } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Replay a declared vehicle turn beside two posts." },
+  reads: {},
+  parameters: {},
+  async run(ctx) {
+    const spin = {
+      kind: "differential", start: { x: units.mm(0), y: units.mm(0), yaw: 0 }, body: [units.mm(-400), units.mm(400), units.mm(-100), units.mm(100)],
+      wheelRadius: units.mm(300), track: units.mm(600), maxTurningDiameter: units.mm(900),
+      program: [{ duration: Math.PI / 2, left: -1, right: 1 }], obstacles: [],
+    } satisfies VehicleSteerInput;
+    for (const obstacle of [
+      { id: "remote-post", rect: [units.mm(900), units.mm(950), units.mm(900), units.mm(950)] },
+      { id: "diagonal-post", rect: [units.mm(245), units.mm(255), units.mm(245), units.mm(255)] },
+    ] as const) {
+      const input = { ...spin, obstacles: [obstacle] };
+      const { witness } = await checks.vehicleSteer(input);
+      const { check } = await checks.vehicleSteer(input, { witness });
+      ctx.report(obstacle.id, check.ok ? { verdict: check.verdict, turning: check.turning, clearRange: check.clearRange } : { rejected: check.reason });
     }
   },
 });
