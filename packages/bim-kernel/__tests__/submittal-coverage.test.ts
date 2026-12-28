@@ -167,7 +167,10 @@ describe("submittal coverage (#2303)", () => {
       const elements: Record<string, BimElement> = { ...m.elements };
       const wall = elements["W-12"];
       if (!wall) throw new Error("fixture W-12 missing");
-      for (let i = 0; i < count; i++) elements[`GR-${i}`] = { ...wall, id: `GR-${i}`, typeId: "GR-1" } as unknown as BimElement;
+      for (let i = 0; i < count; i++) {
+        const id = `GR-instance-${i}`;
+        elements[id] = { ...wall, id, typeId: "GR-1" } as unknown as BimElement;
+      }
       return elements;
     };
     const best = (elements: Record<string, BimElement>): number => {
@@ -188,7 +191,10 @@ describe("submittal coverage (#2303)", () => {
     // Ten times the placements: about ten times the time when linear, a hundred when quadratic.
     expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(35);
     if (ABSOLUTE_BUDGETS) expect(largeMs).toBeLessThan(3000);
-    expect(submittalCoverage(large, { typeIds: ["GR-1"] }).entries[0]?.elementIds).toHaveLength(60_002);
+    expect(large["GR-1"]).toMatchObject({ kind: "element_type", name: "Supply grille" });
+    const entry = submittalCoverage(large, { typeIds: ["GR-1"] }).entries[0];
+    expect(entry?.label).toBe("Supply grille");
+    expect(entry?.elementIds).toHaveLength(60_002);
   });
 
   it("refuses an empty scope", () => {
