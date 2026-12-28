@@ -927,6 +927,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["IFC4", "interchange", "duct offset", "fittings", "storm pipe", "site datum", "terrain"],
   },
   {
+    name: "ifc-interchange-equipment",
+    title: "Equipment on a supply duct in an IFC4 file",
+    builds: "A synthetic air handler and a ceiling diffuser joined by one straight supply duct, each with its own type and duct connector. Queues the bounded IFC4 export after approval.",
+    topics: ["IFC4", "interchange", "equipment", "air terminal", "air handler", "ports", "supply air"],
+  },
+  {
     name: "ifc-interchange-architecture",
     title: "Native and IFC interchange witness",
     builds: "One elevated wall with a hosted door and window, an authored shared frame, and explicit sizes and opening metadata for independent IFC readback.",
