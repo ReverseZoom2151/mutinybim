@@ -59,15 +59,21 @@ export default defineScript({
     const risk = checks.riskReport(ctx, { ...(sampleLevel ? { levels: [sampleLevel] } : {}), clashes: { types: ["hard"] }, changes });
     ctx.report("Findings and changes by room", {
       changes: risk.changes,
+      omittedBuckets: risk.omittedBuckets,
       buckets: risk.buckets.map((b) => ({ where: b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`, findings: b.total, changed: b.changed ?? 0, changedIds: b.changedIds ?? [] })),
     });
 
     // Keep the sample sheet separate. Live comparisons use the current level and
     // footprint of each changed room, including spaces made of several rooms.
     const boxed: string[] = [];
-    const groups = new Map<string, RiskBucket[]>();
-    for (const bucket of risk.buckets) {
-      if (!bucket.changedBoundsMm) continue;
+    const locations = risk.changeLocations ?? [];
+    const groups = new Map<string, (typeof locations)[number][]>();
+    const unboxed: string[] = [];
+    for (const bucket of locations) {
+      if (!bucket.changedBoundsMm) {
+        unboxed.push(bucket.key);
+        continue;
+      }
       const group = groups.get(bucket.levelId) ?? [];
       group.push(bucket);
       groups.set(bucket.levelId, group);
@@ -96,6 +102,7 @@ export default defineScript({
         text: [`FINDINGS AND CHANGES BY ROOM (${(risk.changes?.label ?? "").toUpperCase()}), MOST FINDINGS FIRST`, ...risk.buckets.map(row), "Heavy dashed box: a room that took a change. Counts side by side, not a score."].join("\n"),
       });
     }
+    if (unboxed.length) ctx.report("Changed locations without a room outline", unboxed);
     ctx.report("Rooms boxed as changed", boxed);
     if (risk.omittedBuckets) ctx.report("Additional locations outside the report limit", risk.omittedBuckets);
   },

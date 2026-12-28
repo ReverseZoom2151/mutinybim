@@ -127,6 +127,8 @@ export interface RiskReport {
   readonly totals: Readonly<Record<string, number>>;
   /** Most findings first; ties by level then room name. A sort, not a score. */
   readonly buckets: readonly RiskBucket[];
+  /** All locations with changes, including those below the ranked summary cutoff. Level-only changes have no room box. */
+  readonly changeLocations?: readonly Pick<RiskBucket, "key" | "levelId" | "levelName" | "roomId" | "roomNumber" | "changedBoundsMm">[];
   readonly omittedBuckets: number;
   /** Findings with no point, no located element and no level. */
   readonly unlocated: { readonly total: number; readonly counts: Readonly<Record<string, number>>; readonly findingIds: readonly string[] };
@@ -417,7 +419,14 @@ export function evaluateRiskReport(
     bucket: bucketKind, units, areaUnit: units === "metric" ? "m²" : "sf", densityPer: units === "metric" ? "100 m²" : "1,000 sf",
     sources, totals, buckets: all.slice(0, cap), omittedBuckets: Math.max(0, all.length - cap),
     unlocated, locatedBy, outside, repeated, notChecked,
-    ...(changes ? { changes } : {}),
+    ...(changes ? {
+      changes,
+      changeLocations: all.flatMap(b => (b.changed ?? 0) > 0 ? [{
+        key: b.key, levelId: b.levelId, levelName: b.levelName,
+        ...(b.roomId ? { roomId: b.roomId, roomNumber: b.roomNumber } : {}),
+        ...(b.changedBoundsMm ? { changedBoundsMm: b.changedBoundsMm } : {}),
+      }] : []),
+    } : {}),
   };
 }
 

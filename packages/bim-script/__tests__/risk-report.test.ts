@@ -17,7 +17,7 @@ const READS = { levels: true, kinds: ["room", "space", "question", "run_segment"
  * to a point. A second crossing on L1 is in no room, and one on L2 too (L2
  * has no rooms). One question is answered and does not count.
  */
-async function seed(): Promise<{ model: ModelState; supply: string }> {
+async function seed(extraRooms = 0): Promise<{ model: ModelState; supply: string }> {
   const empty: ModelState = { modelId: "risk", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   let supply = "";
   const script = defineScript({
@@ -33,6 +33,13 @@ async function seed(): Promise<{ model: ModelState; supply: string }> {
       const l2 = building.level(ctx, { id: "L2", name: "L2", elevation: ft(15) });
       building.room(ctx, { id: "room-101", level: l1, number: "101", name: "Mech", outline: [at(0, 0), at(20, 0), at(20, 20), at(0, 20)] });
       building.room(ctx, { id: "room-102", level: l1, number: "102", name: "Office", outline: [at(20, 0), at(40, 0), at(40, 20), at(20, 20)] });
+      for (let i = 0; i < extraRooms; i++) {
+        const x = 100 + i * 25;
+        building.room(ctx, { id: "busy-" + i, level: l2, number: String(210 + i), name: "Waiting",
+          outline: [at(x, 0), at(x + 20, 0), at(x + 20, 20), at(x, 20)] });
+        documents.addQuestion(ctx, { id: "busy-q-" + i, text: "Finish?", askOf: "Architect",
+          point: { levelId: l2, position: pin(x + 5, 5) } });
+      }
       const size = routes.rect(units.in(20), units.in(12));
       const cross = (level: string, tag: string, cx: number, cy: number) => {
         const a = routes.along(ctx, { level, domain: "duct", size, system: { id: `supply-${tag}`, kind: "supply_air" }, height: ft(9), points: [at(cx - 8, cy), at(cx + 8, cy)] });
@@ -43,7 +50,7 @@ async function seed(): Promise<{ model: ModelState; supply: string }> {
       cross(l1, "b", 10, 32);
       cross(l2, "c", 30, 10);
       documents.addQuestion(ctx, { id: "q-duct", text: "Can the supply duct drop 6 in. here?", askOf: "Mechanical", elementIds: [supply] });
-      documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, 10) } });
+      if (!extraRooms) documents.addQuestion(ctx, { id: "q-wall", text: "Is this partition full height?", askOf: "Architect", point: { levelId: l1, position: pin(30, 10) } });
       documents.addQuestion(ctx, { id: "q-done", text: "Ceiling height in 101?", askOf: "Architect", point: { levelId: l1, position: pin(5, 5) } });
       ctx.edit({ type: "answer_question", questionId: "q-done", answer: "9 ft." });
     },
@@ -261,7 +268,8 @@ describe("where recent changes landed (#2282, join with the version change of #2
   });
 });
 
-it("draws a real saved room change on its own level without adding demonstration findings", async () => {
+it.each([0, 20])("draws the changed room without adding sample findings, even with %i busier rooms upstairs", async (count) => {
+  const { model } = await seed(count);
   const slice = sliceModel(model, designRiskChanges.manifest.reads, [], SERVER_FEATURES);
   const output = await runScript(designRiskChanges, {
     slice: { ...slice, versionDelta: {
@@ -276,6 +284,10 @@ it("draws a real saved room change on its own level without adding demonstration
     values: {}, scriptHash: "sample",
   });
   if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+  if (count) {
+    const summary = output.report?.find(r => r.label === "Findings and changes by room")?.value;
+    expect(summary).toMatchObject({ buckets: Array.from({ length: 20 }, () => ({ changed: 0 })) });
+  }
   expect(output.report?.find(r => r.label === "Rooms boxed as changed")?.value).toEqual(["102"]);
   expect(output.report?.find(r => r.label === "Changes plan")?.value).toMatchObject({ level: "L1", rooms: ["room-102"] });
   let after: ModelState | undefined;

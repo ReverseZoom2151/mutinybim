@@ -10206,6 +10206,8 @@ export interface RiskReport {
   readonly totals: Readonly<Record<string, number>>;
   /** Most findings first: a sort, not a score. */
   readonly buckets: readonly RiskBucket[];
+  /** All locations with changes, including those below the ranked summary cutoff. Level-only changes have no room box. */
+  readonly changeLocations?: readonly Pick<RiskBucket, "key" | "levelId" | "levelName" | "roomId" | "roomNumber" | "changedBoundsMm">[];
   readonly omittedBuckets: number;
   readonly unlocated: { readonly total: number; readonly counts: Readonly<Record<string, number>>; readonly findingIds: readonly string[] };
   readonly locatedBy: Readonly<Record<"point" | "element" | "level", number>>;

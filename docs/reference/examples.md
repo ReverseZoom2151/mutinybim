@@ -18779,14 +18779,9 @@ Run it: `npm run example -- design-risk-changes`, or paste it to an assistant co
  * level, beside the open clashes and questions there. No score: a room that
  * took changes and holds findings is the reader's first look.
  *
- * It draws its own sample: three 20 x 20 ft rooms on a level of their own,
- * duct crossings and open questions. When the host reads no saved versions
- * (a model server without them, or `npm run example`), it says why and uses
- * the sample's own revision instead: the plant room's second crossing, the
- * crossing above the rooms and the office. The plan boxes each room that took
- * a change with a heavy dashed line, so the sheet prints black on white.
- * With saved versions read, the report covers every level: the changes are
- * the model's, and only the sample's rooms are boxed.
+ * Saved comparisons draw one plan per affected level, using current room
+ * geometry. Only the no-versions example builds sample rooms and findings.
+ * Check the reported version names before using any results.
  *
  * Run locally with `npm run example -- design-risk-changes`.
  */
@@ -18804,62 +18799,81 @@ export default defineScript({
   run(ctx) {
     ctx.label("Show where the latest changes landed, beside clashes and open questions");
     ctx.note({ publicNote: "Counted the latest changes by room beside the open clashes and questions there, and boxed the rooms that changed on a plan." });
-    // A level of its own, so the report reads only this sample on a model that has others.
-    const level = building.level(ctx, { id: "risk-changes-level", name: "Risk changes level", elevation: ft(420) });
-    const rooms = {
-      plant: building.room(ctx, { level, number: "C-1", name: "Plant", outline: square(0, 0) }),
-      store: building.room(ctx, { level, number: "C-2", name: "Store", outline: square(20, 0) }),
-      office: building.room(ctx, { level, number: "C-3", name: "Office", outline: square(40, 0) }),
-    };
-    const size = routes.rect(units.in(20), units.in(12));
-    const cross = (tag: string, x: number, y: number) => {
-      const supply = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-supply-${tag}`, kind: "supply_air", name: `Supply ${tag}` }, height: ft(9), points: [at(x - 4, y), at(x + 4, y)] });
-      const ret = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-return-${tag}`, kind: "return_air", name: `Return ${tag}` }, height: ft(9), points: [at(x, y - 4), at(x, y + 4)] });
-      return [supply.segment(1), ret.segment(1)];
-    };
-    const [plantDuct] = cross("a", 6, 6);
-    const revision = [...cross("b", 14, 14), ...cross("c", 30, 32), rooms.office];
-    documents.addQuestion(ctx, { text: "Can the supply duct drop 6 in. in the plant room?", askOf: "Mechanical", elementIds: plantDuct ? [plantDuct] : [] });
-    // A question's pin is plain millimetres.
-    documents.addQuestion(ctx, { text: "Is the store ceiling at 9 ft?", askOf: "Architect", point: { levelId: level, position: { x: (X0 + 30) * 304.8, y: 10 * 304.8 } } });
-
-    // What changed between the saved versions, else this sample's own revision.
     let changes: RiskReportSpec["changes"];
-    let fromVersions = true;
+    let sampleLevel: string | undefined;
     try {
       changes = cost.versionDelta(ctx, { from: "Issue 1", to: "Issue 2" });
     } catch (err) {
       ctx.report("Saved versions", { read: false, reason: err instanceof Error ? err.message : String(err) });
+      const level = building.level(ctx, { id: "risk-changes-level", name: "Risk changes level", elevation: ft(420) });
+      const rooms = {
+        plant: building.room(ctx, { level, number: "C-1", name: "Plant", outline: square(0, 0) }),
+        store: building.room(ctx, { level, number: "C-2", name: "Store", outline: square(20, 0) }),
+        office: building.room(ctx, { level, number: "C-3", name: "Office", outline: square(40, 0) }),
+      };
+      const size = routes.rect(units.in(20), units.in(12));
+      const cross = (tag: string, x: number, y: number) => {
+        const supply = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-supply-${tag}`, kind: "supply_air", name: `Supply ${tag}` }, height: ft(9), points: [at(x - 4, y), at(x + 4, y)] });
+        const ret = routes.along(ctx, { level, domain: "duct", size, system: { id: `risk-changes-return-${tag}`, kind: "return_air", name: `Return ${tag}` }, height: ft(9), points: [at(x, y - 4), at(x, y + 4)] });
+        return [supply.segment(1), ret.segment(1)];
+      };
+      const [plantDuct] = cross("a", 6, 6);
+      const revision = [...cross("b", 14, 14), ...cross("c", 30, 32), rooms.office];
+      documents.addQuestion(ctx, { text: "Can the supply duct drop 6 in. in the plant room?", askOf: "Mechanical", elementIds: plantDuct ? [plantDuct] : [] });
+      // A question's pin is plain millimetres.
+      documents.addQuestion(ctx, { text: "Is the store ceiling at 9 ft?", askOf: "Architect", point: { levelId: level, position: { x: (X0 + 30) * 304.8, y: 10 * 304.8 } } });
+      sampleLevel = level;
       changes = { label: "This sample's revision", elementIds: revision };
-      fromVersions = false;
     }
-    // Saved versions cover the whole model; the sample's own revision only its level.
-    const risk = checks.riskReport(ctx, { ...(fromVersions ? {} : { levels: [level] }), clashes: { types: ["hard"] }, changes });
+    const risk = checks.riskReport(ctx, { ...(sampleLevel ? { levels: [sampleLevel] } : {}), clashes: { types: ["hard"] }, changes });
     ctx.report("Findings and changes by room", {
       changes: risk.changes,
+      omittedBuckets: risk.omittedBuckets,
       buckets: risk.buckets.map((b) => ({ where: b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`, findings: b.total, changed: b.changed ?? 0, changedIds: b.changedIds ?? [] })),
     });
 
-    // Plan and sheet: a heavy dashed box round each room that took a change.
-    const plan = documents.planView(ctx, { level, name: "Risk changes level - where changes landed", scale: 96, crop: { from: at(-4, -4), to: at(64, 40) } });
-    const outlines: Record<string, ReturnType<typeof square>> = { [rooms.plant]: square(0, 0), [rooms.store]: square(20, 0), [rooms.office]: square(40, 0) };
+    // Keep the sample sheet separate. Live comparisons use the current level and
+    // footprint of each changed room, including spaces made of several rooms.
     const boxed: string[] = [];
-    for (const b of risk.buckets) {
-      const outline = b.roomId ? outlines[b.roomId] : undefined;
-      if (!outline || !b.changed) continue;
-      const [lo, , hi] = outline;
-      if (lo && hi) drafting.rect(ctx, { view: plan, corner: lo, opposite: hi, pattern: "dashed", weight: "heavy" });
-      boxed.push(b.roomNumber ?? b.roomId ?? b.key);
+    const locations = risk.changeLocations ?? [];
+    const groups = new Map<string, (typeof locations)[number][]>();
+    const unboxed: string[] = [];
+    for (const bucket of locations) {
+      if (!bucket.changedBoundsMm) {
+        unboxed.push(bucket.key);
+        continue;
+      }
+      const group = groups.get(bucket.levelId) ?? [];
+      group.push(bucket);
+      groups.set(bucket.levelId, group);
     }
+    for (const [level, group] of groups) {
+      const bounds = group.flatMap(b => b.changedBoundsMm ? [b.changedBoundsMm] : []);
+      const from = { x: mm(Math.min(...bounds.map(b => b.minX)) - 1200), y: mm(Math.min(...bounds.map(b => b.minY)) - 1200) };
+      const to = { x: mm(Math.max(...bounds.map(b => b.maxX)) + 1200), y: mm(Math.max(...bounds.map(b => b.maxY)) + 1200) };
+      const crop = sampleLevel ? { from: at(-4, -4), to: at(64, 40) } : { from, to };
+      const plan = documents.planView(ctx, { level, name: `${group[0]?.levelName ?? level} - where changes landed`, scale: 96, crop });
+      for (const bucket of group) {
+        const box = bucket.changedBoundsMm;
+        if (!box) continue;
+        drafting.rect(ctx, { view: plan, corner: { x: mm(box.minX), y: mm(box.minY) }, opposite: { x: mm(box.maxX), y: mm(box.maxY) }, pattern: "dashed", weight: "heavy" });
+        boxed.push(bucket.roomNumber || bucket.roomId || bucket.key);
+      }
+      if (!sampleLevel) {
+        ctx.report("Changes plan", { plan, level, rooms: group.map(b => b.roomId) });
+        continue;
+      }
+      const sheet = documents.sheet(ctx, { number: "G-998", name: "DESIGN RISK AND WHERE CHANGES LANDED (SAMPLE)", discipline: "general" });
+      documents.place(ctx, sheet, plan, { x: mm(200), y: mm(130) });
+      const row = (b: RiskBucket) => `${b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`}: ${b.total} findings, ${b.changed ?? 0} changed`;
+      drafting.note(ctx, {
+        view: sheet, at: { x: mm(30), y: mm(220) }, width: mm(300),
+        text: [`FINDINGS AND CHANGES BY ROOM (${(risk.changes?.label ?? "").toUpperCase()}), MOST FINDINGS FIRST`, ...risk.buckets.map(row), "Heavy dashed box: a room that took a change. Counts side by side, not a score."].join("\n"),
+      });
+    }
+    if (unboxed.length) ctx.report("Changed locations without a room outline", unboxed);
     ctx.report("Rooms boxed as changed", boxed);
-
-    const sheet = documents.sheet(ctx, { number: "G-998", name: "DESIGN RISK AND WHERE CHANGES LANDED (SAMPLE)", discipline: "general" });
-    documents.place(ctx, sheet, plan, { x: mm(200), y: mm(130) });
-    const row = (b: RiskBucket) => `${b.roomNumber ? `${b.roomNumber} ${b.roomName}` : `${b.levelName} (no room)`}: ${b.total} findings, ${b.changed ?? 0} changed`;
-    drafting.note(ctx, {
-      view: sheet, at: { x: mm(30), y: mm(220) }, width: mm(300),
-      text: [`FINDINGS AND CHANGES BY ROOM (${(risk.changes?.label ?? "").toUpperCase()}), MOST FINDINGS FIRST`, ...risk.buckets.map(row), "Heavy dashed box: a room that took a change. Counts side by side, not a score."].join("\n"),
-    });
+    if (risk.omittedBuckets) ctx.report("Additional locations outside the report limit", risk.omittedBuckets);
   },
 });
 ```
