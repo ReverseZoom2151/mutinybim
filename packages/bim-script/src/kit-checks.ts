@@ -1605,11 +1605,15 @@ function riskChangesOf(changes: unknown): RiskChangeInput {
       || !count(delta.fromRevision) || !count(delta.toRevision) || !count(delta.changedCount) || !named(delta.digest)) throw invalid();
     const ids = new Set<string>();
     for (const line of delta.lines) {
-      if (!line || !named(line.measure) || !Number.isFinite(line.delta)
-        || (line.contributors !== undefined && !Array.isArray(line.contributors))) throw invalid();
-      for (const c of line.contributors ?? []) {
-        if (!c || !named(c.elementId)) throw invalid();
-        ids.add(c.elementId);
+      if (!line || !named(line.measure) || !Number.isFinite(line.delta)) throw invalid();
+      const contributors: unknown = line.contributors;
+      if (contributors === undefined) continue;
+      if (!Array.isArray(contributors)) throw invalid();
+      for (const entry of contributors as readonly unknown[]) {
+        if (!entry || typeof entry !== "object" || !("elementId" in entry)) throw invalid();
+        const id = entry.elementId;
+        if (!named(id)) throw invalid();
+        ids.add(id);
       }
     }
     const from = delta.fromName.trim() || delta.fromVersion;
