@@ -32,7 +32,7 @@ function study(): readonly Command[] {
   const plan = (viewId: string, name: string, scale: number, from: { x: number; y: number }, to: { x: number; y: number }): Command => ({
     type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: at(from.x, from.y), max: at(to.x, to.y) }, props: { level: "Level 1", scale, discipline: "architecture" },
   });
-  // The last head sits below its box, so the long labels beside the heads print clear of each other.
+  // The outer heads sit below their boxes, so the long labels beside the heads print clear of each other.
   const callout = (itemId: string, viewId: string, x: number, headY = 2000): Command => ({
     type: "add_drawing_item", itemId, ownerId: planId, shape: "callout", points: [at(x, -1000), at(x + 2400, 1000), at(x, headY)], callout: { viewId },
   });
@@ -41,14 +41,14 @@ function study(): readonly Command[] {
     plan(enlargedId, "Set proof enlarged toilets", 48, { x: 0, y: -1000 }, { x: 2400, y: 1000 }),
     plan(stairId, "Set proof stair plan", 48, { x: 4400, y: -1000 }, { x: 6800, y: 1000 }),
     plan(removedId, "Set proof old detail", 48, { x: 8800, y: -1000 }, { x: 11_200, y: 1000 }),
-    callout("co-g036-enlarged", enlargedId, 0),
+    callout("co-g036-enlarged", enlargedId, 0, -2200),
     callout("co-g036-stair", stairId, 4400),
     callout("co-g036-removed", removedId, 8800, -2200),
     // The view goes; its callout stays and prints "VIEW REMOVED".
     { type: "delete_view", viewId: removedId },
-    { type: "create_sheet", sheetId, number, name: "SET PROOF AND DRAWING INDEX", discipline: "general", group: "Coordination", sortOrder: 821, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId, number, name: "SET PROOF & INDEX", discipline: "general", group: "Coordination", sortOrder: 821, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-g036-plan", sheetId, viewId: planId, center: { x: 102, y: 62 }, scale: 96 },
-    { type: "place_viewport", viewportId: "vp-g036-enlarged", sheetId, viewId: enlargedId, center: { x: 102, y: 170 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-g036-enlarged", sheetId, viewId: enlargedId, center: { x: 102, y: 170 }, scale: 48, northArrowOffsetMm: { x: -28, y: 10 } },
   ];
 }
 

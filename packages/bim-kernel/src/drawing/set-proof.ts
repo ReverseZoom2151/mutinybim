@@ -7,6 +7,9 @@
  * drawing index (the placed sheet list schedules, or a list supplied from an issued or received set) against the
  * sheets and what their title blocks print. Both are read-only.
  */
+import { drawingCaps } from "../annotation/drawing-caps";
+import { organizationOf } from "../organization/model";
+import { evaluateScheduleV2 } from "../schedules/paper";
 import { scheduleV1ToV2 } from "../schedules/engine/v1";
 import { openScheduleWithFallback } from "../schedules/engine";
 import type { ScheduleDefinitionV2 } from "../schedules/definition";
@@ -158,11 +161,11 @@ const textKey = (s: string): string => s.trim().replace(/\s+/g, " ").toUpperCase
  * that differs only in format (`number_format`, a note). Kinds: `not_in_set` (an index line no sheet has),
  * `not_in_index` (a sheet the index leaves out), `title_differs` and `revision_differs` (against what the sheet's title
  * block prints: its title, in capitals, and its latest revision). An index line with no title or revision is not
- * compared on that field. An index built from a sheet list schedule prints the sheets' own values, so only sheets
- * left out by its filters can differ.
+ * compared on that field. For sheet lists, use the evaluated cells, including formulas and the list's filters.
  */
 export function sheetIndexCheck(model: ModelState, opts: SheetIndexCheckOptions = {}): SheetIndexCheckResult {
   const sheets = liveSheets(model, opts.sheetIds);
+  const printed = organizationOf(model).printCapitals ? drawingCaps : (text: string) => text;
   const placedOn = new Map<string, string[]>();
   const numberOf = new Map((elementsOfKind(model.elements, "sheet") as readonly Sheet[]).filter((s) => !s.deleted).map((s) => [String(s.id), s.number]));
   for (const vp of elementsOfKind(model.elements, "viewport")) {
@@ -179,23 +182,40 @@ export function sheetIndexCheck(model: ModelState, opts: SheetIndexCheckOptions 
       .filter((v) => !v.deleted && v.viewType === "schedule" && (placedOn.get(String(v.id))?.length ?? 0) > 0 && (() => { const d = storedDefinition(v); return !!d && listsSheets(d); })())
       .map((v) => String(v.id));
     if (ids.length === 0) throw new Error("No sheet list schedule is placed on a sheet. Place one, or supply the index as a list.");
-    const listed: string[] = [];
+    const listed = new Set<string>();
+    entries = [];
     for (const id of ids) {
       const view = model.elements[id];
       if (view?.kind !== "view" || view.deleted || view.viewType !== "schedule") throw new Error(`${id} is not a schedule view.`);
       const def = storedDefinition(view);
       if (!def || !listsSheets(def)) throw new Error(`${view.name} is not a sheet list schedule.`);
       const rows = openScheduleWithFallback(model, def, { viewId: view.id, revision: model.revision }).rows();
-      for (const row of rows.rowElementIds ?? rows.elementIds.map((e) => [e])) for (const e of row) if (!listed.includes(e)) listed.push(e);
+      const table = evaluateScheduleV2(rows, def, model.settings?.unitSystem);
+      // Field paths survive a renamed heading. Computed cells use the column id, or the printed heading.
+      const column = (labels: readonly string[]) => {
+        const matches = (key: string | null) => !!key && labels.includes(key.trim().toLowerCase().replace(/[_-]/g, " "));
+        const index = table.columnKeys?.findIndex(matches) ?? -1;
+        return index >= 0 ? index : table.headings.findIndex(matches);
+      };
+      const number = column(["number", "sheet number", "sheet no.", "sheet no"]);
+      const title = column(["name", "title", "sheet name", "sheet title"]);
+      const revision = column(["revision", "rev", "rev."]);
+      if (number < 0) throw new Error(`${view.name} has no sheet number column to check.`);
+      for (const [i, cells] of table.rows.entries()) {
+        if ((table.rowStyles?.[i] ?? "item") !== "item") continue;
+        const entry = {
+          number: printed(cells[number] ?? "").trim(),
+          ...(title >= 0 ? { title: printed(cells[title] ?? "") } : {}),
+          ...(revision >= 0 ? { revision: printed(cells[revision] ?? "") } : {}),
+        };
+        // Multiple placements can repeat a sheet. Keep different printed values for the same sheet.
+        const key = JSON.stringify([table.elementIds[i], entry]);
+        if (listed.has(key)) continue;
+        listed.add(key);
+        entries.push(entry);
+      }
       schedules.push({ scheduleId: view.id, name: view.name, placedOn: placedOn.get(view.id) ?? [] });
     }
-    // A sheet list prints each sheet's own number, title and latest revision.
-    entries = listed.flatMap((id) => {
-      const s = model.elements[id];
-      if (s?.kind !== "sheet" || s.deleted) return [];
-      const rev = lastRevision(s.props?.revisions);
-      return [{ number: s.number, title: s.title, ...(rev ? { revision: rev.number } : {}) }];
-    });
   }
 
   const findings: SheetIndexFinding[] = [];
@@ -222,7 +242,7 @@ export function sheetIndexCheck(model: ModelState, opts: SheetIndexCheckOptions 
     if (e.title !== undefined && textKey(e.title) !== title) {
       findings.push({ kind: "title_differs", indexNumber: e.number, sheetId: sheet.id, sheetNumber: sheet.number, index: e.title, printed: title, message: `the index titles ${e.number} "${e.title}"; its title block prints "${title}"` });
     }
-    const rev = lastRevision(sheet.props?.revisions)?.number ?? "";
+    const rev = printed(lastRevision(sheet.props?.revisions)?.number ?? "");
     if (e.revision !== undefined && e.revision.trim() !== rev.trim()) {
       findings.push({ kind: "revision_differs", indexNumber: e.number, sheetId: sheet.id, sheetNumber: sheet.number, index: e.revision, printed: rev, message: `the index lists ${e.number} at revision "${e.revision}"; its title block's latest revision is ${rev ? `"${rev}"` : "none"}` });
     }

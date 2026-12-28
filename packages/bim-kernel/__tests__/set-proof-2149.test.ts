@@ -6,7 +6,8 @@
  * "—" for the sheet. A callout to a placed view, or one in a plan on no sheet, is not reported. The index check reads a
  * drawing index against the sheets and what their title blocks print.
  */
-import { DEFAULT_SETTINGS, commandSchema, executeCommand, setProof, sheetIndexCheck, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition } from "../src";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, commandSchema, executeCommand, setProof, sheetIndexCheck, sheetProof, withUpgradePolicy, type ModelState, type ScheduleDefinition } from "../src";
+import { scheduleV1ToV2 } from "../src/schedules/engine/v1";
 
 const FT = 304.8;
 
@@ -69,6 +70,19 @@ describe("set-mode Print Proof (#2149)", () => {
     expect(callouts.find((f) => f.ids[0] === "co-no-label")?.message).toContain("label is hidden");
   });
 
+  it("does not borrow a nearby dash for a hidden callout", () => {
+    const hidden = run(m, { type: "set_view_properties", viewId: "v-plan", props: { hiddenDraftingCategories: ["callouts"] } });
+    // At 1:96 the section bubble's centre is 6.35 mm (2 ft in model space) before the cut.
+    // Its dash prints exactly where the hidden, unlabelled callout's dash would have been.
+    const section = run(hidden, {
+      type: "create_view", viewId: "unplaced-cut", viewType: "section", name: "Section through plan",
+      props: { scale: 96, section: { start: { x: 46 * FT, y: 18 * FT }, end: { x: 54 * FT, y: 18 * FT }, direction: 1, depthMm: 1000 } },
+    });
+    const scene = buildSheetSceneFor(section, "s-plan", { projectName: "Proof" });
+    expect(scene.primitives.filter((p) => p.kind === "text" && p.text === "—")).toHaveLength(1);
+    expect(setProof(section).counts.callout_unresolved).toBe(0);
+  });
+
   it("matches the one-sheet proof for every other kind, and the one-sheet proof alone adds no callout finding", () => {
     const one = sheetProof(m, "s-plan");
     expect(one.callouts).toBeUndefined();
@@ -97,6 +111,29 @@ describe("drawing index check (#2149)", () => {
     expect(r.schedules).toEqual([{ scheduleId: "v-index", name: "Drawing index", placedOn: ["G-001"] }]);
     expect(r.entries).toBe(2);
     expect(r.findings.map((f) => [f.kind, f.sheetNumber])).toEqual([["not_in_index", "A-501"]]);
+  });
+
+  it("checks the number, title and revision a v2 formula prints", () => {
+    const base = scheduleV1ToV2({ category: "sheet_list", columns: [{ field: "number" }, { field: "name" }, { field: "revision" }],
+      filters: [{ field: "number", op: "equals", value: "A-101" }] });
+    for (const [column, kind] of [["revision", "revision_differs"], ["name", "title_differs"], ["number", "not_in_set"]] as const) {
+      const scheduleV2 = { ...base, columns: base.columns.map((c) => c.id === column ? { id: column, kind: "formula", expression: "1" } : c) };
+      const state = run(m, { type: "create_view", viewId: "v-calculated", name: "Issued values", viewType: "schedule", props: { scheduleV2 } });
+      const r = sheetIndexCheck(state, { sheetIds: ["s-plan"], scheduleIds: ["v-calculated"] });
+      expect(r.counts[kind]).toBe(1);
+      if (column === "revision") expect(r.findings[0]).toMatchObject({ index: "1", printed: "2" });
+    }
+  });
+
+  it("compares the printed revision with the project's capitals setting", () => {
+    const lower = run(m, { type: "set_sheet_properties", sheetId: "s-plan", revisions: [{ number: "a", date: "2026-12-01", description: "Bid" }] });
+    const upper = run(lower, { type: "set_print_capitals", capitals: true });
+    const check = (state: ModelState, revision: string) =>
+      sheetIndexCheck(state, { sheetIds: ["s-plan"], entries: [{ number: "A-101", revision }] }).findings;
+    expect(check(lower, "A")[0]).toMatchObject({ kind: "revision_differs", printed: "a" });
+    expect(check(upper, "A")).toEqual([]);
+    expect(check(upper, "b")[0]).toMatchObject({ kind: "revision_differs", printed: "A" });
+    expect(sheetIndexCheck(upper).counts.revision_differs).toBe(0);
   });
 
   it("reads a supplied index against the title blocks", () => {

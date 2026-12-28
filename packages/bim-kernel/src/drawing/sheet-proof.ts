@@ -75,6 +75,7 @@ import { OutlineGrid } from "../outline-grid";
 import { modelFills, proofViewports, ProofViewports, viewportTextAt, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
 import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
+import { draftingItemShown } from "../view-categories";
 import { calloutHead, HEAD_RADIUS_MM } from "../annotation/callouts";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
@@ -421,7 +422,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     if (hasSheetNotes && faces) shaded.push({ view, faces });
     markFrames?.set(view.id, frame);
     for (const t of texts) viewTextKeys.add(key(t.text, t.at));
-    if (opts.callouts) unresolvedCallouts(model, [...new Set([rawView.id, view.id])].flatMap((id) => index.itemsByOwner.get(id) ?? []), view.id, frame, texts, callouts);
+    if (opts.callouts) unresolvedCallouts(model, [...new Set([rawView.id, view.id])].flatMap((id) => index.itemsByOwner.get(id) ?? []), view, frame, texts, callouts);
     if (facesUnordered && !opts.labelsOnly) {
       findings.push({ kind: "faces_unordered", ids: [rawView.id], viewId: rawView.id, at: round(frame.center), message: `Too many surfaces in view ${rawView.id} pass through each other to put in order, so a far one may print over a near one. Hide the parts that overlap, crop the view tighter, or print it in the hidden line style.` });
     }
@@ -588,7 +589,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
  * "(NOT ON A SHEET)" or "VIEW REMOVED" beside the head, or, with the label hidden, the "—" in its lower half. Only
  * what printed counts: a callout the view hides or leaves off prints no text to find.
  */
-function unresolvedCallouts(model: ModelState, items: readonly DrawingItem[], viewId: string, frame: ViewFrame, texts: readonly TextPrim[], out: UnresolvedCallout[]): void {
+function unresolvedCallouts(model: ModelState, items: readonly DrawingItem[], view: ViewElement, frame: ViewFrame, texts: readonly TextPrim[], out: UnresolvedCallout[]): void {
   const near = (want: string, at: Vec2, within: number): TextPrim | undefined => {
     let best: TextPrim | undefined;
     let bestD = within;
@@ -602,7 +603,7 @@ function unresolvedCallouts(model: ModelState, items: readonly DrawingItem[], vi
   for (const item of items) {
     const spec = item.callout;
     const headAt = item.points[2];
-    if (item.shape !== "callout" || item.deleted || !spec || !headAt) continue;
+    if (item.shape !== "callout" || !draftingItemShown(view, item) || !spec || !headAt) continue;
     const live = calloutHead(model, spec);
     if (live.resolved) continue;
     const head = modelToPaper(frame, headAt);
@@ -611,7 +612,7 @@ function unresolvedCallouts(model: ModelState, items: readonly DrawingItem[], vi
     const label = spec.showLabel !== false ? near(name, { x: head.x + HEAD_RADIUS_MM + 2, y: head.y }, HEAD_RADIUS_MM) : undefined;
     const mark = label ?? near(live.bottom, head, HEAD_RADIUS_MM);
     if (!mark) continue;
-    out.push({ calloutId: item.id, viewId, targetViewId: spec.viewId, removed: !live.viewName, printed: label ? name : "", at: round(mark.at) });
+    out.push({ calloutId: item.id, viewId: view.id, targetViewId: spec.viewId, removed: !live.viewName, printed: label ? name : "", at: round(mark.at) });
   }
 }
 
