@@ -615,6 +615,11 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  const greyed = (restored.props as ViewProps | undefined)?.halftoneElementIds;
+  if (greyed?.length && !peersReadStoredFeature(VIEW_HALFTONE_ELEMENTS_FEATURE)) {
+    const previous = (existing as ViewProps | undefined)?.halftoneElementIds;
+    if (canonicalJson(greyed) !== canonicalJson(previous ?? [])) return HALFTONE_IDS_UNREAD;
+  }
   // The stored write also covers duplication and undo. An older peer may
   // keep measured cells in place but cannot receive a new or changed one.
   const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
@@ -1696,7 +1701,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.detailSource !== undefined && viewType !== "detail") fail("Only a detail view can record a library detail source.", [viewId]);
   if (props.detailSource !== undefined && !peerReads(DETAIL_SOURCE_FEATURE)) fail("Where a placed detail came from can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
-  if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail("Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail(HALFTONE_IDS_UNREAD, [viewId]);
   if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -3409,3 +3414,5 @@ function documentIssue(base: ModelState, after: ModelState, touched: readonly El
 function refusal(message: string, ids: readonly ElementId[], code: "invalid_value" | "in_use" = "invalid_value"): ExecuteResult {
   return { ok: false, error: { code, message, elementIds: ids } };
 }
+
+const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

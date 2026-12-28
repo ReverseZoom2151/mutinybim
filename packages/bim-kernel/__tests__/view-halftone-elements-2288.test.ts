@@ -104,3 +104,20 @@ describe("halftone elements in one view (#2288)", () => {
     expect(view(after).props?.hiddenElementIds).toEqual(["box-b"]);
   });
 });
+
+it("does not duplicate a grey list onto a peer that cannot preserve it", () => {
+  const m = setView(twoBoxes(), { halftoneElementIds: ["box-a"] });
+  const copy = { type: "duplicate_view", viewId: "v3", newViewId: "copy" };
+  expect(() => run(m, copy, (f) => f !== VIEW_HALFTONE_ELEMENTS_FEATURE)).toThrow(/Greying individual/);
+  expect(run(m, copy, () => true).elements.copy).toMatchObject({ props: { halftoneElementIds: ["box-a"] } });
+});
+
+it("greys an ordinary drafting line in the rendered detail", () => {
+  let m = run(twoBoxes(), { type: "create_view", viewType: "detail", viewId: "detail", name: "Detail" });
+  m = run(m, { type: "add_drawing_item", itemId: "stroke", ownerId: "detail", shape: "line", points: [{ x: 0, y: 0 }, { x: 200, y: 200 }] });
+  const tones = (model: ModelState) => buildViewScene(model, "detail", []).scene.primitives
+    .flatMap((p) => p.kind === "line" ? [p.tone ?? "ink"] : []);
+  expect(tones(m)).toEqual(["ink"]);
+  m = run(m, { type: "set_view_properties", viewId: "detail", props: { halftoneElementIds: ["stroke"] } });
+  expect(tones(m)).toEqual(["halftone"]);
+});
