@@ -5768,7 +5768,7 @@ export interface ReviewResponse {
   readonly decidedOn: string; readonly choice: ReviewChoice; readonly delegationRef?: string;
 }
 export interface ReviewAssignmentEvidence { readonly arrivals?: readonly ReviewArrival[]; readonly responses?: readonly ReviewResponse[] }
-export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "not-the-reviewer" | "delegate-not-checked";
+export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked";
 export type ReviewHistoryEntry =
   | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
   | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };

@@ -34,4 +34,6 @@ Only rows that still need action appear in `outstanding`. Choose a required stan
 | Accepted, changes requested, declined | The latest counted answer about the current revision. |
 | Unresolved | Two different answers were given on the same latest day. Neither is picked. |
 
+Sending the same pinned revision again leaves its answer in force. The latest arrival is shown and earlier deliveries remain in `history` as `repeat-delivery`, so the arrival behind an answer can always be found. If the latest day's answers agree, the first by id sets the state and the others remain in history as `same-day-answer`. When they disagree, all of that day's answers appear in `conflicting`.
+
 When the matrix holds a new revision, the reviewer stays and the earlier arrival and answer move to `history` with the reason `earlier-revision`. An answer from before the assignment or before its arrival, or from anyone but the named person, is listed in history but not counted. A response can name a `delegationRef`, but this read does not check delegations, so it is listed as `delegate-not-checked`. Run `npm run example -- review-assignments` to try it. G-902 shows a reviewer whose acceptance of R1 is in history while R2 waits for an answer. The read sends nothing and is not a signature or approval to issue.

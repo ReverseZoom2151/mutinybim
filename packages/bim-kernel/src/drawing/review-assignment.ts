@@ -46,7 +46,7 @@ export interface ReviewAssignmentEvidence {
 
 /** Why an arrival or answer is listed but does not set the current state. */
 export type ReviewHistoryReason =
-  | "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer"
+  | "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery"
   | "not-the-reviewer" | "delegate-not-checked";
 
 export type ReviewHistoryEntry =
@@ -189,13 +189,19 @@ export function buildReviewAssignments(matrix: DeliverableMatrix, assignments: r
     const latest = counted[0]?.response;
     const sameDay = latest ? counted.filter(({ response }) => response.decidedOn === latest.decidedOn).map(({ response }) => response) : [];
     const conflict = sameDay.some((r) => r.choice !== latest?.choice);
-    for (const { response: r, arrival: a } of counted.slice(sameDay.length)) history.push({ kind: "response", response: r, artifact: a.artifact, reason: "later-answer" });
-    const arrival = own.filter((a) => current.has(a.id)).sort((a, b) => byText(b.arrivedOn, a.arrivedOn) || byText(a.id, b.id))[0] ?? null;
+    // A disagreement displays every latest-day answer. Otherwise only the first is shown.
+    for (const { response: r, arrival: a } of counted.slice(conflict ? sameDay.length : 1)) {
+      history.push({ kind: "response", response: r, artifact: a.artifact,
+        reason: r.decidedOn === latest?.decidedOn ? "same-day-answer" : "later-answer" });
+    }
+    const [arrival = null, ...previous] = own.filter((a) => current.has(a.id)).sort((a, b) => byText(b.arrivedOn, a.arrivedOn) || byText(a.id, b.id));
+    for (const a of previous) history.push({ kind: "arrival", arrival: a, reason: "repeat-delivery" });
     const response = latest && !conflict ? latest : null;
     const state: ReviewAssignmentState = matrixRow.status === "waived" ? "not-required" : !artifact || !arrival ? "awaiting-file" :
       conflict ? "unresolved" : response ? response.choice : "awaiting-response";
     const dated = (entry: ReviewHistoryEntry) => entry.kind === "arrival" ? entry.arrival.arrivedOn : entry.response.decidedOn;
-    history.sort((a, b) => byText(dated(b), dated(a)) || byText(a.kind, b.kind));
+    const id = (entry: ReviewHistoryEntry) => entry.kind === "arrival" ? entry.arrival.id : entry.response.id;
+    history.sort((a, b) => byText(dated(b), dated(a)) || byText(a.kind, b.kind) || byText(id(a), id(b)));
     return { assignment, artifact, state, arrival, response, conflicting: conflict ? sameDay : [], history };
   });
   const counts = Object.fromEntries(states.map((s) => [s, rows.filter((row) => row.state === s).length])) as Record<ReviewAssignmentState, number>;

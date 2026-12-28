@@ -90,3 +90,27 @@ it("refuses inputs it cannot read exactly", () => {
   expect(() => row(rev1, [arrival1], [{ ...accepted1, choice: "approved" as never }])).toThrow(/accepted, changes-requested or declined/);
   expect(() => buildReviewAssignments(matrix(rev1), [assignment, assignment])).toThrow(/once/);
 });
+
+it("retains every delivery of the same file, including the one backing an acceptance", () => {
+  const later = { ...arrival1, id: "later", arrivedOn: "2026-03-04" };
+  const report = row(rev1, [arrival1, later], [accepted1]);
+  expect(report).toMatchObject({ state: "accepted", arrival: later, response: accepted1 });
+  expect(report.history).toEqual([{ kind: "arrival", arrival: arrival1, reason: "repeat-delivery" }]);
+  expect(row(rev1, [later, arrival1], [accepted1])).toEqual(report);
+});
+
+it("accounts for matching answers on the same day and keeps all conflicting ones separate", () => {
+  const second = { ...accepted1, id: "answer-2" };
+  const third = { ...accepted1, id: "answer-3" };
+  const dissent: ReviewResponse = { ...accepted1, id: "answer-4", choice: "declined" };
+  const report = row(rev1, [arrival1], [third, accepted1, second]);
+  expect(report).toMatchObject({ state: "accepted", response: accepted1, conflicting: [] });
+  expect(report.history).toEqual([second, third].map((response) =>
+    ({ kind: "response", response, artifact: rev1, reason: "same-day-answer" })));
+  expect(row(rev1, [arrival1], [second, accepted1, third])).toEqual(report);
+  const conflict = row(rev1, [arrival1], [dissent, third, second, accepted1]);
+  expect(row(rev1, [arrival1], [accepted1, second, third, dissent])).toEqual(conflict);
+  expect(conflict).toMatchObject({
+    state: "unresolved", response: null, conflicting: [accepted1, second, third, dissent], history: [],
+  });
+});
