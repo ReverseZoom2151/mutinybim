@@ -2927,6 +2927,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["insulation fit example", "roof insulation example", "insulation", "lining", "air gap", "penetration"],
   },
   {
+    name: "cad-revision-pair-check",
+    title: "Check two CAD and vector PDF revision pairs",
+    fixture: "showcase",
+    builds: "Cross-checks the four saved synthetic A-101 underlays and reports a new CAD partition missing from the reissued PDF.",
+    topics: ["CAD", "DXF", "DWG", "PDF", "revision compare", "underlay", "Showcase"],
+  },
+  {
     name: "wall-top-slab-clearance",
     title: "Wall head below a named slab",
     builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
