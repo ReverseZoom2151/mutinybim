@@ -824,6 +824,12 @@ describe("examples: every showcase script runs through the core tools", () => {
         assumed: { status: "CONFLICT", firstConflictMm: 0 },
         measured: { status: "PASS", firstConflictMm: null },
       } },
+      { label: "C-108 sampled seam · same face geometry in reversed order", value: {
+        lowFirst: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining("cross_slope_exceeded")] },
+        highFirst: { status: "CONFLICT", firstConflictMm: 0, findings: [expect.stringContaining("cross_slope_exceeded")] },
+        exactStep: { status: "NOT_EVALUATED", firstConflictMm: 0, findings: [expect.stringContaining("disagreeing elevations")] },
+        equalHeight: { status: "PASS", firstConflictMm: null, findings: [] },
+      } },
       { label: "C-108 trench · 5 ft request", value: {
         planOnly: { status: "PASS", firstConflictMm: null },
         defaultTerrain: { status: "CONFLICT", firstConflictMm: 3600 },
@@ -1080,6 +1086,21 @@ describe("examples: every showcase script runs through the core tools", () => {
       label: "Ground along the pipe",
       value: expect.objectContaining({ invertBasis: "pipe_geometry", groundPieces: 2, coverage: { requested: 10, known: 8, missingStationsMm: [4000, 5000] } }),
     });
+  }, 120_000);
+
+  it("cad-utility-revision reads the sewer in both survey revisions and finds the downstream invert 40 mm lower", async () => {
+    const result = await run("cad-utility-revision");
+    const report = result.report?.find((r) => r.label === "Survey revision of the sewer")?.value as {
+      saved: { invertBasis: string }; before: { state: string; reversed: boolean }; after: { state: string; reversed: boolean; planShiftMm: number[] };
+      revisionInvertShiftMm: number[];
+    } | undefined;
+    if (!report) throw new Error("Expected the survey revision report");
+    expect(report.saved.invertBasis).toBe("pipe_geometry");
+    expect(report.before).toMatchObject({ state: "read", reversed: false });
+    expect(report.after).toMatchObject({ state: "read", reversed: true, planShiftMm: [0, 20] });
+    expect(report.revisionInvertShiftMm).toEqual([0, -40]);
+    // A read: the two linked drawings are the only underlays, and both are unchanged.
+    expect(ofKind(result.model, "drawing_underlay")).toHaveLength(2);
   }, 120_000);
 
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
