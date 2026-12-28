@@ -8095,7 +8095,13 @@ export interface CopyDetached { readonly copyId: string; readonly field: "host" 
 /** A door or window copied with its wall: station along the wall and sill, mm. */
 export interface CopiedOpening { readonly sourceId: string; readonly copyId: string; readonly hostId: string; readonly openingType: string; readonly stationMm: number; readonly sillMm: number }
 /** What a copied wall or opening leaves behind, and why. */
-export interface CopyLeftBehind { readonly id: string; readonly kind: "unselected_opening" | "wall_mounted_part" | "drawing_tag" | "group"; readonly sourceId: string; readonly reason: string }
+export interface CopyLeftBehind { readonly id: string; readonly kind: "unselected_opening" | "wall_mounted_part" | "drawing_tag" | "group" | "joined_wall"; readonly sourceId: string; readonly reason: string }
+/** One end of a copied wall that meets another wall, on the target or at the source: its join there and at the source, the copies it meets in place of the source's partners (rewired), partners not copied (lost) and walls already on the level it now meets (met). */
+export interface CopiedWallEnd {
+  readonly copyId: string; readonly sourceId: string; readonly end: "start" | "end";
+  readonly style: "butt" | "miter" | "tee" | "cross" | "free"; readonly sourceStyle: "butt" | "miter" | "tee" | "cross" | "free";
+  readonly rewired: readonly string[]; readonly lost: readonly string[]; readonly met: readonly string[];
+}
 export interface LevelCopyResult {
   readonly level: string; readonly levelName: string; readonly ids: Readonly<Record<string, string>>;
   readonly openEnds: readonly CopyOpenEnd[]; readonly rejoined: readonly CopyRejoined[]; readonly detached: readonly CopyDetached[];
@@ -8103,11 +8109,13 @@ export interface LevelCopyResult {
   readonly dzMm: number; readonly stretched: readonly string[];
   /** Doors and windows copied with their walls on this level. */
   readonly openings: readonly CopiedOpening[];
+  /** The copied walls' ends that meet another wall here or at the source, and how. */
+  readonly wallEnds: readonly CopiedWallEnd[];
 }
 export interface CopyToLevelsResult {
   readonly sourceLevel: string; readonly sourceLevelName: string; readonly copies: readonly LevelCopyResult[];
   readonly copied: number; readonly openEnds: number; readonly rejoined: number;
-  /** Openings not chosen, parts mounted on a copied wall, drawing tags and groups: the same on every target. */
+  /** Openings not chosen, parts mounted on a copied wall, drawing tags, groups and walls joined to a copied wall that aren't copied: the same on every target. */
   readonly leftBehind: readonly CopyLeftBehind[];
 }
 /** A linked wall, door or window, or room as ctx.model.linkedWalls(), linkedOpenings() and linkedSpaces() return them (model mm). Only these fields are read. */

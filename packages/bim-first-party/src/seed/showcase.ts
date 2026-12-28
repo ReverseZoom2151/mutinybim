@@ -455,6 +455,7 @@ import { HYDRONIC_BRANCHES_SCHEMATIC_HIDDEN, showcaseHydronicBranches, showcaseH
 import { UNIT_DROP_SCHEMATIC_HIDDEN, showcaseUnitDrops, showcaseUnitDropSheet } from "./showcase-unit-drop";
 import { REJOIN_GROUP, REJOIN_SYSTEM, showcaseTypicalFloorRejoinCopy, showcaseTypicalFloorRejoinSheet, showcaseTypicalFloorRejoinUnit } from "./showcase-typical-floor-rejoin";
 import { showcaseWallCopy, showcaseWallCopySheet, showcaseWallCopySource } from "./showcase-wall-copy";
+import { showcaseJoinedWallCopy, showcaseJoinedWallCopySheet, showcaseJoinedWallCopySource } from "./showcase-joined-wall-copy";
 import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, PIECE_MARK_TAG_STYLE, showcasePrecastTags } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams, showcaseTieBeamCheck } from "./showcase-beam-concrete";
 import { EXCLUDE_FOOTING_BODIES, showcaseFootingBodies, showcaseFootingBodiesSheet } from "./showcase-footing-bodies";
@@ -9676,6 +9677,11 @@ function buildShowcase(modelId: string): ModelState {
   const wallCopy = showcaseWallCopy(m);
   m = runCmds(m, wallCopy.commands);
   m = runCmds(m, showcaseWallCopySheet(m, wallCopy.leftBehind));
+  // A-1171 (#2325): three joined walls and a door copied to Level 2; the corners join again, a partition stays behind.
+  m = runCmds(m, showcaseJoinedWallCopySource());
+  const joinedWallCopy = showcaseJoinedWallCopy(m);
+  m = runCmds(m, joinedWallCopy.commands);
+  m = runCmds(m, showcaseJoinedWallCopySheet(m, joinedWallCopy.plan));
   // M-210: condensate drains routed square to fan coil units turned 6° and 0.41° off the model's axes (parts.connectorAt).
   m = runCmds(m, showcaseConnectorFrameUnits());
   m = runCmds(m, showcaseConnectorFrameRuns(m));

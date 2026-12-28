@@ -253,6 +253,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-wall-to-typical-floor", title: "Copy a wall with its door and window to another level",
     builds: "Draws a 24 ft wall on Level 1 with a door and two windows, then copies the wall, the door and the first window to Level 2 in one edit with building.copyToLevels: the copy keeps the wall's plan line, type and height above its level, each opening keeps its station along the wall and its sill, ids and marks follow the level token (w-1c-north-1 to w-2c-north-1, 1C-D1 to 2C-D1), and leftBehind names the second window, left out on purpose.",
     topics: ["copy wall", "copy walls", "copy wall to level", "copy wall with doors", "copy wall with windows", "copy doors and windows", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "station", "sill", "paste aligned"] },
+  { name: "copy-joined-walls-to-typical-floor", title: "Copy several joined walls to another level",
+    builds: "Draws three walls on Level 1 meeting at two corners, a door in one and a partition teeing into another, plus a core wall already on Level 2, then copies the three walls and the door to Level 2 in one edit with building.copyToLevels: the corners join again on Level 2 in the same style (each copied end's rewired copies in wallEnds), the partition is named in leftBehind as a joined wall that isn't copied, and the copied north wall's start reports the core wall it now meets.",
+    topics: ["copy joined walls", "copy several walls", "copy room walls", "copy walls to level", "wall joins", "wall corners", "rewire joins", "wall ends", "wallEnds", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "joined wall"] },
   {
     name: "level-area-coverage",
     title: "Check area by level",
