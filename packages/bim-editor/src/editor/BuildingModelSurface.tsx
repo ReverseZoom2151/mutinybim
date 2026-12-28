@@ -25,7 +25,7 @@ import { useViewLight } from './lighting/use-view-light'
 import { viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
 import { useRenderExportController } from './lighting/useRenderExportController'
 import type { ConnectionStatus, Presence, SaveState } from '@permitzip/bim-sync'
-import { editAccess } from './edit-access'
+import { editAccess, editAccessMark } from './edit-access'
 import type { ConnectionProblem } from './operator-messages'
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
@@ -4540,6 +4540,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       data-testid="building-model-root"
       data-phase={loadError ? 'error' : phase ? 'loading' : 'ready'}
       data-open={open.kind === 'model' ? open.mode : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}`}
+      data-mutiny-edit-access={editAccessMark({ canEdit, status, problem, editPaused: sessionChrome.editPaused })}
     >
       <div className={partEditor || shapeEditor ? 'hidden' : 'contents'} inert={!!partEditor || !!shapeEditor}>
       {hosted && HostHeaderTrailing ? <HostHeaderTrailing>{headerStatus}</HostHeaderTrailing> : null}

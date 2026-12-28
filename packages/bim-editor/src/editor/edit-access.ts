@@ -27,3 +27,18 @@ export function editAccess({ status, model, problem, live, requireWriteGrant, ed
         : refused ?? 'Connecting to the model server…',
   }
 }
+
+/**
+ * What the editor root says about editing, for a check that drives the page (#3500): `edit` when this person can change the
+ * model, `view` once the server has said they may only look, `waiting` until it has said either. A screen session starts
+ * only on `view`; the server still refuses every edit from a viewer whatever the page sends.
+ */
+export function editAccessMark({ canEdit, status, problem, editPaused }: {
+  readonly canEdit: boolean
+  readonly status: ConnectionStatus | 'read_only'
+  readonly problem: ConnectionProblem | null
+  readonly editPaused: string | null
+}): 'edit' | 'view' | 'waiting' {
+  if (canEdit) return 'edit'
+  return editPaused === MODEL_VIEW_ONLY || problem?.kind === 'no_access' || status === 'denied' ? 'view' : 'waiting'
+}

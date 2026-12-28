@@ -32,6 +32,7 @@ paintPatternsBesidePage()
 
 const callback = readNativeCallback()
 const userName = new URLSearchParams(location.search).get('name') ?? 'You'
+const viewOnly = new URLSearchParams(location.search).get('access') === 'view'
 
 function isDemoConfig(value: unknown): value is DemoConfig {
   if (typeof value !== 'object' || value === null || !('authority' in value)) return false
@@ -84,7 +85,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     partPreview: config.authority === 'in-process' && config.drawingSets,
     devProposalQueue: config.authority === 'in-process',
     showcaseSeed: config.authority === 'in-process' && projectId === 'showcase-demo',
-    authorityUrl: external?.authorityUrl ?? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`,
+    // `access=view` (#3500): the local server serves this page's socket as a viewer, so nothing here can edit.
+    authorityUrl: external?.authorityUrl ?? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync${viewOnly ? '?access=view' : ''}`,
     userId,
     displayName,
     firmParts,

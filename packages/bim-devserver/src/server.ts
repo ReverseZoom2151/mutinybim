@@ -37,6 +37,7 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { eachInTurn, InMemoryBranchHost, kernelScheduleEvaluator, presenceSender, type SyncHub } from "@permitzip/bim-sync";
+import { syncPrincipal } from "./screen-session";
 import { readRequestBody } from "./request-body";
 import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
@@ -785,7 +786,8 @@ async function main() {
           return;
         }
         joined = target;
-        joined.join(conn);
+        // `access=view` (#3500): a viewer, whose edits the hub refuses.
+        joined.join(conn, syncPrincipal(request.url));
       }
       await joined.handle(conn, raw);
     };
