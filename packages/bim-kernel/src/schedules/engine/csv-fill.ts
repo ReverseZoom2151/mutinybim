@@ -230,6 +230,12 @@ function readValue(text: string, unit: string | null, column: RowSetColumn): num
  * can't read at all.
  */
 export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsvFillSpec): ScheduleCsvFill {
+  return evaluateScheduleCsv(session, spec, "stage");
+}
+
+// The dry run and the writer share one parse, match and cell validation path.
+// Keep each line's write plan just long enough to validate atomicity.
+function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec, mode: "stage" | "check"): ScheduleCsvFill {
   if (!spec || typeof spec !== "object") fail("Give the CSV fill as { csv, match, columns, apply }.");
   if (!spec.match || typeof spec.match.csv !== "string" || typeof spec.match.column !== "string") fail("Say which CSV heading holds the key and which schedule column it must equal: match: { csv, column }.");
   if (!isReadonlyArray(spec.columns) || spec.columns.length === 0) fail("Map at least one CSV heading to a schedule column (columns).");
@@ -273,8 +279,8 @@ export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsv
     if (m.unit !== undefined && (typeof m.unit !== "string" || m.unit.trim() === "")) fail(`Give "${m.column}"'s unit as text, like "m" or "in".`);
     return { map: m, column, valueAt: at(m.csv), unitAt: m.unitFrom !== undefined ? at(m.unitFrom) : null };
   });
-  const chosen = new Set(spec.apply);
   const dataLines = new Set(data.map((r) => r.line));
+  const chosen = mode === "check" ? dataLines : new Set(spec.apply);
   for (const n of chosen) if (!dataLines.has(n)) fail(`Line ${n} is not a data line of the CSV (the heading is line 1).`);
 
   const keyCount = new Map<string, number>();
@@ -342,7 +348,7 @@ export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsv
     if (match.status === "applied") {
       if (cells.some((c) => c.status === "invalid")) out = { ...out, status: "invalid", reason: "A value on this line can't be written, so nothing on it is." };
       else if (lineCommands.length === 0) out = { ...out, status: "nothing_to_apply", reason: "Every mapped value on this line is blank." };
-      else {
+      else if (mode === "stage") {
         commands.push(...lineCommands);
         for (const id of lineAffected) affected.add(id);
       }
@@ -356,7 +362,7 @@ export function stageScheduleCsvFill(session: ScheduleSession, spec: ScheduleCsv
       mapping: {
         match: { csv: spec.match.csv, column: keyColumn.id },
         columns: maps.map(({ map, column }) => ({ csv: map.csv, column: column.id, ...(map.unit !== undefined ? { unit: map.unit } : {}), ...(map.unitFrom !== undefined ? { unitFrom: map.unitFrom } : {}) })),
-        selectedLines: [...chosen].sort((a, b) => a - b),
+        selectedLines: mode === "check" ? [] : [...chosen].sort((a, b) => a - b),
       },
       counts,
       lines,
@@ -399,8 +405,7 @@ export interface ScheduleCsvCheck {
 export function checkScheduleCsv(session: ScheduleSession, spec: ScheduleCsvCheckSpec): ScheduleCsvCheck {
   if (!spec || typeof spec !== "object") fail("Give the CSV check as { csv, match, columns }.");
   if ("apply" in spec) fail("A dry run writes nothing, so it takes no apply list. Pass its ready lines, or some of them, as apply to the fill.");
-  const [, ...data] = parseScheduleCsv(spec.csv);
-  const staged = stageScheduleCsvFill(session, { ...spec, apply: data.map((r) => r.line) });
+  const staged = evaluateScheduleCsv(session, { ...spec, apply: [] }, "check");
   const lines = staged.receipt.lines.map((line): ScheduleCsvCheckLine => {
     if (line.status === "applied") return { ...line, status: "ready" };
     if (line.status === "not_selected") throw new Error(`Line ${line.line} was chosen for the dry run and still reads as not selected.`);
