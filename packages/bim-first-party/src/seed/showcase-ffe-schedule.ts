@@ -29,10 +29,10 @@ const TYPES: readonly { readonly typeId: string; readonly name: string; readonly
 ];
 const SIZE = { chair: [650, 650, 1000], desk: [1500, 750, 740], table: [2400, 1100, 740] } as const;
 const PIECES: readonly { readonly id: string; readonly type: 0 | 1 | 2; readonly x: number; readonly y: number }[] = [
-  // 219A: three desks along the south wall, a chair at each.
+  // 219A: move the middle workstation to the north side, clear of the DC4 entrance.
   ...[65_900, 67_700, 69_500].flatMap((x, i) => [
-    { id: `a1159-desk-${i + 1}`, type: 1 as const, x, y: -300 },
-    { id: `a1159-chair-${i + 1}`, type: 0 as const, x, y: 600 },
+    { id: `a1159-desk-${i + 1}`, type: 1 as const, x, y: i === 1 ? 2_150 : -300 },
+    { id: `a1159-chair-${i + 1}`, type: 0 as const, x, y: i === 1 ? 1_250 : 600 },
   ]),
   // 219B: a meeting table with four chairs.
   { id: "a1159-table", type: 2, x: 67_650, y: 5_130 },

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
+import { lengthText, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { openScheduleWithFallback, scheduleChangeFromChangeset } from "@permitzip/bim-kernel/schedules";
 import {
   FFE_ITEM_CODE_KEY, FFE_TAG_KEY, FFE_VENDOR_WIDTH_KEY, ffeSchedule, ffeScheduleDefinition, ffeValues,
   type FfeSchedule, type FfeScheduleOptions, type FfeValuesInput,
@@ -58,12 +58,20 @@ describe("ffeValues", () => {
     expect(values({ tag: " CH-1 ", vendorWidthMm: 660.44 })).toEqual({ [FFE_TAG_KEY]: "CH-1", [FFE_VENDOR_WIDTH_KEY]: 660.4 });
   });
 
+  it("requires a positive stored size and checks the maximum before rounding", () => {
+    expect(ffeValues({ vendorWidthMm: 0.04 })).toEqual({ refused: expect.stringMatching(/above zero/) });
+    expect(values({ vendorWidthMm: 0.05 })[FFE_VENDOR_WIDTH_KEY]).toBe(0.1);
+    expect(values({ vendorWidthMm: 20_000 })[FFE_VENDOR_WIDTH_KEY]).toBe(20_000);
+    expect(ffeValues({ vendorWidthMm: 20_000.01 })).toHaveProperty("refused");
+  });
+
   it("refuses a blank, an unknown field, a control character, a bad size and nothing at all", () => {
     expect(ffeValues({ itemCode: "  " })).toEqual({ refused: expect.stringMatching(/a blank is never stored/) });
     expect(ffeValues({ sku: "X" } as FfeValuesInput)).toEqual({ refused: expect.stringMatching(/sku isn't an FF&E value/) });
     expect(ffeValues({ finish: "Oak\u0007" })).toEqual({ refused: expect.stringMatching(/control character/) });
     expect(ffeValues({ vendorDepthMm: 0 })).toEqual({ refused: expect.stringMatching(/above zero/) });
-    expect(ffeValues({ vendorHeightMm: 25_000 })).toEqual({ refused: expect.stringMatching(/at most 20000 mm/) });
+    const limit = `${lengthText(20_000, "metric")} (${lengthText(20_000, "imperial", { round: "down" })})`;
+    expect(ffeValues({ vendorHeightMm: 25_000 })).toEqual({ refused: expect.stringContaining(`at most ${limit}`) });
     expect(ffeValues({ vendor: "x".repeat(121) })).toEqual({ refused: expect.stringMatching(/at most 120 characters/) });
     expect(ffeValues({})).toEqual({ refused: "Give at least one FF&E value." });
   });
@@ -99,6 +107,43 @@ describe("ffeSchedule", () => {
   it("narrows to rooms, and refuses one that isn't a room", () => {
     expect(read(model(), { roomIds: ["R202"] }).rows.map((r) => [r.tag, r.quantity])).toEqual([["CH-1", 1], ["TB-1", 1]]);
     expect(ffeSchedule(model(), { roomIds: ["c1"] })).toEqual({ refused: "c1 isn't a room (space) in this model." });
+  });
+
+  it("matches room IDs exactly even when they differ only in case", () => {
+    const m = model(
+      { type: "create_space", spaces: [room("r201", "203", "Studio", 10_000)] },
+      piece("c5", "Task chair", 11_000, 1000, { typeId: "chair" }),
+    );
+    const options = { roomIds: ["R201"] };
+    const grid = openScheduleWithFallback(m, ffeScheduleDefinition(options), { viewId: "v", revision: m.revision }).rows();
+    expect(read(m, options).quantity).toBe(3);
+    expect(grid.rowElementIds?.flat().sort()).toEqual(["c1", "c2", "d1"]);
+  });
+
+  it("updates a filtered grid when only the selected room outline changes", () => {
+    const t = new Log(model(piece("u1", "Stool", 11_000, 1000)));
+    const options = { roomIds: ["R202"] };
+    const open = () => openScheduleWithFallback(t.head, ffeScheduleDefinition(options), { viewId: "v", revision: t.head.revision });
+    const live = open();
+    expect(live.rows().rowElementIds?.flat().sort()).toEqual(["c3", "t1"]);
+    for (const right of [21_000, 10_000, 21_000]) {
+      const outline = [{ x: 5000, y: 0 }, { x: right, y: 0 }, { x: right, y: 4000 }, { x: 5000, y: 4000 }];
+      const edit = t.ok({ type: "edit_space", spaceId: "R202", outline });
+      live.apply(scheduleChangeFromChangeset(edit, t.head));
+      const ids = live.rows().rowElementIds;
+      expect(ids?.flat().sort()).toEqual(right === 21_000 ? ["c3", "c4", "t1", "u1"] : ["c3", "t1"]);
+      expect(ids).toEqual(open().rows().rowElementIds);
+      expect(ids?.flat().length).toBe(read(t.head, options).quantity);
+    }
+  });
+
+  it("keeps separate room counts when different room numbers and names print the same label", () => {
+    const m = model({ type: "edit_space", spaceId: "R202", number: "201 Open", name: "office" });
+    const def = ffeScheduleDefinition({ roomIds: ["R201", "R202"] });
+    const grid = openScheduleWithFallback(m, def, { viewId: "v", revision: m.revision }).rows();
+    const labels = grid.values.get("room");
+    expect(labels?.type === "text" && [...labels.values]).toEqual(Array(4).fill("201 Open office"));
+    expect(grid.rowElementIds?.map((ids) => [...ids].sort().join(",")).sort()).toEqual(["c1,c2", "c3", "d1", "t1"]);
   });
 
   it("prints the same items as a live schedule, a row per item and room, furniture only", () => {

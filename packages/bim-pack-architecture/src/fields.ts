@@ -104,7 +104,7 @@ export const ARCHITECTURE_FIELD_PROVIDER: FieldProvider = {
       deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => { const room = componentRoom(ctx.elements, el); return room ? roomLabel(room) : null; },
     },
     {
-      path: COMPONENT_ROOM_ID_FIELD, label: "Room ID (by location)", classes: ["arch.component"], valueType: "text", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
+      path: COMPONENT_ROOM_ID_FIELD, label: "Room ID (by location)", classes: ["arch.component"], valueType: "element", writer: locked("Worked out from where it stands. Move it to change this."), group: "Location",
       deps: { elementKinds: ["space", "level"] }, read: (el, ctx) => componentRoom(ctx.elements, el)?.id ?? null,
     },
     { path: "type", label: "Type", classes: ARCHITECTURE_CLASS_IDS, valueType: "text", writer: locked("Pick another type in Properties."), group: "Identity", deps: READS_TYPE, read: (el, ctx) => typeNameOf(el, ctx.elements) },

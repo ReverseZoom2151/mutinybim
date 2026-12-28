@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, elementsOfKind, elementTypeValue, isLiveElement, levelOf, spaceAt,
+  asElementId, elementsOfKind, elementTypeValue, isLiveElement, lengthText, levelOf, spaceAt,
   type BimElement, type Component, type ElementId, type ModelState, type ParamValue, type ScheduleColumnDef, type ScheduleDefinitionV2, type ScheduleFilter, type Space,
 } from "@permitzip/bim-kernel";
 import type { PackParameter, PackParameterSet } from "@permitzip/bim-pack/runtime";
@@ -93,8 +93,13 @@ export function ffeValues(input: FfeValuesInput): { readonly values: Readonly<Re
   for (const [name, key] of SIZE_FIELDS) {
     const v = input[name];
     if (v === undefined) continue;
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > FFE_SIZE_MAX_MM) return { refused: `${name} must be a length above zero and at most ${FFE_SIZE_MAX_MM} mm.` };
-    values[key] = Math.round(v * 10) / 10;
+    const rounded = typeof v === "number" && Number.isFinite(v) ? tenth(v) : 0;
+    if (rounded <= 0 || v > FFE_SIZE_MAX_MM) {
+      // This helper has no model settings. Show both units, rounding the upper bound down.
+      const limit = `${lengthText(FFE_SIZE_MAX_MM, "metric")} (${lengthText(FFE_SIZE_MAX_MM, "imperial", { round: "down" })})`;
+      return { refused: `${name} must be a length above zero after rounding and at most ${limit}.` };
+    }
+    values[key] = rounded;
   }
   if (Object.keys(values).length === 0) return { refused: "Give at least one FF&E value." };
   return { values };
@@ -274,13 +279,15 @@ export function ffeScheduleDefinition(options: FfeScheduleDefinitionOptions = {}
     sort: [
       { path: FFE_TAG_KEY, direction: "asc" },
       { path: "type", direction: "asc" },
+      { path: FFE_ITEM_CODE_KEY, direction: "asc" },
       { path: COMPONENT_ROOM_FIELD, direction: "asc" },
+      { path: COMPONENT_ROOM_ID_FIELD, direction: "asc" },
     ],
     groups: [
       { path: FFE_TAG_KEY, header: false, footer: false, totals: false },
       { path: "type", header: false, footer: false, totals: false },
       { path: FFE_ITEM_CODE_KEY, header: false, footer: false, totals: false },
-      { path: COMPONENT_ROOM_FIELD, header: false, footer: false, totals: false },
+      { path: COMPONENT_ROOM_ID_FIELD, header: false, footer: false, totals: false },
     ],
     grandTotals: true,
     itemize: false,
