@@ -173,20 +173,26 @@ describe("submittal coverage (#2303)", () => {
       }
       return elements;
     };
-    const best = (elements: Record<string, BimElement>): number => {
+    const best = (elements: Record<string, BimElement>, reads: number): number => {
       let fastest = Infinity;
       for (let run = 0; run < 3; run++) {
+        const counts: number[] = [];
         const started = performance.now();
-        expect(submittalCoverage(elements, { requirementRefs: ["CSI 23 37 13"] }).totals.inScope).toBe(1);
-        fastest = Math.min(fastest, performance.now() - started);
+        for (let read = 0; read < reads; read++) {
+          counts.push(submittalCoverage(elements, { requirementRefs: ["CSI 23 37 13"] }).totals.inScope);
+        }
+        fastest = Math.min(fastest, (performance.now() - started) / reads);
+        for (const count of counts) expect(count).toBe(1);
       }
       return fastest;
     };
     const small = withPlacements(6_000);
     const large = withPlacements(60_000);
-    best(small); // warm up
-    const smallMs = best(small);
-    const largeMs = best(large);
+    best(small, 1); // warm up
+    // Time 60,000 placements per trial on both sides to reduce the bias
+    // from scheduler pauses during longer reads on shared runners.
+    const smallMs = best(small, 10);
+    const largeMs = best(large, 1);
     console.log(`[#2303 submittal coverage] 6,000 placements ${smallMs.toFixed(1)} ms, 60,000 placements ${largeMs.toFixed(1)} ms`);
     // Ten times the placements: about ten times the time when linear, a hundred when quadratic.
     expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(35);
