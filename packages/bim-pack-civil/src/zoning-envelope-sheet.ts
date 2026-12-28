@@ -1,5 +1,7 @@
 import { asElementId, unitSystemOf, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { SITE_LAYOUT_CLASS } from "./site-layout";
+import { isZoneOfCivilClass } from "./site-zoning";
 import { formatter } from "./site-yield";
 import { EDGE_ROLES, evaluateUncheckedZoningEnvelope, type UncheckedZoningEnvelopeInput, type ZoningEnvelopeInput, type ZoningEnvelopeResult } from "./zoning-envelope";
 
@@ -104,6 +106,11 @@ export const ZONING_ENVELOPE_SHEET: CalcSheetTemplateRow = {
   label: "Zoning envelope",
   discipline: "civil",
   subjectKinds: ["zone"],
+  additionalReads(_model, request) {
+    // A setback drawn after a report was cached can become the parcel's match.
+    const id = request.options?.drawnZoneId;
+    return (el) => id !== undefined ? el.id === id : el.kind === "zone" && isZoneOfCivilClass(el, SITE_LAYOUT_CLASS.setback);
+  },
   build(model: ModelState, request) {
     if (!request.subjectId) return { refused: "Pick the parcel (a civil.parcel zone) this envelope is for." };
     const options = request.options?.display === "model" ? { ...request.options, display: unitSystemOf(model) } : request.options;

@@ -7,7 +7,7 @@
  * unverified setback leaves it not checked, and a drawn setback zone that
  * reaches past a setback is caught.
  */
-import { DEFAULT_SETTINGS, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { WHOLE_MODEL_READ_SCOPE, bindModelPacks } from "@permitzip/bim-pack";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "../src/site-layout";
 import { evaluateZoningEnvelope, type ZoningEnvelopeInput, type ZoningEnvelopeResult } from "../src/zoning-envelope";
@@ -104,6 +104,16 @@ describe("zoning envelope", () => {
     expect(read(1)?.fit).toBe("matches");
   });
 
+  test.each([10, 11])("blocks a neck whose offset touches or overlaps at %i m", (setback) => {
+    const outline = [[0, 0], [100, 0], [100, 40], [200, 40], [200, 0], [300, 0], [300, 100], [200, 100], [200, 60], [100, 60], [100, 100], [0, 100]]
+      .map(([x, y]) => ({ x: x! * 1000, y: y! * 1000 }));
+    const env = run(site("ze-neck-" + setback, outline), {
+      edges: outline.map(() => "side"), setbacks: { side: { valueMm: setback * 1000, ...src("side") } },
+    });
+    expect(env.state).toBe("blocked");
+    expect(env.footprint).toBeNull();
+  });
+
   test("a concave lot whose offset folds over itself is blocked, not guessed", () => {
     const l = [pt(0, 0), pt(100, 0), pt(100, 60), pt(40, 60), pt(40, 120), pt(0, 120)];
     const big = { valueMm: 25 * FT, ...src("big") };
@@ -184,6 +194,31 @@ describe("zoning envelope", () => {
       expect(env.state).toBe("blocked");
       expect(env.drawn).toBeNull();
     }
+  });
+
+  test("a report without a viewport tracks the first setback and its undo", () => {
+    const sheetId = "report";
+    const options = zoningEnvelopeSheetOptions({ parcelId: "parcel", display: "imperial", edges: ["front", "side", "rear", "side"], setbacks }).options;
+    const m = site("ze-watch", rect(0, 0, 100, 200), [
+      { type: "create_sheet", sheetId, number: "C-1", name: "Parcel checks", discipline: "civil" },
+      { type: "add_field_block", itemId: "report-block", sheetId, at: { x: 50, y: 60 }, textSize: 2.2,
+        block: { subjectId: "parcel", title: "Lot 7", template: "Zoning envelope", calc: { template: ZONING_ENVELOPE_SHEET.id, options } } },
+    ]);
+    const page = (state: ModelState) => sceneToSvg(buildSheetSceneFor(state, sheetId, { projectName: "Lot 7" }));
+    const change = (head: ModelState, command: Command, history: readonly Changeset[] = []) => {
+      const out = withUpgradePolicy(() => true, () => planCommit(head, [], {
+        idempotencyKey: "ze-" + command.type, baseRevision: head.revision, actor: { id: "ze", name: "Site", kind: "human" }, command,
+      }, () => "2026-12-28T12:00:00.000Z", history));
+      if (!out.ok) throw new Error(out.error.message);
+      return out;
+    };
+    expect(page(m)).not.toContain("Drawn setback zone");
+    const watches = sheetDependsOn(m, sheetId);
+    const { model: next, changeset } = change(m, { type: "create_zone", zoneId: "drawn", name: "Setbacks", purpose: SITE_LAYOUT_CLASS.setback, outline: { levelId: "lvl", outline: rect(5, 20, 95, 185) } });
+    expect(watches("drawn", next.elements.drawn)).toBe(true);
+    expect(page(next)).toContain("Drawn setback zone");
+    const { model: undone } = change(next, { type: "undo", revision: changeset.revision }, [changeset]);
+    expect(page(undone)).not.toContain("Drawn setback zone");
   });
 
   test("metric display prints metres, and the sheet round-trips its options", () => {

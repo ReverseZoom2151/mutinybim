@@ -1,4 +1,4 @@
-import { outlineAreaMm2, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, clipConvexHalfPlane, isConvexRing, isLiveElement, segmentCovered3, signedPolygonArea, stockSizeText, type Vec2 } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
@@ -108,37 +108,21 @@ function empty(base: Base, state: ZoningEnvelopeResult["state"], reasons: readon
   };
 }
 
-function signedArea(poly: readonly Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i] as Vec2;
-    const q = poly[(i + 1) % poly.length] as Vec2;
-    a += p.x * q.y - q.x * p.y;
-  }
-  return a / 2;
+/** Compare the whole boundary both ways. A drawing can split one edge into several. */
+function sameFootprint(a: readonly Vec2[], b: readonly Vec2[]): boolean {
+  const segments = (ring: readonly Vec2[]) => ring.map((p, i) => {
+    const q = ring[(i + 1) % ring.length] ?? p;
+    return [[p.x, p.y, 0], [q.x, q.y, 0]] as const;
+  });
+  const first = segments(a), second = segments(b);
+  return first.every(([p, q]) => segmentCovered3(p, q, second, TOL_MM))
+    && second.every(([p, q]) => segmentCovered3(p, q, first, TOL_MM));
 }
 
 interface Line { readonly a: Vec2; readonly u: Vec2; readonly n: Vec2; readonly d: number }
 
 /** Signed distance of `p` inside the offset line: ≥ 0 keeps the setback. */
 const inside = (p: Vec2, l: Line) => (p.x - l.a.x) * l.n.x + (p.y - l.a.y) * l.n.y - l.d;
-
-/** Keeps the part of `poly` on the inner side of the offset line (one Sutherland–Hodgman pass). */
-function clipToLine(poly: readonly Vec2[], l: Line): Vec2[] {
-  const out: Vec2[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i] as Vec2;
-    const q = poly[(i + 1) % poly.length] as Vec2;
-    const dp = inside(p, l);
-    const dq = inside(q, l);
-    if (dp >= 0) out.push(p);
-    if ((dp >= 0) !== (dq >= 0)) {
-      const t = dp / (dp - dq);
-      out.push({ x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
-    }
-  }
-  return dropRepeats(out);
-}
 
 function dropRepeats(poly: readonly Vec2[]): Vec2[] {
   const out: Vec2[] = [];
@@ -153,12 +137,6 @@ function dropRepeats(poly: readonly Vec2[]): Vec2[] {
 }
 
 const cross = (a: Vec2, b: Vec2) => a.x * b.y - a.y * b.x;
-
-function segmentsCross(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2): boolean {
-  const d = (a: Vec2, b: Vec2, c: Vec2) => cross({ x: b.x - a.x, y: b.y - a.y }, { x: c.x - a.x, y: c.y - a.y });
-  const d1 = d(q1, q2, p1), d2 = d(q1, q2, p2), d3 = d(p1, p2, q1), d4 = d(p1, p2, q2);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-}
 
 /** Each edge moved in, corners mitred. Null when the offset folds over itself or collinear edges disagree. */
 function mitredOffset(lines: readonly Line[]): Vec2[] | null {
@@ -186,13 +164,7 @@ function mitredOffset(lines: readonly Line[]): Vec2[] | null {
     const u = (lines[k] as Line).u;
     if ((b.x - a.x) * u.x + (b.y - a.y) * u.y <= 0) return null;
   }
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      if (segmentsCross(pts[i] as Vec2, pts[(i + 1) % n] as Vec2, pts[j] as Vec2, pts[(j + 1) % n] as Vec2)) return null;
-    }
-  }
-  return pts;
+  return areaRingsProblem(pts) ? null : pts;
 }
 
 /** Works the buildable footprint for a parcel. Pure: reads zones, writes nothing. */
@@ -209,14 +181,17 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
   }
   const request = parsed.data;
   const fmt = formatter(request.display);
-  const parcel = model.elements[request.parcelId];
+  const record = Object.hasOwn(model.elements, request.parcelId) ? model.elements[request.parcelId] : undefined;
+  const parcel = isLiveElement(record) ? record : undefined;
   const base: Base = { parcelId: request.parcelId, parcelName: parcel?.kind === "zone" ? (parcel.name || null) : null, display: request.display };
   if (parcel?.kind !== "zone") return empty(base, "blocked", [`No zone "${request.parcelId}" in the script's reads. Add its id to reads.ids or "zone" to reads.kinds.`]);
   if (!isZoneOfCivilClass(parcel, SITE_LAYOUT_CLASS.parcel)) return empty(base, "blocked", [`Zone "${request.parcelId}" is not a parcel (civil.parcel).`]);
   const outline = zoneOutlineOf(parcel);
   if (!outline) return empty(base, "blocked", [`Parcel "${request.parcelId}" has no outline.`]);
-  const area = signedArea(outline);
-  const parcelAreaMm2 = outlineAreaMm2(outline);
+  const problem = areaRingsProblem(outline);
+  if (problem) return empty(base, "blocked", [`Parcel "${request.parcelId}": ${problem}.`]);
+  const area = signedPolygonArea(outline);
+  const parcelAreaMm2 = Math.abs(area);
   const n = outline.length;
   const short = outline.findIndex((p, i) => {
     const q = outline[(i + 1) % n] as Vec2;
@@ -249,7 +224,7 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     }
     if ("fromParcel" in s) {
       const ft = parcel.values?.[storedKey[role]];
-      if (typeof ft !== "number" || !Number.isFinite(ft) || ft < 0) {
+      if (typeof ft !== "number" || !Number.isFinite(ft * MM_PER_FT) || ft < 0) {
         missing.push(`setbacks.${role} (parcel "${parcel.id}" stores no ${role} setback; set it with civil.setZoningRequirements or state it here)`);
         continue;
       }
@@ -278,17 +253,13 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     const u = { x: (e.to.x - e.from.x) / e.lengthMm, y: (e.to.y - e.from.y) / e.lengthMm };
     return { a: e.from, u, n: { x: -u.y * turn, y: u.x * turn }, d: e.setbackMm ?? 0 };
   });
-  const convex = outline.every((p, i) => {
-    const prev = outline[(i - 1 + n) % n] as Vec2;
-    const next = outline[(i + 1) % n] as Vec2;
-    return cross({ x: p.x - prev.x, y: p.y - prev.y }, { x: next.x - p.x, y: next.y - p.y }) * turn >= -1e-6 * Math.abs(area);
-  });
+  const convex = isConvexRing(outline);
 
   let footprint: Vec2[];
   const reasons: string[] = [];
   if (convex) {
-    footprint = lines.reduce<Vec2[]>((poly, l) => (poly.length < 3 ? poly : clipToLine(poly, l)), [...outline]);
-    if (footprint.length < 3) footprint = [];
+    footprint = lines.reduce<Vec2[]>((poly, l) => (poly.length < 3 ? poly : dropRepeats(clipConvexHalfPlane(poly, (p) => inside(p, l)))), [...outline]);
+    if (footprint.length < 3 || Math.abs(signedPolygonArea(footprint)) < 1e-9) footprint = [];
   } else {
     const mitred = mitredOffset(lines);
     if (!mitred) {
@@ -301,7 +272,7 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     reasons.push("Approximate: the parcel is concave, so each edge is moved in and the corners mitred. Check the footprint near the inside corners.");
   }
   if (turn < 0) footprint.reverse();
-  const footprintAreaMm2 = footprint.length >= 3 ? outlineAreaMm2(footprint) : 0;
+  const footprintAreaMm2 = footprint.length >= 3 ? Math.abs(signedPolygonArea(footprint)) : 0;
   if (footprint.length === 0) reasons.push("The setbacks leave no buildable footprint on this parcel.");
 
   // The drawn setback zone, if any: does it still fit what the setbacks allow?
@@ -311,27 +282,28 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
   if (found && "error" in found) {
     if (named) return { ...empty(base, "blocked", [found.error as string]), ...withParcel, missing, unverified };
   } else if (found) {
-    const drawnArea = outlineAreaMm2(found.outline);
+    const drawnArea = Math.abs(signedPolygonArea(found.outline));
     const zoneName = found.zone.name || null;
     const label = zoneName ?? found.zone.id;
     if (convex) {
       // A drawn outline sits inside a convex footprint when each of its corners keeps every setback.
       const breaches = lines.flatMap((l, edge) => {
-        const worst = Math.min(...found.outline.map((p) => inside(p, l)));
+        const worst = found.outline.reduce((min, p) => Math.min(min, inside(p, l)), Infinity);
         const role = edges[edge]?.role;
         return worst < -TOL_MM && role ? [{ edge, role, overMm: -worst }] : [];
       });
-      const tolArea = TOL_MM * edges.reduce((s, e) => s + e.lengthMm, 0);
-      const fit = breaches.length > 0 ? "outside" : Math.abs(drawnArea - footprintAreaMm2) <= tolArea ? "matches" : "inside";
+      // A narrow notch may remove very little area but still miss a whole piece of the boundary.
+      const matches = !breaches.length && footprint.length >= 3 && sameFootprint(footprint, found.outline);
+      const fit = breaches.length > 0 ? "outside" : matches ? "matches" : "inside";
       const message = fit === "matches"
         ? `The drawn setback zone ${label} matches the derived footprint.`
         : fit === "inside"
           ? `The drawn setback zone ${label} fits inside the derived footprint, ${fmt.area(footprintAreaMm2 - drawnArea)} smaller.`
-          : `The drawn setback zone ${label} reaches past ${breaches.map((b) => `the ${b.role} setback on edge ${b.edge} by ${fmt.length(b.overMm)}`).join(", ")}. It is stale or drawn wrong.`;
+          : `The drawn setback zone ${label} reaches past ${breaches.map((b) => `the ${b.role} setback on edge ${b.edge} by ${b.overMm < (request.display === "metric" ? 5 : MM_PER_FT / 20) ? stockSizeText(b.overMm, request.display) : fmt.length(b.overMm)}`).join(", ")}. It is stale or drawn wrong.`;
       drawn = { zoneId: found.zone.id, zoneName, areaMm2: drawnArea, fit, message, breaches };
     } else {
       const fits = footprint.length >= 3 && containsOutline(footprint, found.outline);
-      const fit = fits ? (containsOutline(found.outline, footprint) ? "matches" : "inside") : "outside";
+      const fit = sameFootprint(footprint, found.outline) ? "matches" : fits ? "inside" : "outside";
       const message = fit === "matches"
         ? `The drawn setback zone ${label} matches the approximate footprint.`
         : fit === "inside"
