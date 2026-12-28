@@ -1,0 +1,26 @@
+{
+  "sheet": "C-104",
+  "looks": [
+    {
+      "id": "light 1366",
+      "theme": "light",
+      "width": 1366,
+      "screenshot": "cap-1",
+      "tree": {
+        "nodes": [
+          { "nodeId": "1", "role": { "value": "RootWebArea" }, "name": { "value": "Showcase" }, "childIds": ["2", "3", "4"] },
+          { "nodeId": "2", "parentId": "1", "role": { "value": "banner" }, "childIds": ["5"] },
+          { "nodeId": "5", "parentId": "2", "role": { "value": "button" }, "name": { "value": "Share" } },
+          { "nodeId": "3", "parentId": "1", "role": { "value": "complementary" }, "name": { "value": "Browser" }, "childIds": ["6"] },
+          { "nodeId": "6", "parentId": "3", "role": { "value": "list" }, "name": { "value": "Sheets" } },
+          { "nodeId": "4", "parentId": "1", "role": { "value": "main" }, "childIds": ["7"] },
+          { "nodeId": "7", "parentId": "4", "role": { "value": "image" }, "name": { "value": "Sheet C-104" } }
+        ]
+      },
+      "scrollAreas": [
+        { "region": "complementary \"Browser\"", "label": "list \"Sheets\"", "scrollHeight": 9600, "clientHeight": 1600, "rows": 240, "rowsSeen": 40 },
+        { "region": "main", "label": "div", "scrollHeight": 800, "clientHeight": 800 }
+      ]
+    }
+  ]
+}

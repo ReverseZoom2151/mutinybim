@@ -1,0 +1,22 @@
+{
+  "looks": [
+    {
+      "id": "dark 1024",
+      "theme": "dark",
+      "width": 1024,
+      "screenshot": "cap-2",
+      "tree": {
+        "nodeLimit": 500,
+        "notWalked": ["13"],
+        "nodes": [
+          { "nodeId": "1", "role": { "value": "RootWebArea" }, "childIds": ["10", "11", "12"] },
+          { "nodeId": "10", "parentId": "1", "role": { "value": "toolbar" }, "name": { "value": "Model tools" }, "childIds": ["13"] },
+          { "nodeId": "13", "parentId": "10", "role": { "value": "group" }, "name": { "value": "Draw" } },
+          { "nodeId": "11", "parentId": "1", "role": { "value": "complementary" }, "name": { "value": "Properties" }, "childIds": ["14", "15", "16"] },
+          { "nodeId": "14", "parentId": "11", "role": { "value": "textbox" }, "name": { "value": "Width" } },
+          { "nodeId": "12", "parentId": "1", "role": { "value": "complementary" }, "name": { "value": "Layers" }, "properties": [{ "name": "expanded", "value": { "type": "booleanOrUndefined", "value": false } }] }
+        ]
+      }
+    }
+  ]
+}

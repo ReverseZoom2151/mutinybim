@@ -1,0 +1,40 @@
+{
+  "looks": [
+    {
+      "id": "light 1366",
+      "theme": "light",
+      "width": 1366,
+      "screenshot": "cap-1",
+      "tree": {
+        "nodes": [
+          { "nodeId": "1", "role": { "value": "RootWebArea" }, "childIds": ["2"] },
+          { "nodeId": "2", "parentId": "1", "role": { "value": "main" }, "childIds": ["3"] },
+          { "nodeId": "3", "parentId": "2", "role": { "value": "button" }, "name": { "value": "Issue" } }
+        ]
+      }
+    },
+    {
+      "id": "light 1366 after",
+      "theme": "light",
+      "width": 1366,
+      "screenshot": null,
+      "tree": {
+        "nodes": [
+          { "nodeId": "1", "role": { "value": "RootWebArea" }, "childIds": ["2", "4"] },
+          { "nodeId": "2", "parentId": "1", "role": { "value": "main" }, "childIds": ["3"] },
+          { "nodeId": "3", "parentId": "2", "role": { "value": "button" }, "name": { "value": "Issue" } },
+          { "nodeId": "4", "parentId": "1", "role": { "value": "dialog" }, "name": { "value": "Issue drawings" }, "childIds": ["5"] },
+          { "nodeId": "5", "parentId": "4", "role": { "value": "button" }, "name": { "value": "Cancel" } }
+        ]
+      }
+    }
+  ],
+  "windows": [
+    { "title": "Showcase", "captured": true },
+    { "title": "Print preview", "url": "about:blank", "captured": false }
+  ],
+  "checks": [
+    { "check": "contrast", "look": "light 1366", "ran": true },
+    { "check": "contrast", "look": "light 1366 after", "ran": false }
+  ]
+}
