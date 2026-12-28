@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { reviewSurveyControlList, siteOf, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
+import { reviewSurveyControlList, siteOf, unitSystemOf, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
 
 /**
  * C-134: a made-up owner's survey control list checked against the site's
@@ -40,7 +40,7 @@ export function showcaseSurveyControl(model: ModelState): readonly Command[] {
   const crs = siteOf(model).crs;
   const review = reviewSurveyControlList(crs, {
     source: SHOWCASE_CONTROL_SOURCE, crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "ftUS",
-    csv: SHOWCASE_CONTROL_CSV, toleranceMm: { horizontal: 10, vertical: 5 },
+    csv: SHOWCASE_CONTROL_CSV, toleranceMm: { horizontal: 10, vertical: 5 }, unitSystem: unitSystemOf(model),
   });
   const got = review.points.map((p) => `${p.id}:${p.status}`).join(" ");
   if (got !== "BM-2:matches BM-3:differs CP-10:new_point BM-4:not_comparable") throw new Error(`Showcase C-134: the control review changed: ${got}`);

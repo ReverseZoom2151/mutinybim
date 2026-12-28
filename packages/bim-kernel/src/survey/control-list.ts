@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
 import { SITE_LINEAR_UNITS, type SiteBenchmark, type SiteCrs, type SiteLinearUnit } from "../site";
 
 /**
@@ -44,6 +45,8 @@ export interface SurveyControlListSpec {
   readonly csv: string;
   /** Horizontal tolerance on the plan distance, vertical on the elevation difference, both mm. */
   readonly toleranceMm: { readonly horizontal: number; readonly vertical: number };
+  /** How the reasons print lengths: the model's own unit system. Default imperial. */
+  readonly unitSystem?: UnitSystem;
 }
 
 /**
@@ -188,6 +191,8 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
   const site = siteFrame(crs);
   const received: SurveyControlFrame = { crsCode: spec.crsCode.trim(), horizontalDatum: spec.horizontalDatum.trim(), verticalDatum: spec.verticalDatum.trim(), unit: spec.unit };
   const rows = parseRows(spec.csv, spec.unit);
+  const units: UnitSystem = spec.unitSystem === "metric" ? "metric" : DEFAULT_UNIT_SYSTEM;
+  const len = (mm: number) => lengthText(mm, units);
 
   const frameProblems: string[] = [];
   if (!same(received.crsCode, site.crsCode)) frameProblems.push(`The list is in ${received.crsCode}; the site is in ${site.crsCode}.`);
@@ -230,8 +235,8 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
     const offH = dH !== null && dH > tol.horizontal + 1e-6 ? dH : null;
     const offV = Math.abs(dZ) > tol.vertical + 1e-6;
     const notes: string[] = [];
-    if (offH !== null) notes.push(`${tenth(offH)} mm apart on plan (tolerance ${tenth(tol.horizontal)} mm).`);
-    if (offV) notes.push(`Elevation differs by ${tenth(dZ)} mm (tolerance ${tenth(tol.vertical)} mm).`);
+    if (offH !== null) notes.push(`${len(offH)} apart on plan (tolerance ${len(tol.horizontal)}).`);
+    if (offV) notes.push(`Elevation differs by ${len(dZ)} (tolerance ${len(tol.vertical)}).`);
     if (!hasPlan) notes.push(`${b.id} has no saved easting and northing; only the elevation was compared.`);
     return {
       ...base,

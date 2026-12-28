@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { SITE_ID, SurveyControlListError, reviewSurveyControlList, siteOf, surveyControlBenchmark, type ModelState, type SiteCrs, type SurveyControlPoint, type SurveyControlReview } from "@permitzip/bim-kernel";
+import { SITE_ID, SurveyControlListError, reviewSurveyControlList, siteOf, surveyControlBenchmark, unitSystemOf, type ModelState, type SiteCrs, type SurveyControlPoint, type SurveyControlReview } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -63,7 +63,7 @@ export function reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec)
     const crs = savedCrs(ctx, helper, model);
     return wrap(helper, () => reviewSurveyControlList(crs, {
       source: spec.source, crsCode: spec.crs, horizontalDatum: spec.horizontalDatum, verticalDatum: spec.verticalDatum,
-      unit: spec.units, csv: spec.csv, toleranceMm,
+      unit: spec.units, csv: spec.csv, toleranceMm, unitSystem: unitSystemOf(model),
     }));
   });
 }

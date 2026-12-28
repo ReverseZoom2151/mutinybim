@@ -13,7 +13,7 @@ const site: SiteCrs = {
 };
 const spec = (csv: string, over: Partial<SurveyControlListSpec> = {}): SurveyControlListSpec => ({
   source: { id: "owner-control", revision: "02" }, crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", unit: "ftUS",
-  csv: "id,easting,northing,elevation\n" + csv, toleranceMm: { horizontal: 10, vertical: 5 }, ...over,
+  csv: "id,easting,northing,elevation\n" + csv, toleranceMm: { horizontal: 10, vertical: 5 }, unitSystem: "metric", ...over,
 });
 
 describe("reviewSurveyControlList", () => {
@@ -23,7 +23,8 @@ describe("reviewSurveyControlList", () => {
     expect(review.points[0]!.deltaMm).toEqual({ easting: 0, northing: 0, horizontal: 0, elevation: 0 });
     // 0.1 US survey foot east, matched by the benchmark's id.
     expect(review.points[1]!.deltaMm).toMatchObject({ easting: 30.5, northing: 0, horizontal: 30.5, elevation: 0 });
-    expect(review.points[1]!.reason).toBe("30.5 mm apart on plan (tolerance 10 mm).");
+    expect(review.points[1]!.reason).toBe("30 mm apart on plan (tolerance 10 mm).");
+    expect(reviewSurveyControlList(site, spec("BM-2,987700.1,212400,101.9", { unitSystem: "imperial" })).points[0]!.reason).toBe("0'-1 3/16\" apart on plan (tolerance 0'-0 3/8\").");
     expect(review.counts).toEqual({ matches: 1, differs: 1, new_point: 1, not_comparable: 0 });
     expect(review.notInList).toEqual(["BM-9"]);
     expect(review.frameProblems).toEqual([]);
