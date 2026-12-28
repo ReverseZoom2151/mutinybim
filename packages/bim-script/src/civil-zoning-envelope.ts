@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, type Measure } from "@permitzip/bim-units";
+import { lengthOptionIn } from "./length-option";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -86,7 +87,7 @@ function readInput(parcelId: string, spec: CivilZoningEnvelopeSpec, fn: string) 
     }
     if (s?.value?.kind !== "length") throw new ScriptRunError(`${fn}: setbacks.${role}.value must be a length measure such as units.ft(15).`);
     const { value, ...rest } = s;
-    setbacks[role] = { ...rest, valueMm: measureIn(value, "mm") };
+    setbacks[role] = { ...rest, valueMm: lengthOptionIn(value, "mm", `${fn}: setbacks.${role}.value`) };
   }
   return {
     parcelId,
