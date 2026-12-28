@@ -7,7 +7,8 @@ import {
 const template: FormTemplate = {
   name: "Layout points", title: "Layout points", header: { columns: 1, fields: [] }, notes: [],
   body: { layout: "rows", columns: [
-    { heading: "POINT", value: "{name}", widthMm: 40 },
+    // The point name is the field key. Leave room for the suffix that distinguishes neighbouring holes.
+    { heading: "POINT", value: "{name}", widthMm: 70 },
     { heading: "CODE", value: "{code}", widthMm: 14 },
     { heading: "NORTHING", value: "{northing}", widthMm: 33 },
     { heading: "EASTING", value: "{easting}", widthMm: 33 },

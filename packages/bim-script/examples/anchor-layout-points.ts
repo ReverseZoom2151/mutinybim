@@ -25,7 +25,8 @@ export default defineScript({
     withSupports: { type: "boolean", default: true, label: "Also write each support's insertion point (code part)" },
   },
   run(ctx, { withSupports }) {
-    const supports = [...new Set(routes.anchorPoints(ctx, { levels: ["Level 1"] }).points.map((p) => p.supportId))];
+    const { points, unhosted } = routes.anchorPoints(ctx, { levels: ["Level 1"] });
+    const supports = [...new Set([...points, ...unhosted].map((p) => p.supportId))];
     if (supports.length === 0) {
       ctx.report("Point file", "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
       return;

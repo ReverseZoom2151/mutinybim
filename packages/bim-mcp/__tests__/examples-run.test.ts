@@ -4823,6 +4823,20 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(anchorElevation).toBeCloseTo((102 * 304.8 + 3455) / usFt, 3);
   }, 120_000);
 
+  it("anchor-layout-points still writes a support and lists both skipped rods when nothing is above it", async () => {
+    const model = freshShowcase();
+    const saddle = model.elements["hp1-saddle"];
+    if (saddle?.kind !== "part") throw new Error("Expected the RS-1 support");
+    const start = { ...model, elements: { ...model.elements, [saddle.id]: { ...saddle, position: { x: -1_000_000, y: -1_000_000 } } } };
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start });
+    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject([{ name: "RS-1", code: "part" }]);
+    expect(report?.find((r) => r.label === "Left out")?.value).toEqual([
+      expect.stringContaining("hp1-saddle#1 of RS-1: No slab or deck"),
+      expect.stringContaining("hp1-saddle#2 of RS-1: No slab or deck"),
+    ]);
+    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 1, part: 1 } });
+  }, 120_000);
+
   it("anchor-layout-points on a model with no run supports says so and writes no file", async () => {
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "anchors-none", start: "starter" });
     expect(exported).toBeUndefined();

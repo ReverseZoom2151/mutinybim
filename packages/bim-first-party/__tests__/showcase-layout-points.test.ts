@@ -33,6 +33,8 @@ describe("G-945 layout points", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, LAYOUT_POINTS_SHOWCASE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("NORTHING");
     expect(svg).toContain("EPSG:2283");
+    // A clipped name can give two different holes the same printed label.
+    for (const row of rowsOf(model)) expect(svg).toContain(`>${row.name}<`);
   });
 
   it("lists every Level 1 grid intersection, sleeve and ceiling anchor with the coordinates the point file writes", () => {

@@ -102,6 +102,28 @@ describe("layout points from parts and ceiling anchors", () => {
     expect(read.points[0]?.sourceIds).toEqual(["h1", "slab"]);
   });
 
+  it("does not invent holes when support selections overlap", () => {
+    const once = readLayoutPoints(supports(), { levelId: "L1", anchors: ["h1", "t1", "h-out"] });
+    const twice = readLayoutPoints(supports(), { levelId: "L1", anchors: ["h1", "t1", "h-out", "h1", "t1", "h-out"] });
+    expect(twice).toEqual(once);
+  });
+
+  it("leaves deleted supports and deleted or unreadable drill surfaces out of the file", () => {
+    const m = supports();
+    const { slab, h1 } = m.elements;
+    if (slab?.kind !== "slab" || slab.placement?.kind !== "area" || h1?.kind !== "part") throw new Error("Expected a support and a floor");
+    const deleted = { deleted: true };
+    const gone = { ...m, elements: { ...m.elements, h1: { ...h1, ...deleted } } };
+    expect(readLayoutPoints(gone, { levelId: "L1", anchors: true }).points.map(p => p.name)).toEqual(["T1-A1", "T1-A2"]);
+    expect(readLayoutPoints(gone, { levelId: "L1", anchors: ["h1"] }).points).toEqual([]);
+    const broken = { ...slab, placement: { ...slab.placement, holes: [[{ x: 5000, y: 3000 }]] } };
+    for (const floor of [{ ...slab, ...deleted }, broken]) {
+      const read = readLayoutPoints({ ...m, elements: { ...m.elements, slab: floor } }, { levelId: "L1", anchors: ["h1"] });
+      expect(read.points).toEqual([]);
+      expect(read.skipped).toHaveLength(1);
+    }
+  });
+
   it("takes only the named supports, and reports a level with none", () => {
     const m = supports();
     const read = readLayoutPoints(m, { levelId: "L1", anchors: ["t1", "eq-up"] });
