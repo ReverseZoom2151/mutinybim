@@ -77,6 +77,26 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Loop guard for agent mode (#3518)
+
+`src/loop-guard.ts` holds the rules agent mode will check after every step,
+outside any model. Agent mode is not built yet (slice 4), so nothing calls them.
+
+- **Screen signature.** The sha384 of the accessibility summary, with clock
+  times masked, plus the screenshot's sha384. A canvas-only change counts.
+- **Stuck.** The same action twice in a row with no change stops the step. A
+  stuck scroll suggests the other direction, once per screen.
+- **Repeat limit.** After two identical clicks on one screen the next is
+  refused. The count is per screen.
+- **Circling.** Three returns to already seen screens, with no new screen in
+  between, end the run.
+- **Settle wait.** Polls until a change holds, or reports no change at the
+  timeout. An unreadable look is never a change.
+
+The thresholds are fixed when the session starts. Each decision has a code
+and a reason for the trace. The guard only stops or refuses. It never sends
+or retries an action.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode

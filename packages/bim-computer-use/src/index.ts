@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { afterAction, checkBeforeAction, DEFAULT_LOOP_THRESHOLDS, DEFAULT_SETTLE, loopTraceRecord, normaliseScreenText, sameScreen, screenSignature, settle, startLoopGuard, type GuardAction, type LoopCode, type LoopDecision, type LoopState, type LoopThresholds, type ScreenSignature, type SettleOutcome, type SettleResult } from "./loop-guard";
