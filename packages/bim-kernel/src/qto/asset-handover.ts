@@ -43,13 +43,50 @@ export interface AssetHandoverWorkbook {
 export const ASSET_HANDOVER_MISSING = "MISSING";
 /** What a type value is written as when units of the type differ. */
 export const ASSET_HANDOVER_VARIES = "VARIES BY UNIT";
+/** The longest text a cell holds: a spreadsheet's limit. A system with more assets continues on the next row. */
+export const ASSET_HANDOVER_CELL_MAX = 32_767;
 
 const BASIS_WORDS: Readonly<Record<AssetBasis, string>> = { type: "from type", instance: "from unit", inferred: "found in model", missing: "missing" };
 
 const text = <T>(v: AssetValue<T>, show: (value: T) => AssetHandoverCell): AssetHandoverCell =>
   v.value === null ? ASSET_HANDOVER_MISSING : show(v.value);
 
-const nameOf = (row: AssetRegisterRow) => row.mark ?? row.assetId;
+/**
+ * A workbook name for each key, so other sheets can point to one row: the
+ * shown name when no other key shares it, otherwise the name with its key
+ * after it ("AHU-1 (ahu-2)"), numbered if that is still taken.
+ */
+function uniqueNames(items: readonly { readonly key: string; readonly name: string }[]): ReadonlyMap<string, string> {
+  const keysByName = new Map<string, Set<string>>();
+  for (const { key, name } of items) {
+    const keys = keysByName.get(name);
+    if (keys) keys.add(key);
+    else keysByName.set(name, new Set([key]));
+  }
+  const taken = new Set(keysByName.keys());
+  const out = new Map<string, string>();
+  for (const { key, name } of items) {
+    if (out.has(key)) continue;
+    if ((keysByName.get(name) as Set<string>).size === 1) { out.set(key, name); continue; }
+    let pick = `${name} (${key})`;
+    for (let n = 2; taken.has(pick); n++) pick = `${name} (${key}) #${n}`;
+    taken.add(pick);
+    out.set(key, pick);
+  }
+  return out;
+}
+
+/** Names (at least one) joined into cells no longer than a spreadsheet holds, every name kept. */
+function boundedLists(names: readonly string[], separator = ", "): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  for (const name of names) {
+    if (cell !== "" && cell.length + separator.length + name.length > ASSET_HANDOVER_CELL_MAX) { cells.push(cell); cell = ""; }
+    cell = cell === "" ? name : `${cell}${separator}${name}`;
+  }
+  return [...cells, cell];
+}
+
 const spaceWords = (row: AssetRegisterRow) => text(row.space, (s) => [s.number ?? "", s.name].filter((w) => w.trim() !== "").join(" "));
 const systemWords = (row: AssetRegisterRow) => text(row.system, (list) => list.map((s) => s.name).join("; "));
 
@@ -77,8 +114,20 @@ const FIELD_COLUMN: Readonly<Record<AssetRegisterField, string>> = {
 export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWorkbook {
   const { rows } = register;
   const byType = new Map<string, AssetRegisterRow[]>();
-  for (const row of rows) byType.set(row.type.id, [...(byType.get(row.type.id) ?? []), row]);
-  const types = [...byType.values()].sort((a, b) => (a[0] as AssetRegisterRow).type.label.localeCompare((b[0] as AssetRegisterRow).type.label));
+  for (const row of rows) {
+    const units = byType.get(row.type.id);
+    if (units) units.push(row);
+    else byType.set(row.type.id, [row]);
+  }
+  const types = [...byType.values()].sort((a, b) => {
+    const [x, y] = [(a[0] as AssetRegisterRow).type, (b[0] as AssetRegisterRow).type];
+    return x.label.localeCompare(y.label) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+  });
+  // Names other sheets point to: two types, or two assets, never share one.
+  const typeNames = uniqueNames(types.map((units) => ({ key: (units[0] as AssetRegisterRow).type.id, name: (units[0] as AssetRegisterRow).type.label })));
+  const typeName = (row: AssetRegisterRow) => typeNames.get(row.type.id) as string;
+  const assetNames = uniqueNames(rows.map((r) => ({ key: r.assetId, name: r.mark ?? r.assetId })));
+  const nameOf = (row: AssetRegisterRow) => assetNames.get(row.assetId) as string;
 
   const type: AssetHandoverSheet = {
     name: "Type",
@@ -86,7 +135,7 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
     rows: types.map((units) => {
       const first = units[0] as AssetRegisterRow;
       return [
-        first.type.label, first.type.category,
+        typeName(first), first.type.category,
         agreed(units, (r) => text(r.manufacturer, (v) => v)),
         agreed(units, (r) => text(r.model, (v) => v)),
         agreed(units, (r) => text(r.warrantyYears, (v) => v)), "year",
@@ -100,27 +149,28 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
     name: "Component",
     columns: ["Name", "TypeName", "Space", "Level", "System", "Manufacturer", "ModelNumber", "WarrantyStartDate", "WarrantyEndDate", "ExpectedLife", "ExtIdentifier", "Missing", "Basis"],
     rows: rows.map((r) => [
-      nameOf(r), r.type.label, spaceWords(r), text(r.level, (l) => l.name), systemWords(r),
+      nameOf(r), typeName(r), spaceWords(r), text(r.level, (l) => l.name), systemWords(r),
       text(r.manufacturer, (v) => v), text(r.model, (v) => v), text(r.warrantyStart, (v) => v), text(r.warrantyEnd, (v) => v),
       text(r.expectedLifeYears, (v) => v), r.assetId,
       r.missing.map((f) => FIELD_COLUMN[f]).join(", "), basisWords(r),
     ]),
   };
 
-  const systems = new Map<string, { name: string; via: string; complete?: boolean; members: string[] }>();
+  const systems = new Map<string, { name: string; via: string; complete?: boolean; members: Set<string> }>();
   for (const r of rows) {
     for (const s of r.system.value ?? []) {
-      const entry = systems.get(s.id) ?? { name: s.name, via: s.via, ...(s.complete === undefined ? {} : { complete: s.complete }), members: [] };
-      if (!entry.members.includes(nameOf(r))) entry.members.push(nameOf(r));
-      systems.set(s.id, entry);
+      let entry = systems.get(s.id);
+      if (!entry) systems.set(s.id, entry = { name: s.name, via: s.via, ...(s.complete === undefined ? {} : { complete: s.complete }), members: new Set() });
+      entry.members.add(nameOf(r));
     }
   }
   const system: AssetHandoverSheet = {
     name: "System",
     columns: ["Name", "Category", "ComponentNames", "ExtIdentifier"],
-    rows: [...systems.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, s]) => [
-      s.name, s.via === "run" ? "Connected run" : s.complete === false ? "Power supply (chain stops early)" : "Power supply", s.members.join(", "), id,
-    ]),
+    rows: [...systems.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).flatMap(([id, s]) => {
+      const category = s.via === "run" ? "Connected run" : s.complete === false ? "Power supply (chain stops early)" : "Power supply";
+      return boundedLists([...s.members]).map((members) => [s.name, category, members, id]);
+    }),
   };
 
   const job: AssetHandoverSheet = {
@@ -132,7 +182,7 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
       return units.flatMap((r) => r.maintenance.value ?? []).filter((t) => {
         const key = `${t.task}\u0000${t.intervalMonths}\u0000${t.reference ?? ""}`;
         return seen.has(key) ? false : (seen.add(key), true);
-      }).map((t, i) => [t.task, first.type.label, t.intervalMonths, "month", t.reference ?? "", `${first.type.id}#${i + 1}`]);
+      }).map((t, i) => [t.task, typeName(first), t.intervalMonths, "month", t.reference ?? "", `${first.type.id}#${i + 1}`]);
     }),
   };
 
@@ -157,7 +207,7 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
     rows: [
       ["Type", type.rows.length, "One row per part type in the register: product, warranty length and expected life."],
       ["Component", component.rows.length, "One row per placed asset: where it is, its systems, its warranty dates and where each value came from."],
-      ["System", system.rows.length, "Each connected run system and power supply chain, with its assets."],
+      ["System", system.rows.length, "Each connected run system and power supply chain, with its assets; one with more assets than a cell holds continues on the next row."],
       ["Job", job.rows.length, "Each part type's maintenance tasks and how often, in months."],
       ["Gaps", gaps.rows.length, `Each value the model doesn't hold (written ${ASSET_HANDOVER_MISSING}), each part that couldn't be read, and each part not placed yet.`],
       ...register.summary.map((line) => ["Summary", "", line]),

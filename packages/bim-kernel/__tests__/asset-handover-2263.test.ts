@@ -7,6 +7,7 @@
  * units differ on, and maintenance tasks once per type.
  */
 import {
+  ASSET_HANDOVER_CELL_MAX,
   ASSET_HANDOVER_MISSING,
   ASSET_HANDOVER_VARIES,
   WARRANTY_START_PARAM,
@@ -124,6 +125,62 @@ describe("assetHandoverWorkbook (#2263)", () => {
   it("keeps formula-like text as data and gives the same cells for the same register", () => {
     expect(records(sheet(book.sheets, "Type"))[1]?.Manufacturer).toBe("=HYPERLINK(\"x\")");
     expect(assetHandoverWorkbook(assetRegister(model()))).toEqual(book);
+  });
+
+  it("gives two part types with the same family and type name different names, used by Component and Job", () => {
+    const els = model();
+    els["t.ahu2"] = el({ id: "t.ahu2", kind: "part_type", definition: { ...AHU, typeValues: { ...AHU.typeValues, model_number: "AH-20" } } });
+    els["ahu-9"] = partEl("ahu-9", "t.ahu2", { x: 3000, y: 2000 });
+    const twin = assetHandoverWorkbook(assetRegister(els));
+    const types = records(sheet(twin.sheets, "Type"));
+    const names = types.filter((t) => String(t.Name).startsWith("Air handler: Test")).map((t) => [t.Name, t.ExtIdentifier]);
+    expect(names).toEqual([["Air handler: Test (t.ahu)", "t.ahu"], ["Air handler: Test (t.ahu2)", "t.ahu2"]]);
+    expect(new Set(types.map((t) => t.Name)).size).toBe(types.length);
+    const component = records(sheet(twin.sheets, "Component"));
+    expect(component.find((r) => r.ExtIdentifier === "ahu-9")?.TypeName).toBe("Air handler: Test (t.ahu2)");
+    expect(component.find((r) => r.ExtIdentifier === "ahu-1")?.TypeName).toBe("Air handler: Test (t.ahu)");
+    expect(new Set(records(sheet(twin.sheets, "Job")).map((j) => j.TypeName))).toEqual(new Set(["Air handler: Test (t.ahu)", "Air handler: Test (t.ahu2)"]));
+    // A label no other type shares stays as it is.
+    expect(types.find((t) => t.ExtIdentifier === "t.pump")?.Name).toBe("Pump: Test");
+  });
+
+  it("gives two assets with the same mark different names, so System still says which ones it holds", () => {
+    const els = model();
+    els["p-2"] = { ...els["p-2"], mark: "P-1" } as BimElement;
+    const twin = assetHandoverWorkbook(assetRegister(els));
+    const component = records(sheet(twin.sheets, "Component"));
+    expect(component.filter((r) => r.ExtIdentifier === "p-1" || r.ExtIdentifier === "p-2").map((r) => r.Name).sort()).toEqual(["P-1 (p-1)", "P-1 (p-2)"]);
+    expect(new Set(component.map((r) => r.Name)).size).toBe(component.length);
+    expect(records(sheet(twin.sheets, "System"))[0]?.ComponentNames).toBe("P-1 (p-1), P-1 (p-2)");
+    expect(sheet(twin.sheets, "Gaps").rows).toContainEqual(["P-1 (p-2)", "p-2", "ExpectedLife", "the model holds no expected life"]);
+  });
+
+  it("splits a system's assets over more rows rather than writing a cell longer than a spreadsheet holds", () => {
+    const base = assetRegister(model());
+    const pump = base.rows.find((r) => r.assetId === "p-1")!;
+    const rows = Array.from({ length: 3000 }, (_, i) => ({ ...pump, assetId: `p-${i}`, mark: `PUMP-${String(i).padStart(6, "0")}` }));
+    const big = assetHandoverWorkbook({ ...base, rows });
+    const system = sheet(big.sheets, "System").rows;
+    expect(system.length).toBeGreaterThan(1);
+    for (const row of system) {
+      expect(String(row[2]).length).toBeLessThanOrEqual(ASSET_HANDOVER_CELL_MAX);
+      expect(row[0]).toBe("Chilled water supply");
+      expect(row[3]).toBe("sys-chw");
+    }
+    const members = system.flatMap((row) => String(row[2]).split(", "));
+    expect(members).toEqual(rows.map((r) => r.mark));
+    expect(big.counts.System).toBe(system.length);
+  });
+
+  it("lays out a register with many units of one type in linear time", () => {
+    const base = assetRegister(model());
+    const pump = base.rows.find((r) => r.assetId === "p-1")!;
+    const rows = Array.from({ length: 60_000 }, (_, i) => ({ ...pump, assetId: `p-${i}`, mark: `P-${i}` }));
+    const started = performance.now();
+    const big = assetHandoverWorkbook({ ...base, rows });
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(big.counts.Component).toBe(60_000);
+    expect(records(sheet(big.sheets, "Type"))[0]?.ComponentCount).toBe(60_000);
   });
 
   it("still writes every sheet for an empty register", () => {
