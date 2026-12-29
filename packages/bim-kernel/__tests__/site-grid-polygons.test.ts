@@ -138,4 +138,25 @@ describe("readSiteGridPolygons", () => {
     const wkt = readSiteGridPolygons(model, `MULTIPOLYGON (${Array.from({ length: 10 }, (_, k) => wktBody([circle(k)])).join(", ")})`, { fileName: "lots.wkt", crsCode: "EPSG:2283" });
     expect(wkt).toMatchObject({ features: 10, read: 10, refused: 0 });
   });
+
+  it("counts open rings and holes against the file limit, skipping only an actual closing copy", () => {
+    const check = (rings: Ring[]) => {
+      const geometry = { type: "Polygon", coordinates: rings };
+      const geo = collection([{ type: "Feature", geometry }]);
+      const wkt = `POLYGON (${rings.map((ring) => `(${ring.map(([x, y]) => `${x} ${y}`).join(", ")})`).join(", ")})`;
+      for (const [fileName, text] of [["lots.geojson", geo], ["lots.wkt", wkt]] as const) {
+        expect(() => readSiteGridPolygons(model, text, { fileName, crsCode: "EPSG:2283" })).toThrow(/10000 corners in all/);
+      }
+    };
+    const open: Ring = Array.from({ length: 10001 }, (_, i) => [i, 0] as const);
+    check([open]);
+    check([closed(lot(0)), closed(open.slice(0, 9997))]);
+  });
+
+  it("adds ground areas before rounding so small differences accumulate across lots", () => {
+    const parcels = Array.from({ length: 5 }, (_, i) => feature([[[i, 0], [i + 1, 0], [i + 1, 1.0004], [i, 1.0004]]]));
+    const result = readSiteGridPolygons(siteModel({ linearUnit: "m" }), collection(parcels), { fileName: "lots.geojson", crsCode: "EPSG:2283" });
+    expect(result.read).toBe(5);
+    expect(result.totalAreaM2).toBe(5.002);
+  });
 });

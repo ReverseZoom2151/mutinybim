@@ -211,7 +211,7 @@ function placeRing(
   frame: GridFrame,
   ring: Ring,
   compare?: { readonly zoneId: string; readonly toleranceMm?: number },
-): SiteGridPolygon {
+): { parcel: SiteGridPolygon; areaMm2: number } {
   const first = ring[0];
   const last = ring[ring.length - 1];
   if (!first || !last || first[0] !== last[0] || first[1] !== last[1]) refuse("The ring isn't closed: its last position must repeat the first.");
@@ -251,7 +251,7 @@ function placeRing(
     comparison = { zoneId: compare.zoneId, toleranceMm, maxGapMm, class: maxGapMm <= toleranceMm ? "within_tolerance" : "outside_tolerance" };
   }
 
-  return {
+  const parcel: SiteGridPolygon = {
     format: frame.format,
     crsCode: frame.declared,
     linearUnit: frame.linearUnit,
@@ -263,6 +263,7 @@ function placeRing(
     model: points,
     ...(comparison ? { comparison } : {}),
   };
+  return { parcel, areaMm2: Math.abs(area) };
 }
 
 /**
@@ -286,7 +287,7 @@ export function readSiteGridPolygon(
   }
   return placeRing(model, frame, ring, options.compareZoneId !== undefined
     ? { zoneId: options.compareZoneId, ...(options.toleranceMm !== undefined ? { toleranceMm: options.toleranceMm } : {}) }
-    : undefined);
+    : undefined).parcel;
 }
 
 function checkGeojsonCrs(crs: string | null, declared: string): void {
@@ -345,7 +346,6 @@ function labelOf(feature: { readonly id?: unknown; readonly properties?: unknown
   for (const value of [...LABEL_KEYS.map((k) => props[k]), feature.id]) {
     if (typeof value === "number" && Number.isFinite(value)) return String(value);
     if (typeof value === "string") {
-      // eslint-disable-next-line no-control-regex
       const clean = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120);
       if (clean) return clean;
     }
@@ -466,16 +466,24 @@ function wktPolygons(text: string): readonly (readonly string[])[] | null {
   return polygons;
 }
 
+function wktPosition(pair: string): Ring[number] | null {
+  const values = pair.trim().split(/\s+/);
+  return values.length === 2 && values.every((v) => DECIMAL.test(v)) ? [Number(values[0]), Number(values[1])] : null;
+}
+
+/** Count all rings, even those later refused. Only a real closing copy is free. */
+function cornersIn(count: number, first: unknown, last: unknown): number {
+  const closed = count > 1 && isPosition(first) && isPosition(last) && first[0] === last[0] && first[1] === last[1];
+  return count - (closed ? 1 : 0);
+}
+
 function wktPairs(body: string): Ring {
   const pairs = body.split(",");
   if (pairs.length > SITE_GRID_POLYGON_MAX_VERTICES + 1) refuse(`The ring has more than ${SITE_GRID_POLYGON_MAX_VERTICES} corners.`);
   return pairs.map((pair) => {
-    const values = pair.trim().split(/\s+/);
-    if (values.length !== 2 || !values.every((v) => DECIMAL.test(v))) refuse("Every position must be two decimal numbers: easting and northing.");
-    const e = Number(values[0]);
-    const n = Number(values[1]);
-    if (!Number.isFinite(e) || !Number.isFinite(n)) refuse("Every position must be two finite numbers.");
-    return [e, n] as const;
+    const point = wktPosition(pair) ?? refuse("Every position must be two decimal numbers: easting and northing.");
+    if (!isPosition(point)) refuse("Every position must be two finite numbers.");
+    return point;
   });
 }
 
@@ -508,30 +516,36 @@ export function readSiteGridPolygons(
     checkGeojsonCrs(read.crs, frame.declared);
     pending = read.parcels.map((p): Pending => {
       if ("problem" in p) return p;
+      for (const ring of p.rings) if (Array.isArray(ring)) corners += cornersIn(ring.length, ring[0], ring[ring.length - 1]);
       if (p.rings.length === 0) return { label: p.label, problem: "The Polygon has no ring." };
       if (p.rings.length !== 1) return { label: p.label, problem: "The parcel has holes. Each parcel must be one outer ring." };
       const ring = p.rings[0];
-      // The closing position repeats the first corner: it isn't counted against the file's total.
-      corners += Array.isArray(ring) ? Math.max(0, ring.length - 1) : 0;
       return { label: p.label, ring: () => geojsonPositions(ring) };
     });
   } else {
     const polygons = wktPolygons(text) ?? refuse("Give one WKT MULTIPOLYGON, or one WKT POLYGON per line.");
     if (polygons.length > SITE_GRID_POLYGONS_MAX_FEATURES) refuse(`The file holds ${polygons.length} polygons, more than ${SITE_GRID_POLYGONS_MAX_FEATURES}.`);
     pending = polygons.map((rings): Pending => {
+      for (const ring of rings) {
+        const pairs = ring.split(",");
+        corners += cornersIn(pairs.length, wktPosition(pairs[0] ?? ""), wktPosition(pairs[pairs.length - 1] ?? ""));
+      }
       if (rings.length !== 1) return { label: null, problem: "The parcel has holes. Each parcel must be one outer ring." };
       const body = rings[0] ?? "";
-      corners += body.split(",").length - 1;
       return { label: null, ring: () => wktPairs(body) };
     });
   }
   if (corners > SITE_GRID_POLYGONS_MAX_VERTICES) refuse(`The file has more than ${SITE_GRID_POLYGONS_MAX_VERTICES} corners in all.`);
 
+  // Add the areas of the placed outlines, rounding only once for the reported total.
+  let totalAreaMm2 = 0;
   const parcels = pending.map((p, i): SiteGridParcelEntry => {
     const base = { index: i + 1, label: p.label };
     if ("problem" in p) return { ...base, status: "refused", reason: p.problem };
     try {
-      return { ...base, status: "read", parcel: placeRing(model, frame, p.ring()) };
+      const { parcel, areaMm2 } = placeRing(model, frame, p.ring());
+      totalAreaMm2 += areaMm2;
+      return { ...base, status: "read", parcel };
     } catch (error) {
       if (error instanceof SiteGridPolygonRefusal) return { ...base, status: "refused", reason: error.message };
       throw error;
@@ -546,7 +560,7 @@ export function readSiteGridPolygons(
     features: parcels.length,
     read: read.length,
     refused: parcels.length - read.length,
-    totalAreaM2: round(read.reduce((sum, p) => sum + (p.parcel?.areaM2 ?? 0), 0)),
+    totalAreaM2: round(totalAreaMm2 / 1e6),
     parcels,
   };
 }
