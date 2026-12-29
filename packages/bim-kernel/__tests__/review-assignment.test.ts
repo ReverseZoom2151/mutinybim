@@ -135,7 +135,8 @@ describe("a host confirms a delegate with its own approval records", () => {
     expect(report.delegationsChecked).toBe(true);
     expect(report.rows[0]).toMatchObject({ state: "accepted", response: delegateAnswer, history: [],
       delegated: [{ responseId: "delegate-answer", delegationRef: "delegation-7", approvalRef: "approval-12" }] });
-    expect(asked).toEqual([{ modelId: model.modelId, assignmentId: assignment.id, scope, reviewer, delegate: someoneElse,
+    expect(asked).toEqual([{ modelId: model.modelId, templateDigest: matrix().template.digest, scope,
+      assignmentId: assignment.id, arrivalId: arrival1.id, responseId: delegateAnswer.id, choice: "accepted", reviewer, delegate: someoneElse,
       delegationRef: "delegation-7", artifact: rev1, decidedOn: "2026-03-03" }]);
   });
 
@@ -170,10 +171,29 @@ describe("a host confirms a delegate with its own approval records", () => {
       history: [{ kind: "response", response: delegateAnswer, reason: "later-answer" }] });
   });
 
+  it("does not reuse an acceptance for a changed answer or a second delivery of the same file", () => {
+    const { lookup, asked } = records();
+    hosted([delegateAnswer], lookup);
+    const approval = { ...asked[0]!, approvalRef: "stored-acceptance" };
+    const repeat = { ...arrival1, id: "repeat" };
+    for (const change of [{ choice: "declined" as const }, { id: "replacement" }, { arrivalId: repeat.id }]) {
+      expect(() => hosted([{ ...delegateAnswer, ...change }], () => approval, rev1, [arrival1, repeat])).toThrow(/does not match/);
+    }
+  });
+
+  it("lists confirmed delegates in the same order as their conflicting answers", () => {
+    const { lookup } = records();
+    const other: ReviewResponse = { ...delegateAnswer, id: "second", responder: { ...someoneElse, subject: "reviewer-3" }, choice: "declined" };
+    const reversed = hosted([other, delegateAnswer], lookup);
+    expect(reversed).toEqual(hosted([delegateAnswer, other], lookup));
+    expect(reversed.rows[0]?.delegated.map((d) => d.responseId)).toEqual([delegateAnswer.id, other.id]);
+  });
+
   it("refuses a host record that does not repeat the exact answer", () => {
     const off = (change: Partial<VerifiedReviewDelegation>): ReviewDelegationLookup => (binding) => ({ ...binding, approvalRef: "approval-12", ...change });
     for (const change of [{ decidedOn: "2026-03-04" }, { delegate: reviewer }, { artifact: rev2 }, { assignmentId: "other" },
-      { modelId: "other-model" }, { delegationRef: "delegation-8" }]) {
+      { scope: waivedScope }, { reviewer: someoneElse }, { delegate: { ...someoneElse, provider: "other" } },
+      { modelId: "other-model" }, { templateDigest: "other-template" }, { delegationRef: "delegation-8" }]) {
       expect(() => hosted([delegateAnswer], off(change))).toThrow(/does not match/);
     }
     expect(() => hosted([delegateAnswer], off({ approvalRef: " " }))).toThrow(/approval record/);

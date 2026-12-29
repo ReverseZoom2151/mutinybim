@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { buildDeliverableMatrix, buildReviewAssignments, payloadDigest, utf8Bytes, type Command, type DeliverableTemplate, type ModelState,
-  type ReviewAssignment, type ReviewAssignmentRow, type ReviewDelegationLookup } from "@permitzip/bim-kernel";
+  type ReviewAssignment, type ReviewAssignmentRow, type VerifiedReviewDelegation } from "@permitzip/bim-kernel";
 
 /** Sheet G-902: Campus BEP Deliverable Matrix rendered as a crisp bordered CAD table. */
 export function showcaseDeliverableMatrix(model: ModelState): readonly Command[] {
@@ -103,8 +103,11 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
     reviewer: { kind: "person", provider: "showcase", subject: "reviewer-data-hall", displayName: "Data hall plan reviewer" }, assignedOn: "2026-03-05" };
   const deputy = { kind: "person", provider: "showcase", subject: "deputy-data-hall", displayName: "Deputy plan reviewer" } as const;
   // The Showcase stands in for a host that holds approval records. Only a host can confirm a delegate; a script cannot.
-  const hostApprovals: ReviewDelegationLookup = (binding) =>
-    binding.delegationRef === "DLG-01" && binding.delegate.subject === deputy.subject ? { ...binding, approvalRef: "AP-01" } : null;
+  const approval: VerifiedReviewDelegation = {
+    modelId: matrix.modelId, templateDigest: matrix.template.digest, scope: dhPlanReview.scope, artifact: dhPlanArtifact,
+    assignmentId: dhPlanReview.id, reviewer: dhPlanReview.reviewer, delegate: deputy, delegationRef: "DLG-01",
+    arrivalId: "T-03", responseId: "A-02", decidedOn: "2026-03-08", choice: "accepted", approvalRef: "AP-01",
+  };
   const review = buildReviewAssignments(matrix, [planReview, structReview, dhPlanReview], {
     arrivals: [
       { id: "T-01", assignmentId: planReview.id, artifact: planArtifact, arrivedOn: "2026-03-02" },
@@ -115,7 +118,7 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
       { id: "A-01", assignmentId: planReview.id, arrivalId: "T-01", responder: planReview.reviewer, decidedOn: "2026-03-03", choice: "accepted" },
       { id: "A-02", assignmentId: dhPlanReview.id, arrivalId: "T-03", responder: deputy, decidedOn: "2026-03-08", choice: "accepted", delegationRef: "DLG-01" },
     ],
-  }, hostApprovals);
+  }, (binding) => binding.responseId === approval.responseId ? approval : null);
   const reviewRow = (row: ReviewAssignmentRow) => {
     const label = matrix.rows.find((m) => m.phase === row.assignment.scope.phase && m.discipline === row.assignment.scope.discipline &&
       m.deliverable === row.assignment.scope.deliverable)?.label ?? row.assignment.scope.deliverable;
