@@ -74,6 +74,17 @@ describe("#2273 documents.exportModel bcf with findings", () => {
     await expect(run((ctx) => { ctx.export({ target: "bcf", scope: { kind: "model" }, label: "x", findings: [{ id: "x" }] as never }); })).rejects.toThrow(/ctx.export findings/);
   });
 
+  it("rejects repeated topic ids after trimming in direct export preview", async () => {
+    const one = { id: "clash-42", rule: CLASH.rule, severity: CLASH.severity, message: CLASH.message, elementIds: ["w-1"] };
+    await expect(run((ctx) => {
+      ctx.export({ target: "bcf", scope: { kind: "model" }, label: "x", findings: [one, { ...one, id: " clash-42 ", elementIds: ["w-2"] }] });
+    })).rejects.toThrow(/clash-42 is listed twice/);
+    const out = await run((ctx) => {
+      ctx.export({ target: "bcf", scope: { kind: "model" }, label: "x", findings: [one, { ...one, id: " clash-43 " }] });
+    });
+    expect(out.exports?.[0]?.findings?.map((f) => f.id)).toEqual(["clash-42", "clash-43"]);
+  });
+
   it("names an element the model no longer has, never dropping it", async () => {
     const out = await run((ctx) => {
       ctx.report("t", documents.bcfFindingTopics(ctx, [{ ...CLASH, elementIds: ["w-1", "w-gone"] }]).map((t) => ({ ids: t.elementIds, missing: t.missingElementIds })));

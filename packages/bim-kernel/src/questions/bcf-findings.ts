@@ -69,7 +69,18 @@ export const bcfFindingInputSchema: z.ZodType<BcfFindingInput> = z.looseObject({
   fixHint: z.string().max(MAX_TEXT).optional(),
 });
 
-export const bcfFindingInputsSchema = z.array(bcfFindingInputSchema).min(1).max(MAX_BCF_TOPICS);
+const duplicateFinding = (id: string) => `Finding ${id} is listed twice. Send each finding once.`;
+
+export const bcfFindingInputsSchema = z.array(bcfFindingInputSchema).min(1).max(MAX_BCF_TOPICS).superRefine((findings, ctx) => {
+  const ids = new Set<string>();
+  for (const [index, finding] of findings.entries()) {
+    if (ids.has(finding.id)) {
+      ctx.addIssue({ code: "custom", path: [index, "id"], message: duplicateFinding(finding.id) });
+      return;
+    }
+    ids.add(finding.id);
+  }
+});
 
 /** The topic GUID the `bcf` export gives a finding in a project namespace. */
 export const bcfFindingTopicGuidIn = (namespace: string, findingId: string): string => uuidV5(namespace, `bcf-finding:${findingId}`);
@@ -198,7 +209,7 @@ export function bcfFindingTopicPlans(model: FindingModel, findings: readonly unk
       throw new Error(`Finding ${i + 1} isn't a check finding (${issue ? `${issue.path.join(".") || "it"}: ${issue.message}` : "unreadable"}). Pass findings from checks.clashes.`);
     }
     const f = parsed.data;
-    if (seen.has(f.id)) throw new Error(`Finding ${f.id} is listed twice. Send each finding once.`);
+    if (seen.has(f.id)) throw new Error(duplicateFinding(f.id));
     seen.add(f.id);
     out.push(topicOf(model, f));
   });

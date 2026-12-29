@@ -969,7 +969,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (request.questions !== undefined) throw new ScriptRunError("ctx.export (bcf) carries questions or findings, not both.");
         if (!input.slice.complete && !input.slice.reads.all) throw new ScriptRunError("ctx.export (bcf) with findings needs the whole model: an element it can't find must mean the model doesn't have it. Set reads: { all: true }.");
         const parsed = bcfFindingInputsSchema.safeParse(request.findings);
-        if (!parsed.success) throw new ScriptRunError(`ctx.export findings is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} check findings (documents.exportModel with findings from checks.clashes).`);
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          if (issue?.code === "custom") throw new ScriptRunError(`ctx.export findings: ${issue.message}`);
+          throw new ScriptRunError(`ctx.export findings is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} check findings (documents.exportModel with findings from checks.clashes).`);
+        }
         findings = parsed.data;
       }
       if (target === "metrics-json" && scope.kind !== "model") throw new ScriptRunError("A metrics package export requires model scope.");

@@ -56,6 +56,14 @@ describe("Showcase G-984: hard clashes as BCF 3.0 topics", () => {
 
     const ns = projectNamespace("local");
     expect(rows.map((r) => r[1])).toEqual(p.findings.map((f) => bcfFindingTopicGuidIn(ns, f.id)));
+    // Redraw the same model with a smaller page and then restore the original page.
+    const redraw = (size: number) => {
+      const next = bcfClashTopicsSheetSpec(model, { options: { rule, level, limit: size, projectId: "local" } });
+      if ("refused" in next) throw new Error(next.refused);
+      return next.sections?.[0]?.rows;
+    };
+    expect(redraw(1)).toEqual(rows.slice(0, 1));
+    expect(redraw(limit)).toEqual(rows);
     for (const [i, f] of p.findings.entries()) {
       for (const id of f.elements) expect(rows[i]![4]).toContain(`${id} ${preferredIfcGlobalId(model.elements[id]!, ns)}`);
       expect(rows[i]![3]).toBe(`Clash, ${f.severity === "error" ? "Error" : f.severity === "warning" ? "Warning" : "Info"}`);

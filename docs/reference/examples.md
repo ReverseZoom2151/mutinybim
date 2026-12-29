@@ -45989,8 +45989,9 @@ Run it: `npm run example -- clash-findings-bcf --showcase`, or paste it to an as
  *
  * The topic GUID is made from the finding id, so sending the same clash again
  * updates the same topic in the other tool. An element the model no longer
- * has is named in the topic, never dropped. The file is written from the
- * saved model when the person approves the export.
+ * has is named in the topic, never dropped. This read-only script writes
+ * the file from the saved model when it runs. If the script also edits
+ * the model, preview lists the file and approval saves the edits first.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- clash-findings-bcf --showcase`.
