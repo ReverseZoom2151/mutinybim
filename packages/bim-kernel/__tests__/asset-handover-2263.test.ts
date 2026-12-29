@@ -13,11 +13,13 @@ import {
   WARRANTY_START_PARAM,
   assetHandoverWorkbook,
   assetRegister,
+  csvListItems,
   withAssetCare,
   type AssetHandoverSheet,
   type BimElement,
   type PartTypeDefinition,
 } from "../src";
+import { WARRANTY_YEARS_PARAM } from "../src/qto/asset-values";
 
 const typeOf = (familyName: string, category: PartTypeDefinition["category"], typeValues: PartTypeDefinition["typeValues"] = {}, instanceParams: PartTypeDefinition["instanceParams"] = []): PartTypeDefinition => ({
   familyName,
@@ -88,8 +90,8 @@ describe("assetHandoverWorkbook (#2263)", () => {
     expect(rows.find((r) => r.Name === "P-1")).toEqual({
       Name: "P-1", TypeName: "Pump: Test", Space: "101 Plant", Level: "Level 1", System: "Chilled water supply",
       Manufacturer: "Example Pumps", ModelNumber: "CP-2", WarrantyStartDate: "2027-01-31", WarrantyEndDate: "2028-01-31", ExpectedLife: ASSET_HANDOVER_MISSING,
-      ExtIdentifier: "p-1", Missing: "ExpectedLife, Jobs",
-      Basis: "Level from unit; Space found in model; System found in model; Manufacturer from type; ModelNumber from unit; WarrantyStartDate from unit; WarrantyEndDate from unit",
+      ExtIdentifier: "p-1", Missing: "ExpectedLife, Jobs", WarrantyDurationParts: 1,
+      Basis: "Level from unit; Space found in model; System found in model; Manufacturer from type; ModelNumber from unit; WarrantyDurationParts from type; WarrantyStartDate from unit; WarrantyEndDate from unit",
     });
     // Nothing the model doesn't hold is blank.
     const panel = rows.find((r) => r.Name === "LP-1")!;
@@ -153,6 +155,50 @@ describe("assetHandoverWorkbook (#2263)", () => {
     expect(new Set(component.map((r) => r.Name)).size).toBe(component.length);
     expect(records(sheet(twin.sheets, "System"))[0]?.ComponentNames).toBe("P-1 (p-1), P-1 (p-2)");
     expect(sheet(twin.sheets, "Gaps").rows).toContainEqual(["P-1 (p-2)", "p-2", "ExpectedLife", "the model holds no expected life"]);
+  });
+
+  it("retains every member of a large escaped list, including literal list markers", () => {
+    const pump = register.rows.find((r) => r.assetId === "p-1")!;
+    const rows = Array.from({ length: 3000 }, (_, i) => ({ ...pump, assetId: `p-${i}`, mark: i === 0 ? "json-list:[]" : `Pump, "${i}"\\\n` }));
+    const systems = sheet(assetHandoverWorkbook({ ...register, rows }).sheets, "System").rows;
+    expect(systems.length).toBeGreaterThan(1);
+    for (const row of systems) expect(String(row[2]).length).toBeLessThanOrEqual(ASSET_HANDOVER_CELL_MAX);
+    expect(systems.flatMap((row) => csvListItems(String(row[2]), ","))).toEqual(rows.map((r) => r.mark));
+  });
+
+  it("links each same-named system to its component even when the name contains a semicolon", () => {
+    const els = model();
+    for (const n of [1, 2]) {
+      els[`sys-${n}`] = el({ ...els["sys-chw"], id: `sys-${n}`, name: "Supply; return" });
+      els[`run-${n}`] = el({ ...els["run-1"], id: `run-${n}`, systemId: `sys-${n}` });
+      els[`p-${n}`] = el({ ...els[`p-${n}`], links: { inlet: { elementId: `run-${n}`, port: "start" } } });
+    }
+    const sheets = assetHandoverWorkbook(assetRegister(els)).sheets;
+    const systems = records(sheet(sheets, "System"));
+    const components = records(sheet(sheets, "Component"));
+    expect(new Set(systems.map((r) => r.Name)).size).toBe(2);
+    for (const s of systems) {
+      const unit = components.find((r) => r.Name === s.ComponentNames)!;
+      expect(csvListItems(String(unit.System))).toEqual([s.Name]);
+    }
+  });
+
+  it("distinguishes absent values from literal MISSING and retains per-unit warranty lengths", () => {
+    const els = model();
+    els["t.pump"] = el({ id: "t.pump", kind: "part_type", definition: typeOf("Pump", "mechanical_equipment", {}, [
+      { name: WARRANTY_YEARS_PARAM, label: "Warranty (years)", kind: "number" }, { name: "model_number", label: "Model", kind: "text" },
+    ]) });
+    els["p-1"] = el({ ...els["p-1"], values: { [WARRANTY_YEARS_PARAM]: 1 / 12, model_number: "MISSING" } });
+    els["p-2"] = el({ ...els["p-2"], values: { [WARRANTY_YEARS_PARAM]: 3 } });
+    els["p-3"] = partEl("p-3", "t.pump", { x: 5500, y: 2000 }, { values: { [WARRANTY_YEARS_PARAM]: 0 } });
+    const sheets = assetHandoverWorkbook(assetRegister(els)).sheets;
+    expect(records(sheet(sheets, "Type")).find((r) => r.ExtIdentifier === "t.pump")).toMatchObject({
+      ModelNumber: ASSET_HANDOVER_VARIES, WarrantyDurationParts: ASSET_HANDOVER_VARIES,
+    });
+    const units = records(sheet(sheets, "Component")).filter((r) => r.TypeName === "Pump: Test");
+    expect(units.map((r) => r.WarrantyDurationParts)).toEqual([1 / 12, 3, ASSET_HANDOVER_MISSING]);
+    expect(sheet(sheets, "Gaps").rows).toContainEqual(["p-3", "p-3", "", expect.stringContaining("a warranty must run more than 0 years")]);
+    expect(units[0]?.Basis).toContain("WarrantyDurationParts from unit");
   });
 
   it("splits a system's assets over more rows rather than writing a cell longer than a spreadsheet holds", () => {

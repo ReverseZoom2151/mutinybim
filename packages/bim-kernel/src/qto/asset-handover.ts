@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { csvList } from "../csv-cells";
 import type { AssetRegister, AssetRegisterRow } from "./asset-register";
 import { ASSET_FIELD_WORDS, type AssetBasis, type AssetRegisterField, type AssetValue } from "./asset-values";
 
@@ -77,32 +78,46 @@ function uniqueNames(items: readonly { readonly key: string; readonly name: stri
 }
 
 /** Names (at least one) joined into cells no longer than a spreadsheet holds, every name kept. */
-function boundedLists(names: readonly string[], separator = ", "): string[] {
+function boundedLists(names: readonly string[]): string[] {
   const cells: string[] = [];
-  let cell = "";
-  for (const name of names) {
-    if (cell !== "" && cell.length + separator.length + name.length > ASSET_HANDOVER_CELL_MAX) { cells.push(cell); cell = ""; }
-    cell = cell === "" ? name : `${cell}${separator}${name}`;
+  // Bound the plain list in one pass. Tagged lists can grow when encoded, so
+  // check the actual text and divide only at whole member boundaries.
+  const append = (chunk: readonly string[]): void => {
+    const cell = csvList(chunk, ",");
+    if (cell.length <= ASSET_HANDOVER_CELL_MAX) { cells.push(cell); return; }
+    if (chunk.length === 1) throw new Error("A component name exceeds the workbook cell limit.");
+    const mid = Math.floor(chunk.length / 2);
+    append(chunk.slice(0, mid));
+    append(chunk.slice(mid));
+  };
+  let start = 0, length = 0;
+  for (const [i, name] of names.entries()) {
+    if (i > start && length + 2 + name.length > ASSET_HANDOVER_CELL_MAX) {
+      append(names.slice(start, i));
+      start = i;
+      length = 0;
+    }
+    length += (i > start ? 2 : 0) + name.length;
   }
-  return [...cells, cell];
+  if (start < names.length) append(names.slice(start));
+  return cells;
 }
 
 const spaceWords = (row: AssetRegisterRow) => text(row.space, (s) => [s.number ?? "", s.name].filter((w) => w.trim() !== "").join(" "));
-const systemWords = (row: AssetRegisterRow) => text(row.system, (list) => list.map((s) => s.name).join("; "));
 
 /** The basis of each value a unit holds, in words: "Level from unit; Space found in model; ...". */
 function basisWords(row: AssetRegisterRow): string {
   const fields: readonly [string, AssetValue<unknown>][] = [
     ["Level", row.level], ["Space", row.space], ["System", row.system], ["Manufacturer", row.manufacturer], ["ModelNumber", row.model],
-    ["WarrantyStartDate", row.warrantyStart], ["WarrantyEndDate", row.warrantyEnd], ["ExpectedLife", row.expectedLifeYears], ["Jobs", row.maintenance],
+    ["WarrantyDurationParts", row.warrantyYears], ["WarrantyStartDate", row.warrantyStart], ["WarrantyEndDate", row.warrantyEnd], ["ExpectedLife", row.expectedLifeYears], ["Jobs", row.maintenance],
   ];
   return fields.filter(([, v]) => v.basis !== "missing").map(([name, v]) => `${name} ${BASIS_WORDS[v.basis]}`).join("; ");
 }
 
 /** One type's value from its units: the value when every unit agrees, MISSING when none holds it, VARIES BY UNIT otherwise. */
-function agreed(rows: readonly AssetRegisterRow[], read: (row: AssetRegisterRow) => AssetHandoverCell): AssetHandoverCell {
+function agreed(rows: readonly AssetRegisterRow[], read: (row: AssetRegisterRow) => AssetHandoverCell | null): AssetHandoverCell {
   const values = new Set(rows.map(read));
-  return values.size === 1 ? [...values][0] as AssetHandoverCell : ASSET_HANDOVER_VARIES;
+  return values.size === 1 ? ([...values][0] ?? ASSET_HANDOVER_MISSING) : ASSET_HANDOVER_VARIES;
 }
 
 const FIELD_COLUMN: Readonly<Record<AssetRegisterField, string>> = {
@@ -136,24 +151,13 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
       const first = units[0] as AssetRegisterRow;
       return [
         typeName(first), first.type.category,
-        agreed(units, (r) => text(r.manufacturer, (v) => v)),
-        agreed(units, (r) => text(r.model, (v) => v)),
-        agreed(units, (r) => text(r.warrantyYears, (v) => v)), "year",
-        agreed(units, (r) => text(r.expectedLifeYears, (v) => v)), "year",
+        agreed(units, (r) => r.manufacturer.value),
+        agreed(units, (r) => r.model.value),
+        agreed(units, (r) => r.warrantyYears.value), "year",
+        agreed(units, (r) => r.expectedLifeYears.value), "year",
         units.length, first.type.id,
       ];
     }),
-  };
-
-  const component: AssetHandoverSheet = {
-    name: "Component",
-    columns: ["Name", "TypeName", "Space", "Level", "System", "Manufacturer", "ModelNumber", "WarrantyStartDate", "WarrantyEndDate", "ExpectedLife", "ExtIdentifier", "Missing", "Basis"],
-    rows: rows.map((r) => [
-      nameOf(r), typeName(r), spaceWords(r), text(r.level, (l) => l.name), systemWords(r),
-      text(r.manufacturer, (v) => v), text(r.model, (v) => v), text(r.warrantyStart, (v) => v), text(r.warrantyEnd, (v) => v),
-      text(r.expectedLifeYears, (v) => v), r.assetId,
-      r.missing.map((f) => FIELD_COLUMN[f]).join(", "), basisWords(r),
-    ]),
   };
 
   const systems = new Map<string, { name: string; via: string; complete?: boolean; members: Set<string> }>();
@@ -164,12 +168,26 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
       entry.members.add(nameOf(r));
     }
   }
+  const systemNames = uniqueNames([...systems].map(([key, s]) => ({ key, name: s.name })));
+  const systemWords = (row: AssetRegisterRow) => text(row.system, (list) => csvList(list.map((s) => systemNames.get(s.id) ?? s.name)));
+
+  const component: AssetHandoverSheet = {
+    name: "Component",
+    columns: ["Name", "TypeName", "Space", "Level", "System", "Manufacturer", "ModelNumber", "WarrantyStartDate", "WarrantyEndDate", "ExpectedLife", "ExtIdentifier", "Missing", "Basis", "WarrantyDurationParts"],
+    rows: rows.map((r) => [
+      nameOf(r), typeName(r), spaceWords(r), text(r.level, (l) => l.name), systemWords(r),
+      text(r.manufacturer, (v) => v), text(r.model, (v) => v), text(r.warrantyStart, (v) => v), text(r.warrantyEnd, (v) => v),
+      text(r.expectedLifeYears, (v) => v), r.assetId,
+      r.missing.map((f) => FIELD_COLUMN[f]).join(", "), basisWords(r), text(r.warrantyYears, (v) => v),
+    ]),
+  };
+
   const system: AssetHandoverSheet = {
     name: "System",
     columns: ["Name", "Category", "ComponentNames", "ExtIdentifier"],
     rows: [...systems.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).flatMap(([id, s]) => {
       const category = s.via === "run" ? "Connected run" : s.complete === false ? "Power supply (chain stops early)" : "Power supply";
-      return boundedLists([...s.members]).map((members) => [s.name, category, members, id]);
+      return boundedLists([...s.members]).map((members) => [systemNames.get(id) ?? s.name, category, members, id]);
     }),
   };
 
@@ -206,10 +224,11 @@ export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWor
     columns: ["Sheet", "Rows", "What it holds"],
     rows: [
       ["Type", type.rows.length, "One row per part type in the register: product, warranty length and expected life."],
-      ["Component", component.rows.length, "One row per placed asset: where it is, its systems, its warranty dates and where each value came from."],
+      ["Component", component.rows.length, "One row per placed asset: where it is, its systems, warranty dates and length in years, and where each value came from."],
       ["System", system.rows.length, "Each connected run system and power supply chain, with its assets; one with more assets than a cell holds continues on the next row."],
       ["Job", job.rows.length, "Each part type's maintenance tasks and how often, in months."],
       ["Gaps", gaps.rows.length, `Each value the model doesn't hold (written ${ASSET_HANDOVER_MISSING}), each part that couldn't be read, and each part not placed yet.`],
+      ["Note", "", "ComponentNames uses commas and System uses semicolons. The prefix json-list: indicates a JSON array of names that need escaping."],
       ...register.summary.map((line) => ["Summary", "", line]),
       ["Note", "", "Sheet and column names follow COBie 2.4 where they mean the same. This is a subset, not a validated COBie file."],
     ],

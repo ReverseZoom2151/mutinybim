@@ -532,10 +532,12 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     }
     if (!await io.writeNewFile(target, written.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
     const { counts, sheets } = written.workbook;
+    // A large system can occupy several worksheet rows under one unique name.
+    const systems = new Set(sheets.find((s) => s.name === "System")?.rows.map(([name]) => name)).size;
     const summary = sheets.find((s) => s.name === "Contents")?.rows.filter((r) => r[0] === "Summary").map((r) => `  ${String(r[2])}`) ?? [];
     out(
       { status: "written", file: target, revision: model.revision, profile: written.workbook.profile, counts },
-      [`Wrote ${target}: ${plural(counts.Component ?? 0, "asset")} of ${plural(counts.Type ?? 0, "type")}, ${plural(counts.System ?? 0, "system")}, ${plural(counts.Job ?? 0, "maintenance task")}, ${plural(counts.Gaps ?? 0, "gap")}, from revision ${model.revision}.`, ...summary].join("\n"),
+      [`Wrote ${target}: ${plural(counts.Component ?? 0, "asset")} of ${plural(counts.Type ?? 0, "type")}, ${plural(systems, "system")}, ${plural(counts.Job ?? 0, "maintenance task")}, ${plural(counts.Gaps ?? 0, "gap")}, from revision ${model.revision}.`, ...summary].join("\n"),
     );
     return 0;
   }

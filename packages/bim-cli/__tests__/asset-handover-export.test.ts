@@ -7,8 +7,9 @@
  */
 import path from "node:path";
 import { strFromU8, unzipSync } from "fflate";
-import { DEFAULT_SETTINGS, asRevision, withAssetCare, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, csvListItems, withAssetCare, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { runMutiny, type MutinyIo } from "../src/cli";
+import { assetHandoverXlsx } from "../src/asset-handover-export";
 import { modelFileText } from "../src/model-file";
 
 const repoRoot = path.resolve(__dirname, "../../..");
@@ -28,8 +29,8 @@ const model: ModelState = {
   ].map((e) => [e.id, e])),
 };
 
-async function cli(argv: readonly string[], existing: readonly string[] = []) {
-  const files = new Map<string, Uint8Array>([["model.json", new TextEncoder().encode(modelFileText(model))]]);
+async function cli(argv: readonly string[], existing: readonly string[] = [], input: ModelState = model) {
+  const files = new Map<string, Uint8Array>([["model.json", new TextEncoder().encode(modelFileText(input))]]);
   for (const name of existing) files.set(name, new Uint8Array([1]));
   const output: string[] = [];
   const errors: string[] = [];
@@ -78,4 +79,41 @@ test("filters like the register, and never replaces a file", async () => {
   const badCategory = await cli(["export", "asset-register", "model.json", "--out", "x.xlsx", "--categories", "boilers"]);
   expect(badCategory.code).not.toBe(0);
   expect(badCategory.errors.join("\n")).toMatch(/isn't a part category/);
+});
+
+function withMembers(marks: string[]): ModelState {
+  const elements = {
+    ...model.elements,
+    system: el({ id: "system", kind: "mep_system", name: "Supply", domain: "pipe", systemKind: "chilled_water_supply" }),
+    run: el({ id: "run", kind: "run_segment", systemId: "system", levelId: "L1", start: { x: 0, y: 0 }, end: { x: 1000, y: 0 } }),
+    ...Object.fromEntries(marks.map((mark, i) => {
+      const id = `p-${i + 1}`;
+      return [id, el({ ...model.elements["p-1"], id, mark, links: { inlet: { elementId: "run", port: i ? "end" : "start" } } })];
+    })),
+  };
+  return { ...model, elements };
+}
+
+test("workbook readback distinguishes a single comma in a mark from a list of two members", () => {
+  const read = (marks: string[]) => {
+    const book = unzipSync(assetHandoverXlsx(withMembers(marks), {}).bytes);
+    const xml = sheetXml(book, 4);
+    expect(xml).not.toContain("<f>");
+    const value = /<c r="C2" t="inlineStr"><is><t xml:space="preserve">([^<]*)<\/t>/.exec(xml)?.[1] ?? "";
+    const decoded = value.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+    return csvListItems(decoded, ",");
+  };
+  expect(read(["Pump, A"])).toEqual(["Pump, A"]);
+  expect(read(["A, Pump"])).toEqual(["A, Pump"]);
+  expect(read(["Pump", "A"])).toEqual(["A", "Pump"]);
+  expect(read(['=test("A, B") & <C>'])).toEqual(['=test("A, B") & <C>']);
+});
+
+test("the CLI counts a system once when its membership spans multiple worksheet rows", async () => {
+  const many = withMembers(Array.from({ length: 600 }, (_, i) => `Pump, ${i} ${"A".repeat(50)}`));
+  const { code, output, files } = await cli(["export", "asset-register", "model.json", "--out", "many.xlsx"], [], many);
+  expect(code).toBe(0);
+  expect(output.join(" ")).toContain("600 assets of 1 type, 1 system,");
+  const rows = sheetXml(unzipSync(files.get("many.xlsx")!), 4).match(/<row /g);
+  expect(rows?.length).toBeGreaterThan(2); // Header plus at least two rows of members.
 });
