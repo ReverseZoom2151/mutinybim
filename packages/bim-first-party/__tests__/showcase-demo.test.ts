@@ -1080,8 +1080,8 @@ describe("createShowcaseDemoModel", () => {
     // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable, the M-307 stand-in roof, A-203's five bays, the one A-204's
     // sloped wall follows, A-205's three, the A-1109 gable roof with openings and the lean-to beside it,
     // S-610's framed gable, S-611's two-story house, S-612's, S-613's, S-615's and S-624's, S-625's four, six on S-646 to S-648, three steel roofs on S-637 and S-638, and P-119's flat roof.
-    // S-656 adds two crossed roofs, S-640 and S-634 one each, and G-057 one shed roof from its asset basis.
-    expect(count("architecture.roof")).toBe(45);
+    // S-656 adds two crossed roofs, S-640 and S-634 one each, and G-057 a shed roof and a two-plane gable from its asset basis.
+    expect(count("architecture.roof")).toBe(47);
     // The building's own, S-623's framed bay and A-1118's measured stair.
     expect(count("architecture.stair")).toBe(3);
     expect(count("part")).toBeGreaterThanOrEqual(70);
@@ -1755,6 +1755,8 @@ describe("createShowcaseDemoModel", () => {
       "C-134",
       "C-135",
       "C-136",
+      "C-138",
+      "C-140",
       "C-301",
       "C-302",
       "C-303",
@@ -1843,6 +1845,7 @@ describe("createShowcaseDemoModel", () => {
       "G-477",
       "G-478",
       "G-479",
+      "G-499",
       "G-700",
       "G-704",
       "G-705",
@@ -1909,6 +1912,7 @@ describe("createShowcaseDemoModel", () => {
       "G-963",
       "G-965",
       "G-970",
+      "G-971",
       "G-975",
       "G-977",
       "G-978",
@@ -1928,6 +1932,7 @@ describe("createShowcaseDemoModel", () => {
       "M-153",
       "M-154",
       "M-156",
+      "M-157",
       "M-201",
       "M-202",
       "M-203",
@@ -2216,6 +2221,12 @@ describe("createShowcaseDemoModel", () => {
         expect(floor).toMatchObject({ kind: "slab", thickness: 150 });
         expect(floor?.kind === "slab" ? floor.outline : []).toHaveLength(6);
         expect(roof).toMatchObject({ kind: "architecture.roof", values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.05, "architecture.base_offset_mm": 3400 }) });
+        // The east bay's gable is two native shed planes from one declared cover, rising from opposite eaves to YM.
+        for (const [plane, direction] of [["south", 90], ["north", 270]] as const) {
+          expect(model.elements[`propagation-hall-envelope-east-gable-plane-${plane}`]).toMatchObject({ kind: "architecture.roof",
+            values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_rise": 0.15, "architecture.slope_direction_deg": direction, "architecture.base_offset_mm": 3400 }) });
+        }
+        expect(model.elements["propagation-hall-envelope-east-gable"]).toBeUndefined();
         // The revised line rises 50 mm over 12 m, or 2 mm over 480 mm on paper.
         // A bounds box, the original descending grade or a text-only sheet all fail.
         expect(scene.primitives.some((p) => p.kind === "line" && Math.abs(Math.abs(p.b.x - p.a.x) - 480) < 0.01 &&
@@ -2463,6 +2474,10 @@ describe("createShowcaseDemoModel", () => {
         const proofEnd = VEHICLE_STEER_SHOWCASE.cases[1].clearRange[1];
         expect(printedEnd).toBeLessThanOrEqual(proofEnd);
         expect(printedEnd).toBeGreaterThan(proofEnd - 0.001);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-499") {
+        const printed = joined(sceneToSvg(scene)).replace(/\u00a0/g, " ");
+        for (const text of ["SERVICE BAY", "1,200 mm", "900 mm", "No lifting capacity is implied"]) expect(printed).toContain(drawingCaps(text));
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-461") {
         // What each wall gives whoever looks into it. bim-script's look-inside test asks the same walls.
@@ -2889,7 +2904,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(50);
       } else if (sh.number === "P-146") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["ONE RING", "100 psig", "20 SCFM", "35 SCFM", drawingCaps("p146-air")]) expect(printed).toContain(text);
+        for (const text of ["ONE RING", "100 psig", "20 SCFM", "35 SCFM", drawingCaps("idle"), drawingCaps("p146-air")]) expect(printed).toContain(text);
         expect(JSON.stringify(model.elements["note-p146"])).toContain("plumbing.compressedAirLoop on system p146-air");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-p146")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
@@ -3006,6 +3021,10 @@ describe("createShowcaseDemoModel", () => {
         // One note: which chiller supply milestones have their documents and an accepted review (showcase-contract-milestones-g951.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DOCUMENTS MISSING");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g951-contract-milestones")).toBe(true);
+      } else if (sh.number === "M-157") {
+        // One note: SUB-26-01's two revisions compared line by line (showcase-submittal-revisions-m157.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NOT YET VALID");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-m157-submittal-revisions")).toBe(true);
       } else if (sh.number === "M-156") {
         // One note: SUB-26-01's lines against the selection and ratings (showcase-submittal-lines-m156.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OUTSIDE TESTED RANGE");
@@ -3108,6 +3127,11 @@ describe("createShowcaseDemoModel", () => {
         // One live block: Building B split into bid packages, with the coverage check (showcase-bid-packages.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LINES IN NO PACKAGE");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-971") {
+        // Two HVAC bids leveled within BP-23, the G-990 package (showcase-bids-per-package.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(20);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HVAC BIDS WITHIN BP-23");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-977") {
         // One live block: the design value report, with what it can't compare or won't show named (showcase-design-value.test.ts).
@@ -3212,6 +3236,8 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-pipe-ground")).toBe(true);
         // And a note quoting a survey revision review of the same sewer (showcase-cad-utility-revision.test.ts).
         expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-cad-revision")).toBe(true);
+        // And one quoting the re-grade of that sewer to revision B, previewed on a copy.
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-cad-regrade")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-119") {
         // One elevation of four vents, each labeled where it ends, and what the check says (showcase-vent-open-ends.test.ts).
@@ -3261,7 +3287,7 @@ describe("createShowcaseDemoModel", () => {
         // One live calculation block and its note, no views: the seismic base shear table (showcase-seismic-base-shear.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(100);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["SEISMIC BASE SHEAR (SYNTHETIC CASE)", "SETS CS", "403.696"]) expect(printed).toContain(text);
+        for (const text of ["SEISMIC BASE SHEAR (SYNTHETIC CASE)", "SETS CS", "403.696", "METHOD 2, EQ. 12.8-4 SETS IT: CS =", "0.0672827"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-s701-seismic-base-shear")).toBe(true);
       } else if (sh.number === "C-134") {
         // A received control list against the saved benchmarks, worked by reviewSurveyControlList (survey-control-list.test.ts).
@@ -3334,8 +3360,9 @@ describe("createShowcaseDemoModel", () => {
         expect(plain).toContain(drawingCaps("3050 mm"));
         expect(plain).toContain(drawingCaps("Rebuilt members: 1. Held legs: 1."));
         expect(plain).toContain(drawingCaps("FLOOR AND ROOF FROM GRID STATIONS"));
-        // 12 m at 5% lifts the X1 underside from 3400 to 4000 mm.
-        expect(plain).toContain(drawingCaps("its underside is 4000 mm and its top 4200 mm"));
+        // 5 m at 15% lifts the gable's ridge underside from 3400 to 4150 mm.
+        expect(plain).toContain(drawingCaps("the ridge underside is 4150 mm and its top 4350 mm"));
+        expect(plain).toContain(drawingCaps("4 native elements in all"));
       }
       if (sh.number === "G-025") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
