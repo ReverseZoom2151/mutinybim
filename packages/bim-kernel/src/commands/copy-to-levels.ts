@@ -18,6 +18,7 @@ import type { PortRef, RunFitting, RunSegment } from "../routing/types";
 import { linkProblem } from "../routing/validate";
 import { unlinkedCopyValues } from "../part-commands";
 import { DEFAULT_GROUP_ID, organizationOf } from "../organization/model";
+import { carryRevision } from "../revision-carry";
 import { draftElements, elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type Level, type ModelState, type PartInstance } from "../types";
 import type { LinePlacement } from "../placement/geometric";
@@ -593,9 +594,12 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
  * copied) and which walls already on the target a copy now meets.
  */
 function wallEndsOf(model: ModelState, walls: readonly Wall[], copies: readonly LevelCopy[], records: readonly BimElement[]): LevelCopy[] {
-  const after: Record<string, BimElement> = { ...model.elements };
-  for (const r of records) after[r.id] = r;
   const sourceEnds = new Map(walls.map((w) => [w.id as string, lineJoinsOf(model.elements, w.id)?.cleanups ?? null] as const));
+  // The source join index is warm. Derive the preview from just the copied records,
+  // as the command core does for the applied revision.
+  const after = draftElements(model.elements);
+  for (const r of records) after[r.id] = r;
+  carryRevision(model.elements, after, records.map(r => r.id));
   return copies.map((c) => {
     const copyIds = new Set(Object.values(c.ids));
     const wallEnds: CopiedWallEnd[] = [];

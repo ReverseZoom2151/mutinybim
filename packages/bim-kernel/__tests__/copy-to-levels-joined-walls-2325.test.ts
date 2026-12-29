@@ -135,3 +135,25 @@ describe("copy_to_levels several joined walls (#2325)", () => {
     ]);
   });
 });
+
+it("reuses the warmed records and join lines for a second copy preview", () => {
+  const model = run(floors(), wall("far", "L3", 0, 0, 2000, 0));
+  const far = model.elements.far;
+  if (far?.kind !== "wall") throw Error("missing unrelated wall");
+  let scans = 0, geometryReads = 0;
+  const elements = new Proxy({ ...model.elements, far: new Proxy(far, {
+    get(target, key, receiver) {
+      if (key === "start") geometryReads++;
+      return Reflect.get(target, key, receiver);
+    },
+  }) }, {
+    ownKeys(target) { scans++; return Reflect.ownKeys(target); },
+  });
+  const preview = () => allowAll(() => planCopyToLevels({ ...model, elements }, copyCmd(SET)));
+  const first = preview();
+  scans = geometryReads = 0;
+  const second = preview();
+  expect({ scans, geometryReads }).toEqual({ scans: 0, geometryReads: 0 });
+  expect(second.copies).toEqual(first.copies);
+  expect(endOf(second, 0, "w-2j-n", "start")?.met).toEqual(["w-2j-core"]);
+});

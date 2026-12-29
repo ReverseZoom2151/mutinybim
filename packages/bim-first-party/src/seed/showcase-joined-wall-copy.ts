@@ -4,9 +4,9 @@ import { WALL_COPY_GROUP } from "./showcase-wall-copy";
 
 const FT = 304.8;
 const IN = 25.4;
-// Far outside the campus and every other demo, on its own crop.
+// Both studies show the same group. Leave room for A-1170's crop and the plan margins.
 const X0 = 1_171_000;
-const Y0 = 1_171_000;
+const Y0 = 1_186_000;
 const at = (dx: number, dy: number) => ({ x: Math.round(X0 + dx * FT), y: Math.round(Y0 + dy * FT) });
 
 /** A-1170's group, which A-1170 creates: the building schedules leave it out, and their exclusion list is full. */
