@@ -42,7 +42,7 @@ export interface SpoolIsoPicture {
   /** The view's name: the spool and the sheet number, so a second set of sheets does not collide. */
   readonly name: string;
   readonly cropBox: SpoolIsoCropBox;
-  /** Model units per paper unit: the largest usual scale at which the isometric fits the cell. */
+  /** Model units per paper unit: prefer a usual scale that fits the isometric in its cell. */
   readonly scale: number;
   /** The viewport's centre on the sheet, paper mm. */
   readonly center: { readonly x: number; readonly y: number };
@@ -97,8 +97,8 @@ export function spoolIsoPictures(
 
 /**
  * The isometric for spool `number` on sheet `sheetNumber`, placed in `cell`,
- * or null when no segment carries the number or nothing in it has a body to
- * draw.
+ * or null when no segment carries the number, nothing in it has a body to
+ * draw, or no legal viewport scale will fit the cell.
  */
 export function spoolIsoPicture(model: ModelState, number: string, sheetNumber: string, cell: SpoolIsoCell): SpoolIsoPicture | null {
   return spoolIsoPictures(model, [{ spool: number, sheetNumber }], cell)[0] ?? null;
@@ -136,7 +136,12 @@ function fitPicture(model: ModelState, spool: SpoolForPicture, sheetNumber: stri
   const across = 2 * (cropBox.halfSize.x + cropBox.halfSize.y);
   const width = across * Math.cos(Math.PI / 6);
   const height = across * Math.sin(Math.PI / 6) + 2 * cropBox.halfSize.z;
-  const scale = PICTURE_SCALES.find((s) => width / s <= cell.width * 0.9 && height / s <= cell.height * 0.8) ?? 192;
+  if (![cell.x, cell.y, cell.width, cell.height].every(Number.isFinite) || cell.width <= 0 || cell.height <= 0) return null;
+  const needed = Math.max(width / (cell.width * 0.9), height / (cell.height * 0.8));
+  // A long spool can still overrun its cell at 1:192. Use a whole denominator
+  // within the range accepted by both set_view_properties and place_viewport.
+  if (!Number.isFinite(needed) || needed > 100000) return null;
+  const scale = PICTURE_SCALES.find((s) => s >= needed) ?? Math.ceil(needed);
 
   const org = organizationOf(model);
   let phaseId: string | undefined;

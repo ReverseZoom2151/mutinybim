@@ -74,6 +74,27 @@ describe("spoolIsoPicture", () => {
     expect(drawn(base, "SP-2")).toEqual(["h-s2"]);
   });
 
+  it("fits a long straight spool into a narrow paper cell beyond the usual scales", () => {
+    const m = commit(base, {
+      type: "route_run", idPrefix: "rack", levelId: "lvl-1", domain: "pipe", size: STEEL(4), elevationMm: 2500,
+      system: SYS, points: [{ x: 0, y: 4000 }, { x: 18000, y: 4000 }],
+    });
+    const spool = { number: "SP-3", segmentIds: ["rack-s1"], fittingIds: [] };
+    const narrow = { ...CELL, width: 70, height: 150 };
+    const picture = spoolIsoPictureOf(m, spool, "M-603", narrow)!;
+    // Even the bare 18 m pipe projects to 81 mm on paper at 1:192.
+    expect(18000 * Math.cos(Math.PI / 6) / picture.scale).toBeLessThan(narrow.width);
+    const { x, y, z } = picture.cropBox.halfSize;
+    expect((x + y) * Math.sqrt(3) / picture.scale).toBeLessThanOrEqual(narrow.width * 0.9);
+    expect((x + y + 2 * z) / picture.scale).toBeLessThanOrEqual(narrow.height * 0.8);
+  });
+
+  it("does not offer an unplaceable picture for a collapsed or unreadable paper cell", () => {
+    for (const width of [0, NaN, Infinity, 0.001]) {
+      expect(spoolIsoPicture(base, "SP-1", "M-601", { ...CELL, width })).toBeNull();
+    }
+  });
+
   it("picks a larger scale for a shorter spool", () => {
     const long = spoolIsoPicture(base, "SP-1", "M-601", CELL)!;
     const short = spoolIsoPicture(base, "SP-2", "M-602", CELL)!;
