@@ -413,6 +413,7 @@ import { showcaseMetricsPackageSheet } from "./showcase-metrics-package";
 import { showcaseBcfImportSheet } from "./showcase-bcf-import";
 import { showcaseRecordSet } from "./showcase-record-set";
 import { showcaseBulkPhaseReview } from "./showcase-bulk-phase-review";
+import { BULK_FIELD_REVIEW_SEED, showcaseBulkFieldReview } from "./showcase-bulk-field-review";
 import { showcaseFocusedLayout } from "./showcase-focused-layout";
 import { showcaseLinkedStairsSheet } from "./showcase-linked-stairs";
 import { IFC_FITTINGS_SYSTEM_ID, showcaseIfcFittings, showcaseIfcFittingsSheet } from "./showcase-ifc-fittings";
@@ -1705,6 +1706,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_phases", ids: ["group-review-eligible"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
     { type: "set_element_phases", ids: ["group-review-locked", "group-review-already"], phaseCreated: "phase-esc-1", phaseDemolished: "phase-new" },
     { type: "lock_group", groupId: "bulk-review-held", locked: true },
+    // G-476 (#2340): the third wall is already rated STC 50, so the field review leaves it out. Seeded here, before any study reads the walls.
+    ...BULK_FIELD_REVIEW_SEED,
     // Isolated fixture for the Wall gap review plan (demolished before New Construction so 3D campus stays clean).
     wall("wall-gap-south", "L1", 0, 17000, 6000, 17000, 150, H1, "type-wall-interior"),
     wall("wall-gap-east", "L1", 6000, 17000, 6000, 20750, 150, H1, "type-wall-interior"),
@@ -11052,6 +11055,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseWetSheet(m, "fp607"));
   // G-469 (#2340): Built in and Demolished in reviewed on a mixed selection (the Group assignment review walls and Level 1), nothing applied.
   m = runCmds(m, showcaseBulkPhaseReview(m));
+  // G-476 (#2340): one instance field (acoustic rating) reviewed on the same walls and Level 1, nothing applied.
+  m = runCmds(m, showcaseBulkFieldReview(m));
   // G-985 (#2294): an as-built record set of A-101 and A-106, checked live against how they print. Late, so the record is of the finished sheets.
   m = runCmds(m, showcaseRecordSet(m));
   // G-011: Parcel B-1's one-page site summary (zoning fit, yield, cost, carbon). Last, so it reads the finished campus.

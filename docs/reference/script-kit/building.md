@@ -179,6 +179,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.creationPhaseReview`](#buildingcreationphasereview): Preview setting Built in (the phase an element is created in) on a mixed selection.
 - [`building.demolitionPhaseReview`](#buildingdemolitionphasereview): Preview setting Demolished in on a mixed selection, or clearing it with phase: null.
+- [`building.bulkParameterReview`](#buildingbulkparameterreview): Preview setting one registered instance field (an acoustic rating, is external, a door's swing) on a mixed selection of up to 64 ids, or clearing each record's own value with value: null.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
 - [`building.reviewHostedFinish`](#buildingreviewhostedfinish): Review a strictly interior flat rectangular cloud finish in an exact saved native space, under one uncut native rectangular slab on the next story.
@@ -7800,6 +7801,55 @@ export default defineScript({
     }
     ctx.report("Demolished in, not applied", demolished);
     // After the person reviews it: if (built.command) ctx.edit(built.command);
+  },
+});
+```
+
+</details>
+
+## building.bulkParameterReview
+
+Preview setting one registered instance field (an acoustic rating, is external, a door's swing) on a mixed selection of up to 64 ids, or clearing each record's own value with value: null. The field must be registered for each record's own class and written by set_element_values; types, geometry and phases are out. Each selected id gets a row: eligible, already_set, locked, unavailable, incompatible (not a field of its class, or the value doesn't fit there) or refused (the model refuses it, or it would change more than this field), with the reason. A quantity takes a measure (units.mm(150)). Returns one set_element_values command for the eligible ones, already checked against the model to change only that field. Requires a complete model read and never writes: apply the command only after the person reviews it.
+
+```ts
+bulkParameterReview(ctx: ScriptContext, spec: { ids: readonly string[]; field: string; value: string | boolean | Measure | null }): InstanceFieldReview
+```
+
+Topics: instance field, parameter, bulk edit, set values, lock, selection, mixed selection, acoustic rating
+
+<details><summary>Example script</summary>
+
+```ts
+/** Preview one instance field (an acoustic rating) for a mixed selection, with a reason for every record left out. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const FIELD = "architecture.acoustic_rating";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review one acoustic rating for selected walls");
+    ctx.note({ publicNote: "Preview one field on a mixed selection: eligible, locked, already set, and a level that has no such field." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const wall = (id: string, y: number) => building.wall(ctx, { id, level, from: at(230_000, y), to: at(234_000, y), thickness: units.mm(150), height: units.mm(3000) });
+    const eligible = wall("sample-field-eligible", 0);
+    const locked = wall("sample-field-locked", 1800);
+    const already = wall("sample-field-already", 3600);
+    ctx.edit({ type: "set_element_values", elementIds: [already], values: { [FIELD]: "STC 50" } });
+    ctx.edit({ type: "create_group", groupId: "sample-field-held", name: "Sample field held" });
+    ctx.edit({ type: "assign_elements_to_group", groupId: "sample-field-held", ids: [locked] });
+    ctx.edit({ type: "lock_group", groupId: "sample-field-held", locked: true });
+
+    // The level has no acoustic rating, the locked wall can't change, and one wall already has it: each gets its reason.
+    const review = building.bulkParameterReview(ctx, { ids: [eligible, locked, already, level], field: FIELD, value: "STC 50" });
+    if (!review.ok || review.command?.elementIds.join() !== eligible || review.locked !== 1 || review.unchanged !== 1 || review.incompatible !== 1) {
+      throw new Error("The field review should allow only the eligible wall.");
+    }
+    ctx.report("Acoustic rating, not applied", review);
+    // After the person reviews it: if (review.command) ctx.edit(review.command);
   },
 });
 ```

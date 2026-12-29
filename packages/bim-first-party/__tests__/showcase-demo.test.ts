@@ -1840,6 +1840,7 @@ describe("createShowcaseDemoModel", () => {
       "G-471",
       "G-473",
       "G-474",
+      "G-476",
       "G-477",
       "G-478",
       "G-479",
@@ -2447,6 +2448,11 @@ describe("createShowcaseDemoModel", () => {
         // A dry run of a follow-up CSV on the G-467 markers. showcase-csv-dry-run.test.ts checks each line and that nothing was written.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["CSV DRY RUN", "A CSV DRY RUN BEFORE CHOOSING LINES", "READY TO APPLY", "NO ROW WITH THIS MARK"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-476") {
+        expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
+        // The acoustic rating reviewed on the Group assignment review walls and Level 1; instance-field-review.test.ts covers each status.
+        const svg = sceneToSvg(scene).replace(/\u00a0/g, " ").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+        for (const text of ["BULK FIELD REVIEW", "1 OF 4 WOULD CHANGE", "ALREADY SET", "LOCKED", "NO SUCH FIELD", "NOT APPLIED."]) expect(svg.toUpperCase()).toContain(text);
       } else if (sh.number === "G-469") {
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
         // Built in and Demolished in reviewed on the Group assignment review walls and Level 1; phase-field-review.test.ts covers each status.

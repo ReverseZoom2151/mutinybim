@@ -1369,6 +1369,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["phase", "built in", "demolished in", "selection", "bulk edit", "lock", "phase order"],
   },
   {
+    name: "bulk-parameter-review",
+    title: "Bulk field review",
+    builds: "Draws three walls and previews one acoustic rating for them and a level, without applying it. Each record left out has a row with its reason: locked, already set, or a level that has no such field.",
+    topics: ["instance field", "parameter", "selection", "bulk edit", "lock", "acoustic rating"],
+  },
+  {
     name: "zone-ceiling-evidence",
     title: "Zone ceilings",
     builds: "Sets up a saved three-room zone with authored hosted ceilings in two rooms. A second read contrasts modeled ceiling heights, native type and material references, and the room with no host assignment. An optional Showcase read compares Studio 104's separately authored floor finish, read through a supplied catalogue entry because no pack registers its layer set, with the slab's registered terrazzo layer set.",

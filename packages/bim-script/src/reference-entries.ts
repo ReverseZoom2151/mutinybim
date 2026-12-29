@@ -3699,6 +3699,13 @@ export default defineScript({
     topics: ["demolished in", "demolition phase", "phase demolished", "phase", "bulk edit", "lock", "selection", "phase order", "mixed selection"],
   },
   {
+    name: "building.bulkParameterReview",
+    summary: "Preview setting one registered instance field (an acoustic rating, is external, a door's swing) on a mixed selection of up to 64 ids, or clearing each record's own value with value: null. The field must be registered for each record's own class and written by set_element_values; types, geometry and phases are out. Each selected id gets a row: eligible, already_set, locked, unavailable, incompatible (not a field of its class, or the value doesn't fit there) or refused (the model refuses it, or it would change more than this field), with the reason. A quantity takes a measure (units.mm(150)). Returns one set_element_values command for the eligible ones, already checked against the model to change only that field. Requires a complete model read and never writes: apply the command only after the person reviews it.",
+    signature: "bulkParameterReview(ctx: ScriptContext, spec: { ids: readonly string[]; field: string; value: string | boolean | Measure | null }): InstanceFieldReview",
+    example: kitExampleSource("bulk-parameter-review"),
+    topics: ["instance field", "parameter", "bulk edit", "set values", "lock", "selection", "mixed selection", "acoustic rating"],
+  },
+  {
     name: "building.spaceInWalls",
     summary: "A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants` with its `occupantsBasis`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: [\"wall\"]) unless the script draws them first; the kit stops with \"you didn't read walls\" otherwise.",
     signature: "spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; occupantsBasis?: OccupantsBasis; id?: string }): string",
