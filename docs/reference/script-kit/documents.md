@@ -6198,7 +6198,7 @@ Places one unfilled opening in a wall from one line of a linked DXF or DWG. Give
 openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult
 ```
 
-Topics: underlay, dxf, dwg, opening, wall opening, linked drawing, opening from drawing
+Topics: underlay, dxf, dwg, opening, wall opening, cad line, opening layer
 
 <details><summary>Example script</summary>
 

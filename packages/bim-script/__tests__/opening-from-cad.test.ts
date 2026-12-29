@@ -191,6 +191,7 @@ describe("documents.openingFromCad", () => {
   });
 
   it("is found when someone looks for an opening from a DXF line", () => {
+    expect(searchReference("walls off the linked drawing", 3).map((hit) => hit.name)).toContain("drawing-offsets");
     expect(searchReference("place a wall opening from a dxf line", 5).map((hit) => hit.name)).toContain("documents.openingFromCad");
   });
 });
