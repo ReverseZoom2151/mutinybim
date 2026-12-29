@@ -865,6 +865,50 @@ export function ifc4EquipmentSheet(study: ModelState): Command[] {
   ];
 }
 
+/** G-960 uses its own small model: an open data tray and an enclosed busway envelope, each with a bend, are what the IFC4 profile writes (#2333). */
+export function ifc4TrayBuswayStudy(): ModelState {
+  const run = (idPrefix: string, kind: string, name: string, size: Extract<Command, { type: "route_run" }>["size"], y: number, elevationMm: number): Command => ({
+    type: "route_run", domain: "profile", levelId: "hall", idPrefix, system: { id: `${idPrefix}-system`, kind, name }, size, elevationMm,
+    points: [{ x: 0, y }, { x: 6000, y }, { x: 6000, y: y + 3000 }],
+  });
+  return runCmds({ modelId: "g960-tray-busway", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId: "hall", name: "Data hall", elevationMm: 0 },
+    run("g960-tray", "electrical.data_tray", "Data tray", { shape: "rect", width: 450, height: 100, openWallMm: 2 }, 0, 3000),
+    run("g960-busway", "electrical.busway_path", "Busway envelope", { shape: "rect", width: 200, height: 120 }, 1500, 3400),
+  ]);
+}
+
+/** Sheet G-960: what the IFC4 profile writes for each tray and busway path in the study, read from the study model. */
+export function ifc4TrayBuswaySheet(study: ModelState): Command[] {
+  const sheetId = "sheet-g960-ifc4-tray-busway";
+  const rows = Object.values(study.elements).flatMap((system) => {
+    if (system.kind !== "mep_system") return [];
+    const hints = serviceById(system.systemKind)?.ifc.routeProfile;
+    if (!hints) throw new Error(`G-960 system ${system.id} has no IFC profile classes`);
+    const members = Object.values(study.elements).filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId === system.id);
+    const straights = members.filter((el) => el.kind === "run_segment");
+    const bends = members.filter((el) => el.kind === "run_fitting");
+    const first = straights[0];
+    if (first?.kind !== "run_segment" || first.size.shape !== "rect" || !bends.length) throw new Error(`G-960 system ${system.id} needs straights and a bend`);
+    const section = `${first.size.width} x ${first.size.height} mm${first.size.openWallMm === undefined ? " closed" : ` open, ${first.size.openWallMm} mm wall`}`;
+    return [`${system.name}   |   ${straights.length} ${hints.segment.entity} ${hints.segment.predefinedType} + ${bends.length} ${hints.elbow.entity} ${hints.elbow.predefinedType}   |   ${section}   |   ${system.name} system (${system.systemKind})`];
+  });
+  if (rows.length !== 2) throw new Error("G-960 needs its tray and its busway");
+  return [
+    { type: "create_sheet", sheetId, number: "G-960", name: "IFC4 TRAY AND BUSWAY EXCHANGE", discipline: "general", group: "Coordination", sortOrder: 960, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g960-ifc4-tray-busway", ownerId: sheetId, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "IFC4 HANDOFF   |   CABLE TRAY AND BUSWAY WITH THEIR BENDS", bold: true }] },
+        { runs: [{ text: "The bounded IFC4 export writes an open data tray and an enclosed busway envelope, each turning one registered 90° bend: straights as swept solids, bends as open surfaces, a port joint at each end, and a system listing exactly its own pieces." }] },
+        ...rows.map((text) => ({ runs: [{ text }] })),
+        { runs: [{ text: "A tray needs a wall thinner than its height. A busway envelope has no wall. Any other bend, a branch, a rise, a cap, a device or a mixed system stops the export with the reason, and no file is written." }] },
+        { runs: [{ text: "The busway is a coordination envelope, not a product. Nothing here rates capacity, fill or clearance. Run ifc-interchange-tray-busway on a blank model for the IFC4 file." }] },
+      ],
+    },
+  ];
+}
+
 /** Keep the G-901 pattern study out of the campus estimate and schedules. */
 function soffitTakeoffStudy(): Command {
   const study = runCmds({ modelId: "g901-soffit", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
@@ -10811,6 +10855,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, [ifc4ServiceNote(ifc4ServiceStudy())]);
   // Sheet G-943 (#2333): equipment joined by a supply duct, as the bounded IFC4 export writes it, from its own small model.
   m = runCmds(m, ifc4EquipmentSheet(ifc4EquipmentStudy()));
+  // Sheet G-960 (#2333): an open data tray and a busway envelope with their bends, as the bounded IFC4 export writes them, from their own small model.
+  m = runCmds(m, ifc4TrayBuswaySheet(ifc4TrayBuswayStudy()));
   // Sheet G-939: a wrapped conical takeoff's insulation in the IFC file, a closed shell on a bare trunk and a named reason on a wrapped one (#2332).
   m = runCmds(m, showcaseIfcTapInsulationRuns());
   m = runCmds(m, showcaseIfcTapInsulationSheet(m));
