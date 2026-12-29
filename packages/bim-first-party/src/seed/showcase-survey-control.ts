@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { reviewSurveyControlList, siteOf, unitSystemOf, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
+import { reviewSurveyControlList, siteOf, surveyUnitMm, unitSystemOf, type Command, type ModelState, type SiteBenchmark } from "@permitzip/bim-kernel";
 
 /**
  * C-134: a made-up owner's survey control list checked against the site's
@@ -12,7 +12,7 @@ import { reviewSurveyControlList, siteOf, unitSystemOf, type Command, type Model
  */
 export const SURVEY_CONTROL_SHEET = "sheet-c134";
 
-const USFT = 1_200_000 / 3937;
+const USFT = surveyUnitMm("ftUS");
 const bm = (id: string, e: number, n: number, z: number): SiteBenchmark => ({
   id, name: id, eastingMm: Math.round(e * USFT * 1000) / 1000, northingMm: Math.round(n * USFT * 1000) / 1000,
   elevationMm: Math.round(z * USFT * 1000) / 1000, description: "Synthetic horizontal control (NAD83 / NAVD88)",
@@ -53,11 +53,15 @@ export function showcaseSurveyControl(model: ModelState): readonly Command[] {
   const saved = (crs?.benchmarks ?? []).map((b) => ({ text: `${b.id}   E ${f3(b.eastingMm)}   N ${f3(b.northingMm)}   elev ${f3(b.elevationMm)}` }));
   const received = SHOWCASE_CONTROL_CSV.split("\n").map((text) => ({ text }));
   const delta = (v: number | null | undefined) => (v === null || v === undefined ? "-" : `${v.toFixed(1)}`);
+  // The delta columns and header already give the distances and tolerances. Keep the reason for
+  // unmeasured rows without baking the seed model’s display units into a switchable sheet.
   const rows = review.points.map((p) => ({
-    text: `${p.id}   ${p.status.toUpperCase().replace("_", " ")}   dE ${delta(p.deltaMm?.easting)}  dN ${delta(p.deltaMm?.northing)}  plan ${delta(p.deltaMm?.horizontal)}  dZ ${delta(p.deltaMm?.elevation)} mm${p.reason ? `.   ${p.reason}` : ""}`,
+    text: `${p.id}   ${p.status.toUpperCase().replace("_", " ")}   ${p.deltaMm
+      ? `dE ${delta(p.deltaMm.easting)}  dN ${delta(p.deltaMm.northing)}  plan ${delta(p.deltaMm.horizontal)}  dZ ${delta(p.deltaMm.elevation)} mm`
+      : p.reason ?? "No saved point to compare."}`,
   }));
   return [
-    { type: "create_sheet", sheetId, number: "C-134", name: "SURVEY CONTROL AGAINST THE SAVED BENCHMARKS", discipline: "civil", group: "Civil", sortOrder: 134 },
+    { type: "create_sheet", sheetId, number: "C-134", name: "SURVEY CONTROL CHECK", discipline: "civil", group: "Civil", sortOrder: 134 },
     note("title", 45, 42, 700, 6, [{ text: "RECEIVED CONTROL LIST   /   Does it agree with the site's benchmarks?", bold: true }]),
     note("scope", 45, 62, 700, 3.5, [{ text: `A made-up owner's control list, ${review.source.id} rev ${review.source.revision}, says it is in ${review.received.crsCode}, ${review.received.horizontalDatum}, ${review.received.verticalDatum}, ${review.received.unit}. Each point is compared with the saved benchmark of the same id. Nothing is converted or fitted, and nothing is written. This is a reference, not a survey.` }]),
     note("saved", 45, 100, 330, 3.2, [

@@ -32542,16 +32542,15 @@ export default defineScript({
   kind: "layout",
   reads: { kinds: ["site"] },
   parameters: {},
-  notes: { publicNote: "Checked a received survey control list against the site's saved benchmarks and added its one new point as a site benchmark." },
   run(ctx) {
     // Seed only an empty site: a site with benchmarks but no CRS code keeps them.
     const before = building.siteCrs(ctx);
     const empty = !before || Object.values(before).every((v) => v === undefined || (Array.isArray(v) && v.length === 0));
+    const bm = (id: string, e: number, n: number, z: number) => ({ id, name: id, easting: ftUS(e), northing: ftUS(n), elevation: ftUS(z), description: DEMO_NOTE });
+    const control = [bm("BM-2", 10, 90, 101.25), bm("BM-3", 240, 95, 100.8), bm("BM-4", 240, -25, 99.6)];
     if (empty) {
-      const bm = (id: string, e: number, n: number, z: number) => ({ id, name: id, easting: ftUS(e), northing: ftUS(n), elevation: ftUS(z), description: DEMO_NOTE });
       building.setSiteCrs(ctx, {
-        crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS",
-        benchmarks: [bm("BM-2", 10, 90, 101.25), bm("BM-3", 240, 95, 100.8), bm("BM-4", 240, -25, 99.6)],
+        crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS", benchmarks: control,
       });
     }
     const review = building.reviewSurveyControl(ctx, {
@@ -32566,9 +32565,17 @@ export default defineScript({
     });
     // Stage the new point only on the demo control (seeded here, or the Showcase's): never on a real site's list.
     const saved = building.siteCrs(ctx)?.benchmarks ?? [];
+    // The Showcase also has its original elevation-only monument. A site with any other
+    // point, or a relocated copy of a demo monument, gets the report without a site edit.
+    const expected = (feet: ReturnType<typeof ftUS>) => Math.round(units.in_(feet, "mm") * 1000) / 1000;
     const demo = review.points.map((p) => `${p.id}:${p.status}`).join(" ") === DEMO_REVIEW
-      && ["BM-2", "BM-3", "BM-4"].every((id) => saved.some((b) => b.id === id && b.description === DEMO_NOTE));
+      && control.every((c) => saved.some((b) => b.id === c.id && b.name === c.name && b.description === DEMO_NOTE
+        && b.eastingMm === expected(c.easting) && b.northingMm === expected(c.northing) && b.elevationMm === expected(c.elevation)))
+      && (saved.length === control.length || (saved.length === control.length + 1 && saved.some((b) =>
+        b.id === "bm-1" && b.name === "BM-1" && b.description === "Synthetic site control monument (NAVD88)"
+        && b.elevationMm === units.in_(units.ft(100), "mm") && b.eastingMm === undefined && b.northingMm === undefined)));
     const added = demo ? review.points.filter((p) => p.status === "new_point").map((p) => building.addSurveyBenchmark(ctx, p)) : [];
+    if (added.length) ctx.note({ publicNote: "Checked the received control list and added CP-10 as a site benchmark." });
     ctx.label(`Survey control: ${review.counts.matches} match, ${review.counts.differs} differ, ${review.counts.not_comparable} not comparable; staged ${added.join(", ") || "nothing"}`);
   },
 });

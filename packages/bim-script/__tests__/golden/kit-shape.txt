@@ -91,6 +91,7 @@ branches.rebase :: rebase(ctx: ScriptContext, spec?: BranchRebaseSpec): void
 branches.rebaseFromMain :: rebaseFromMain(ctx: ScriptContext, spec?: BranchRebaseFromMainSpec): void
 branches.setApprovals :: setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
 branches.undo :: undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number
+building.addSurveyBenchmark :: addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint): string
 building.alignWall :: alignWall(ctx: ScriptContext, spec: AlignWallSpec): SupportStatus
 building.anchor :: anchor(ctx: ScriptContext, element: string, to: AnchorSpec, opts?: { readonly hold?: boolean }): void
 building.anchorStatus :: anchorStatus(ctx: ScriptContext, element: string): AnchorRead
@@ -205,6 +206,7 @@ building.removeSlabEdge :: removeSlabEdge(ctx: ScriptContext, slabId: string, id
 building.renameFoundationType :: renameFoundationType(ctx: ScriptContext, typeId: string, mark: string): void
 building.resizeOpening :: resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void
 building.reviewHostedFinish :: reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult
+building.reviewSurveyControl :: reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlReview
 building.roof :: roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure; readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number; readonly above?: Measure }[]; readonly shape?: { form: "gambrel"; directionDeg: number; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "mansard"; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "dutch_hip"; directionDeg: number; rise: number; gabletIn: Measure } | { form: "hip"; rises: (number | null)[] } | { form: "arched"; directionDeg: number; height: Measure; segments: number } }): string
 building.roofOpening :: roofOpening(ctx: ScriptContext, spec: RoofOpeningSpec): string
 building.roofType :: roofType(ctx: ScriptContext, spec: RoofTypeSpec): string

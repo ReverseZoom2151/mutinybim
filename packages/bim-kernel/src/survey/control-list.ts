@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
-import { SITE_LINEAR_UNITS, type SiteBenchmark, type SiteCrs, type SiteLinearUnit } from "../site";
+import { projectedUnitMm } from "../site-context-ingestion";
+import { MAX_SITE_COORD_MM, SITE_BENCHMARK_LIMIT, SITE_LINEAR_UNITS, type SiteBenchmark, type SiteCrs, type SiteLinearUnit } from "../site";
 
 /**
  * A received survey control list checked against the site's saved benchmarks.
@@ -19,10 +20,7 @@ export const SURVEY_CONTROL_HEADER = "id,easting,northing,elevation";
 export const SURVEY_CONTROL_MAX_POINTS = 500;
 /** At most this many characters of CSV text. */
 export const SURVEY_CONTROL_MAX_CHARS = 200_000;
-/** The site keeps at most this many benchmarks (the `set_site_crs` limit). */
-export const SITE_BENCHMARK_LIMIT = 200;
 
-const MM_PER_UNIT: Readonly<Record<SiteLinearUnit, number>> = { m: 1000, ft: 304.8, ftUS: 1_200_000 / 3937 };
 const UNIT_WORDS: Readonly<Record<SiteLinearUnit, string>> = { m: "metres", ft: "international feet", ftUS: "US survey feet" };
 const ID_RE = /^[^\r\n,"]{1,120}$/;
 const NUMBER_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
@@ -117,7 +115,7 @@ const unitText = (u: SiteLinearUnit) => `${u} (${UNIT_WORDS[u]})`;
 
 /** Millimetres in one `unit`. */
 export function surveyUnitMm(unit: SiteLinearUnit): number {
-  return MM_PER_UNIT[unit];
+  return projectedUnitMm(unit);
 }
 
 /** The site's saved frame, or why it can't be compared with. */
@@ -162,11 +160,15 @@ function parseRows(csv: string, listUnit: SiteLinearUnit): readonly Row[] {
     if (!ID_RE.test(id)) fail(`Line ${line}: give the point an id of 1 to 120 characters, without commas or quotes.`);
     if (seen.has(id)) fail(`Line ${line}: point "${id}" is listed twice.`);
     seen.add(id);
+    const unit = u === undefined || u === "" ? listUnit : isUnit(u) ? u : fail(`Line ${line}: unit "${u}" is not one of ${SITE_LINEAR_UNITS.join(", ")}.`);
     const num = (v: string, what: string) => {
       if (!NUMBER_RE.test(v)) fail(`Line ${line}: ${what} "${v}" is not a plain number.`);
-      return Number(v);
+      const value = Number(v);
+      if (!Number.isFinite(value) || Math.abs(value * surveyUnitMm(unit)) > MAX_SITE_COORD_MM) {
+        fail(`Line ${line}: ${what} is outside the site coordinate range.`);
+      }
+      return value;
     };
-    const unit = u === undefined || u === "" ? listUnit : isUnit(u) ? u : fail(`Line ${line}: unit "${u}" is not one of ${SITE_LINEAR_UNITS.join(", ")}.`);
     rows.push({ id, line, unit, easting: num(e, "easting"), northing: num(n, "northing"), elevation: num(z, "elevation") });
     if (rows.length > SURVEY_CONTROL_MAX_POINTS) fail(`The control list has more than ${SURVEY_CONTROL_MAX_POINTS} points. Split it.`);
   }
@@ -207,7 +209,6 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
   const byName = new Map<string, SiteBenchmark[]>();
   for (const b of saved) byName.set(b.name, [...(byName.get(b.name) ?? []), b]);
   const used = new Set<string>();
-  const u = (unit: SiteLinearUnit) => MM_PER_UNIT[unit];
 
   const points = rows.map((row): SurveyControlPoint => {
     const base = {
@@ -229,9 +230,9 @@ export function reviewSurveyControlList(crs: SiteCrs | undefined, spec: SurveyCo
       return { ...base, status: "not_comparable", benchmarkId: null, deltaMm: null,
         reason: `${named.length} saved benchmarks are named ${row.id} (${named.map((m) => m.id).join(", ")}). Give the benchmark's id; nothing was compared.` };
     }
-    const eMm = row.easting * u(row.unit);
-    const nMm = row.northing * u(row.unit);
-    const zMm = row.elevation * u(row.unit);
+    const eMm = row.easting * surveyUnitMm(row.unit);
+    const nMm = row.northing * surveyUnitMm(row.unit);
+    const zMm = row.elevation * surveyUnitMm(row.unit);
     const b = named[0];
     if (!b) {
       const near = saved.find((s) => s.eastingMm !== undefined && s.northingMm !== undefined && Math.hypot(eMm - s.eastingMm, nMm - s.northingMm) <= tol.horizontal);
@@ -298,7 +299,8 @@ export function surveyControlBenchmark(crs: SiteCrs | undefined, point: SurveyCo
   if (saved.length >= SITE_BENCHMARK_LIMIT) fail(`The site already keeps ${SITE_BENCHMARK_LIMIT} benchmarks, the most it can.`);
   const src = point.source;
   if (typeof src?.id !== "string" || !src.id.trim() || !Number.isInteger(src.line)) fail(`${point.id} has lost its source note. Use a row from building.reviewSurveyControl.`);
-  const mm = MM_PER_UNIT[point.unit];
+  const mm = surveyUnitMm(point.unit);
+  if (values.some((v) => Math.abs(v * mm) > MAX_SITE_COORD_MM)) fail(`${point.id} is outside the site coordinate range.`);
   const description = `From ${src.id}${src.revision ? ` rev ${src.revision}` : ""}, line ${src.line}.`.slice(0, 400);
   return {
     id: point.id,

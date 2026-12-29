@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SITE_ID, SurveyControlListError, reviewSurveyControlList, siteOf, surveyControlBenchmark, unitSystemOf, type ModelState, type SiteCrs, type SurveyControlPoint, type SurveyControlReview } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { lengthOptionIn } from "./length-option";
+import type { Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -29,11 +30,7 @@ const OPTIONS = knownOptionKeys<SurveyControlSpec>({ source: true, crs: true, ho
 /** A length made by units.*: exactly { kind, value }. Any other field, such as a hand-written `unit`, is refused, because the value is metres whatever it says. */
 function lengthMm(helper: string, value: Measure | undefined, what: string): number {
   if (typeof value !== "object" || value === null || value.kind !== "length") throw new ScriptRunError(`${helper}: ${what} must be a length, like units.mm(10).`);
-  const extra = Object.keys(value).filter((k) => k !== "kind" && k !== "value");
-  if (extra.length > 0 || typeof value.value !== "number" || !Number.isFinite(value.value)) {
-    throw new ScriptRunError(`${helper}: ${what} must be a length made with units.*, like units.mm(10)${extra.length > 0 ? `; it also has ${extra.join(", ")}, which a length can't carry` : ""}.`);
-  }
-  return measureIn({ kind: "length", value: value.value }, "mm");
+  return lengthOptionIn(value, "mm", `${helper}: ${what}`);
 }
 
 function savedCrs(ctx: ScriptContext, helper: string, model: ModelState): SiteCrs | undefined {

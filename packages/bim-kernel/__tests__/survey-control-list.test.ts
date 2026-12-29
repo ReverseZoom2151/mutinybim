@@ -38,6 +38,14 @@ describe("reviewSurveyControlList", () => {
     expect(review.points[1]!.reason).toBe("BM-9 has no saved easting and northing; only the elevation was compared.");
   });
 
+  it("refuses overflowing numbers and values outside the site command's coordinate range", () => {
+    for (const value of ["9".repeat(320), "400000000", "-400000000"]) {
+      expect(() => reviewSurveyControl(`CP-7,${value},2,3`)).toThrow("Line 2: easting is outside the site coordinate range.");
+    }
+    const point = reviewSurveyControl("CP-7,1,2,3").points[0]!;
+    expect(() => surveyControlBenchmark(site, { ...point, received: { ...point.received, elevation: 4e8 } })).toThrow("outside the site coordinate range");
+  });
+
   it("never compares international feet with US survey feet", () => {
     const list = reviewSurveyControlList(site, spec("BM-1,987654.32,212345.67,102.15", { unit: "ft" }));
     expect(list.points[0]).toMatchObject({ status: "not_comparable", deltaMm: null, reason: "Given in ft (international feet); the site's benchmarks are in ftUS (US survey feet). Nothing is converted." });

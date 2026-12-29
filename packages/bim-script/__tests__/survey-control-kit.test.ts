@@ -40,6 +40,34 @@ describe("the survey-control example leaves a site that isn't its demo alone", (
     expect(out.label).toContain("staged nothing");
   });
 
+  it("leaves copied demo control read-only after a new monument or a move that preserves the four statuses", async () => {
+    const seeded = siteEdits(await runOn(model([level])))[0];
+    if (!seeded) throw new Error("missing demo frame");
+    const demo = model([level, seeded]);
+    const site = demo.elements.site;
+    if (site?.kind !== "site" || !site.crs?.benchmarks) throw new Error("missing demo points");
+    const marks = site.crs.benchmarks;
+    const moved = marks.map((b) => b.id === "BM-3" ? { ...b, elevationMm: b.elevationMm + 100 } : b);
+    for (const benchmarks of [[...marks, ownBenchmark], moved]) {
+      const out = await runOn(model([level, crsEdit({ ...FRAME, benchmarks })]));
+      expect(siteEdits(out)).toEqual([]);
+      expect(out.publicNote).toBeUndefined();
+    }
+  });
+
+  it("preserves the Showcase's elevation-only marker and stages CP-10 exactly once", async () => {
+    const seed = siteEdits(await runOn(model([level])))[0];
+    if (!seed) throw new Error("missing demo frame");
+    const site = model([level, seed]).elements.site;
+    if (site?.kind !== "site" || !site.crs?.benchmarks) throw new Error("missing demo points");
+    const benchmarks = [{ id: "bm-1", name: "BM-1", elevationMm: 30480, description: "Synthetic site control monument (NAVD88)" }, ...site.crs.benchmarks];
+    const frame = crsEdit({ ...FRAME, crsLabel: "NAD83 / State Plane North (ftUS)", gridScaleFactor: 0.99995, benchmarks });
+    const edits = siteEdits(await runOn(model([level, frame])));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toMatchObject({ crs: { benchmarks: [...benchmarks, expect.objectContaining({ id: "CP-10" })] } });
+    expect(siteEdits(await runOn(model([level, frame, ...edits])))).toEqual([]);
+  });
+
   it("seeds an empty site and stages only CP-10", async () => {
     const out = await runOn(model([level]));
     const edits = siteEdits(out);
@@ -62,7 +90,7 @@ describe("building.reviewSurveyControl tolerances", () => {
   const start = model([level, crsEdit({ ...FRAME, benchmarks: [ownBenchmark] })]);
 
   it("refuses a length with a hand-written unit field, which would be read as metres", async () => {
-    await expect(runOn(start, review({ kind: "length", value: 1, unit: "in" }))).rejects.toThrow(/tolerance\.horizontal must be a length made with units\.\*.*it also has unit/);
+    await expect(runOn(start, review({ kind: "length", value: 1, unit: "in" }))).rejects.toThrow(/tolerance\.horizontal has an extra unit field/);
   });
 
   it("reads units.in(1) as 25.4 mm", async () => {
