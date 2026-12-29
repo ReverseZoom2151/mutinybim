@@ -566,6 +566,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
   { name: "playable-parts", title: "Parts to use while walking", builds: "A trampoline that throws you 2.4 m up, a panelboard whose door opens and whose six breakers switch, a push button and a lever that open a lift gate, and a pole to climb. Walk up to one in 3D and press E.", topics: ["interactive parts", "interaction", "game", "walk", "play", "trampoline", "panelboard", "breaker", "switch", "button", "gate", "lever", "grip", "hand", "signal", "bounce", "joints"] },
+  { name: "walk-water", title: "Run a timed tap while walking", builds: "A tap with a push button and a stream that stops after 20 seconds. Walk up to it in 3D and press E.", topics: ["waterJet", "running water", "tap", "faucet", "timed fixture", "interaction", "walk"] },
   { name: "walk-uses", title: "Change what using a door does", builds: "Two ordinary doors and a push button. One door closes by itself and the other opens only from the button. Lists what people can use in a walk and tries it out without a viewer.", topics: ["use", "door", "closer", "self closing", "button", "signal", "walk", "interactive parts", "prompt"] },
   { name: "door-hardware-rides", title: "Take a door's hardware along when it opens", builds: "An overhead door with its hinges, struts, track angles and spring in one part. Says which of them go up with the door, and has a second part follow a door it isn't on.", topics: ["hardware", "overhead door", "hinge", "track", "spring", "ride", "walk", "opening accessory"] },
   { name: "drivable-forklift", title: "Forklift to drive while walking", builds: "A forklift with a mast that tilts and forks that lift 3 m, in a small warehouse of racks and pallets to drive around. Walk up to it in 3D, press E, and drive with W A S D.", topics: ["forklift", "drive", "vehicle", "interactive parts", "game", "racing", "walk", "play", "warehouse", "factory", "forks", "mast", "rack", "pallet", "joints"] },
@@ -589,6 +590,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "check-driven-arm", title: "Replay a driven arm against its peg", fixture: "showcase", builds: "Reads the positions of ARM-A and PEG-A on G-451. Checks the declared stick box throughout the turn and replays the receipt against the same inputs. Changes nothing.", topics: ["driven motion", "arm", "peg", "checks.drivenMotion", "G-451"] },
   { name: "check-joint-path", title: "Move two arm joints together", fixture: "showcase", builds: "On Showcase sheet G-451, the boom and stick on ARM-A turn in opposite directions. Reports a proven collision with PEG-A and any gaps in model coverage. Changes nothing.", topics: ["joint path", "boom", "stick", "articulated arm", "self collision", "checks.move", "G-451"] },
   { name: "check-showcase-moves", title: "Check a forklift, a door and a truck in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-451, a forklift drives ahead under a rail, a door swings into a column and a truck turns left beside pallets. Reports a confirmed contact and how far each move is proven clear. Earlier obstacles may be unresolved. Changes nothing.", topics: ["forklift", "door swing", "tail swing", "clearance", "travel", "blocked", "what does it hit", "will it get there", "checks.move", "G-451"] },
+  { name: "check-turn-supports", title: "Turn a stand on supports at two heights", fixture: "showcase", builds: "On G-451, check which supports STAND-A can turn on at 40 and 60 degrees and when it meets POST-A. Reports contacts without changing the model.", topics: ["turn a part", "rails at two heights", "restsOn", "rotation", "checks.move", "G-451"] },
   { name: "yard-race", title: "Race forklifts and dumpers round a yard in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-452, a forklift with its forks up drives at a low beam and a dumper at a barrier. Reports what each one meets and how far it had moved, then plays the three-lap race through on foot. Changes nothing.", topics: ["forklift", "dumper", "site dumper", "race", "racing", "laps", "gates", "game", "multiplayer", "clearance", "headroom", "low beam", "will it fit under", "checks.move", "games.simulate", "G-452"] },
   { name: "forklift-and-pallets", title: "Forklift that carries loads, with pallets, on any level", builds: "A forklift whose forks lift and carry loads while people walk, and up to nine pallets of cartons for it, on the level you name and facing the way you say. Drive in under a pallet, hold R to lift it, take it anywhere and stack it. Says so if there is no floor there.", topics: ["forklift", "forks", "pallet", "load", "carry", "lift", "pick up", "stack", "drive", "vehicle", "walk", "play", "game", "warehouse", "store room", "cartons", "interactive parts", "place on a level"] },
   { name: "carry-a-load", title: "Lift a crate and check a forklift at a gate with empty and loaded forks", fixture: "showcase", builds: "On Showcase sheet G-456, the same forklift backs out through the same gate twice: with its forks empty, and with the long crate on them as one more piece of the vehicle. Reports what each one meets and how far the truck had gone. Changes nothing.", topics: ["forklift", "load", "pallet", "crate", "carry", "wide load", "gate", "low beam", "clearance", "will it fit", "vehicle", "checks.move", "PartBuilder.load", "G-456", "lift a crate", "crate on forks", "empty truck", "load a truck", "carry a load", "loaded truck", "forklift load", "carry a pallet", "crate through gate", "with and without load"] },
@@ -1501,6 +1503,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["model PR", "pull requests", "review discussion", "merge conflicts", "conflicting fields", "comment", "thread", "request review", "finding"],
   },
   {
+    name: "review-picture",
+    title: "Attach a sheet detail to a model pull request",
+    fixture: "showcase",
+    builds: "Renders a close-up of two marked return branches on M-101 and suggests a Markdown comment. A second run with the inspected picture and a hosted pull request id previews a finding anchored to that sheet.",
+    topics: ["pull request", "picture", "screenshot", "review evidence", "Markdown", "M-101", "markups.renderSheet", "pullRequests.finding"],
+  },
+  {
     name: "merge-clash-comparison",
     title: "Compare merge clashes with the target",
     fixture: "showcase",
@@ -1666,6 +1675,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Upsize a branch wire and equipment ground for voltage drop",
     builds: "Keeps a 20 A breaker, selects #10 copper and reports the #10 equipment grounding conductor calculated under NEC 2020 250.122(B).",
     topics: ["electrical.setBranchWire", "voltage drop", "equipment ground", "EGC", "branch circuit", "panel schedule", "NEC 250.122(B)"],
+  },
+  {
+    name: "raceway-cost",
+    title: "Compare conduit costs for splitting EMT or upsizing conductors",
+    fixture: "showcase",
+    builds: "Use E-104 geometry and synthetic rates to compare installed cost. Reject an inexpensive bundle on ampacity, then rank split runs and larger copper.",
+    topics: ["electrical.compareRacewayCosts", "raceway cost", "conduit costs", "conduit optimization", "cheapest conduit", "installed cost", "routing alternatives", "labor", "wire upsizing", "takeoff", "E-104"],
   },
   {
     name: "raceway-adjustment",
@@ -2189,6 +2205,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["building.stackFloors", "massing", "podium", "tower", "inset", "height cap", "breach", "zoning envelope", "C-121"],
   },
   {
+    name: "massing-compare",
+    title: "Massing options compared in one table (C-138)",
+    fixture: "showcase",
+    builds: "Compares the bar, the L and the podium with a tower on Lot M-1 in one read: gross floor area, storeys, height, lot coverage, pass or fail in the zoning envelope and the worst breach per option, with cost from cost.proForma on each option's group with placeholder assumptions and units not available (the options hold no dwellings). Places the same table on a new sheet as a live block that reads every option again each time the sheet draws or prints.",
+    topics: ["civil.compareMassing", "civil.placeMassingComparison", "massing", "massing options", "compare options", "option table", "side by side", "worst breach", "lot coverage", "pro forma", "zoning envelope", "C-138"],
+  },
+  {
     name: "feature-line-ifc-curves",
     title: "Grading feature lines as IFC 3D curves (C-112)",
     fixture: "showcase",
@@ -2621,8 +2644,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "seismic-base-shear",
     title: "Seismic base shear (ASCE 7-22 equivalent lateral force)",
-    builds: "Runs struct.asce7_seismic_base_shear with ctx.calc on a synthetic 100 ft frame: the period, Cs and the limit that sets it, and V = Cs·W. Every site or table value goes in with its source; without S1 its floor reads not checked. Then places the same calc as a live block on a new sheet (Showcase S-701).",
-    topics: ["structural calc", "seismic", "base shear", "equivalent lateral force", "elf", "asce 7", "cs", "period", "lateral load", "calc block", "S-701"],
+    builds: "Runs struct.asce7_seismic_base_shear with ctx.calc on a synthetic 100 ft frame: Ta (Eq. 12.8-8) and the period used, Cs by Method 2 of §12.8.1.1 and the limit that sets it (Eq. 12.8-3 to 12.8-7), and V = Cs·W. Every site or table value goes in with its source; without S1 its floor reads not checked. Then places the same calc as a live block on a new sheet (Showcase S-701).",
+    topics: ["structural calc", "seismic", "base shear", "equivalent lateral force", "elf", "asce 7", "cs", "period", "method 2", "lateral load", "calc block", "S-701"],
   },
   {
     name: "load-calculation-report",
