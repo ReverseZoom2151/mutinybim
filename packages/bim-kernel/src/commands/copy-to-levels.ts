@@ -331,7 +331,6 @@ function leftBehindOf(model: ModelState, sources: readonly Copyable[], inSet: Re
     if (host && wallIds.has(host) && !inSet.has(part.id)) out.push({ id: part.id, kind: "wall_mounted_part", sourceId: host, reason: `${labelOf(part)} is mounted on ${host}; place it on the copy separately` });
   }
   // A wall that meets a copied wall and isn't copied: the copy doesn't meet it on any target.
-  const seenJoin = new Set<string>();
   for (const wall of walls) {
     const meets = lineMeetingsOf(model.elements, wall.id);
     if (!meets) continue;
@@ -339,8 +338,7 @@ function leftBehindOf(model: ModelState, sources: readonly Copyable[], inSet: Re
     for (const m of meets.atEnds) if (!where.has(m.otherId)) where.set(m.otherId, `${wall.id}'s ${m.end}`);
     for (const m of meets.onFace) if (!where.has(m.otherId)) where.set(m.otherId, `${wall.id}'s face`);
     for (const [otherId, at] of where) {
-      if (inSet.has(otherId) || seenJoin.has(`${otherId}|${wall.id}`)) continue;
-      seenJoin.add(`${otherId}|${wall.id}`);
+      if (inSet.has(otherId)) continue;
       const other = model.elements[otherId];
       out.push({ id: otherId, kind: "joined_wall", sourceId: wall.id, reason: `${other ? labelOf(other) : otherId} meets ${at} and isn't copied; add it to the copy to keep that join` });
     }
@@ -819,7 +817,7 @@ function wallEndLines(plan: CopyToLevelsPlan): string[] {
   const ends = plan.copies.flatMap((c) => c.wallEnds.map((e) => ({ ...e, levelId: c.levelId, levelName: c.levelName })));
   if (ends.length === 0) return [];
   // A corner between two copies is listed at both their ends: count each pair once per level.
-  const rewired = new Set(ends.flatMap((e) => e.rewired.map((to) => `${e.levelId}|${[e.copyId, to].sort().join("|")}`))).size;
+  const rewired = new Set(ends.flatMap((e) => e.rewired.map((to) => JSON.stringify([e.levelId, ...[e.copyId, to].sort()])))).size;
   const met = ends.filter((e) => e.met.length > 0);
   return [
     ...(rewired > 0 ? [`Rewired ${rewired} wall join${rewired === 1 ? "" : "s"} to the copies`] : []),

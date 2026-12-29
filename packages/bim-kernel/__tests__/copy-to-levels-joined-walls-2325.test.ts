@@ -9,7 +9,11 @@
  */
 import {
   DEFAULT_SETTINGS,
+  applyChangeset,
+  canonicalJson,
   executeCommand,
+  planCommit,
+  type Changeset,
   lineJoinsOf,
   planCopyToLevels,
   validateModel,
@@ -127,6 +131,30 @@ describe("copy_to_levels several joined walls (#2325)", () => {
     expect((plan.records.find((r) => r.id === "w-2j-n") as Wall).values?.["join.disallow_end"]).toBe(true);
   });
 
+  it("restores the existing target joins on undo and replays the same corners on redo", () => {
+    const initial = floors();
+    const history: Changeset[] = [];
+    const step = (model: ModelState, command: Command, key: string) => {
+      const result = allowAll(() => planCommit(model, [], {
+        actor: { id: "fixture", name: "Fixture", kind: "human" as const },
+        idempotencyKey: key, clientSessionId: "tab", baseRevision: model.revision, command,
+      }, () => "2026-12-17T00:00:00.000Z", history));
+      if (!result.ok) throw new Error(result.error.message);
+      expect(canonicalJson(applyChangeset(model, result.changeset))).toBe(canonicalJson(result.model));
+      history.push(result.changeset);
+      return result;
+    };
+    const copied = step(initial, copyCmd(SET), "copy-2325");
+    const undone = step(copied.model, { type: "undo", revision: copied.changeset.revision }, "undo-2325");
+    expect(undone.model.elements["w-2j-n"]).toBeUndefined();
+    expect(lineJoinsOf(undone.model.elements, "w-2j-core")?.cleanups).toEqual(lineJoinsOf(initial.elements, "w-2j-core")?.cleanups);
+    const redone = step(undone.model, { type: "undo", revision: undone.changeset.revision }, "redo-2325");
+    expect(validateModel(redone.model)).toEqual([]);
+    for (const id of ["w-2j-n", "w-2j-e", "w-2j-s", "w-2j-core"]) {
+      expect(lineJoinsOf(redone.model.elements, id)?.cleanups).toEqual(lineJoinsOf(copied.model.elements, id)?.cleanups);
+    }
+  });
+
   it("leaves a copy of parts alone: no wall ends without walls", () => {
     const m = floors();
     const plan = allowAll(() => planCopyToLevels(m, copyCmd(["w-1j-t"])));
@@ -156,4 +184,35 @@ it("reuses the warmed records and join lines for a second copy preview", () => {
   expect({ scans, geometryReads }).toEqual({ scans: 0, geometryReads: 0 });
   expect(second.copies).toEqual(first.copies);
   expect(endOf(second, 0, "w-2j-n", "start")?.met).toEqual(["w-2j-core"]);
+});
+
+function compositeIds(): ModelState {
+  let m = floors();
+  for (const step of [
+    wall("zone", "L1", 10000, 0, 12000, 0),
+    wall("wing|wall", "L1", 12000, 0, 12000, 2000),
+    wall("zone|wing", "L1", 15000, 0, 17000, 0),
+    wall("wall", "L1", 17000, 0, 17000, 2000),
+  ]) m = run(m, step);
+  return m;
+}
+
+it("lists both walls left behind when ids contain a separator", () => {
+  const m = compositeIds();
+  const partial = copyCmd(["wing|wall", "wall"], [{ levelId: "L3", idMap: { "wing|wall": "B|C", wall: "C" } }]);
+  expect(allowAll(() => planCopyToLevels(m, partial)).leftBehind).toEqual([
+    expect.objectContaining({ id: "zone", sourceId: "wing|wall", kind: "joined_wall" }),
+    expect.objectContaining({ id: "zone|wing", sourceId: "wall", kind: "joined_wall" }),
+  ]);
+});
+
+it("counts both rejoined corners when target ids contain a separator", () => {
+  const m = compositeIds();
+  const idMap = { zone: "A", "wing|wall": "B|C", "zone|wing": "A|B", wall: "C" };
+  const full = copyCmd(Object.keys(idMap), [{ levelId: "L3", idMap }]);
+  const result = allowAll(() => executeCommand(m, full));
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.summary).toContain("Rewired 2 wall joins to the copies");
+  expect(lineJoinsOf(result.model.elements, "A")?.cleanups[1].with).toEqual(["B|C"]);
+  expect(lineJoinsOf(result.model.elements, "A|B")?.cleanups[1].with).toEqual(["C"]);
 });
