@@ -7541,6 +7541,19 @@ export interface RoomFinishSchedule { readonly levelId: string; readonly rooms: 
 export interface ElementRating { readonly kind: string; readonly label: string; readonly value: number | null; readonly text: string | null; readonly after?: number | null; readonly afterText?: string | null; readonly lost?: boolean; readonly lowered?: boolean }
 /** building.ratings: every rating now and, with typeId, after a retype and what it loses or lowers. Never writes. */
 export interface ElementRatingsReport { readonly elementId: string; readonly typeId?: string | null; readonly ratings: readonly ElementRating[]; readonly losses: readonly string[] }
+/** building.doorHandover: one door's wall, as the review reads it. typeRatings is null when the wall has no type. */
+export interface DoorHandoverWall { readonly id: string; readonly typeId: string | null; readonly typeName: string | null; readonly ratings: readonly ElementRating[]; readonly typeRatings: readonly ElementRating[] | null }
+/** building.doorHandover: the schedule's rating, the door's and wall's ratings and the recorded building code side by side, with notes in words. Never writes or approves. */
+export interface DoorHandoverRead {
+  readonly doorId: string; readonly mark: string;
+  /** What the door schedule's RATING column prints; null when blank. */
+  readonly scheduleRating: string | null;
+  readonly ratings: readonly ElementRating[];
+  readonly wall: DoorHandoverWall | null;
+  /** code_of_record.building; null when none, or more than one, is recorded. */
+  readonly code: { readonly code: string; readonly edition: string } | null;
+  readonly notes: readonly string[]; readonly notChecked: readonly string[];
+}
 export interface FittingFamily { readonly id: string; readonly name: string; readonly domain: string; readonly fittingTypes: readonly string[]; readonly shapes: readonly string[]; readonly description: string }
 /** Read-only review of the eligible subset for a group assignment. */
 export type GroupAssignmentReview =

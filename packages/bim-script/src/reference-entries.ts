@@ -3322,6 +3322,13 @@ export default defineScript({
     topics: ["rating", "fire rating", "sound", "acoustic", "stc", "smoke barrier", "door type", "retype", "swap", "barrier", "architecture"],
   },
   {
+    name: "building.doorHandover",
+    summary: "The door handover review, one door or a list. For each door it reads, side by side: the fire rating the door schedule's RATING column prints, every rating the door carries (building.ratings), the host wall's ratings next to the wall type's own, and the building code the model records (code_of_record.building). notes says in words what to look at before the handover: a door rated lower than its wall, a rated door in an unrated wall or the reverse, a wall that sets its own rating against its type, a schedule cell that doesn't read as a rating, a sound class or smoke barrier the door lacks, no code recorded. It never works out the rating the code requires and approves nothing: notChecked says so. The live sheet block architecture.door_handover prints the same rows on a door (A-1140). Needs the complete model. Changes nothing.",
+    signature: "doorHandover(ctx: ScriptContext, doorIds: string | readonly string[]): readonly DoorHandoverRead[]",
+    example: kitExampleSource("door-handover"),
+    topics: ["door handover", "fire door review", "door fire rating", "door schedule rating", "wall type rating", "code of record", "adopted code edition", "rated door", "A-1140"],
+  },
+  {
     name: "building.lock",
     summary: "Pin / lock elements so interactive selection and drags leave them alone.",
     signature: "lock(ctx: ScriptContext, elementIds: string | readonly string[], reason?: string): void",

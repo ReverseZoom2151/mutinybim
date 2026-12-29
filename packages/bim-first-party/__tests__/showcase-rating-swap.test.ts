@@ -11,9 +11,9 @@ import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel, SHOWCASE_CEILING_LEVEL } from "../src/seed";
 import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
-import { OPENING_RATING_RULE } from "@permitzip/bim-pack-architecture";
+import { doorHandoverReview, OPENING_RATING_RULE } from "@permitzip/bim-pack-architecture";
 import {
-  RATING_CHECK_DOOR, RATING_SWAP_BLOCK, RATING_SWAP_DOOR, RATING_SWAP_PROPOSED_TYPE, RATING_SWAP_SHEET, RATING_SWAP_WALL, ratingCheckLines,
+  DOOR_HANDOVER_BLOCK, RATING_CHECK_DOOR, RATING_SWAP_BLOCK, RATING_SWAP_DOOR, RATING_SWAP_PROPOSED_TYPE, RATING_SWAP_SHEET, RATING_SWAP_WALL, ratingCheckLines,
 } from "../src/seed/showcase-rating-swap";
 
 let model: ModelState;
@@ -21,8 +21,8 @@ beforeAll(() => {
   model = createShowcaseDemoModel("showcase-rating-swap");
 }, 300_000);
 
-function blockText(m: ModelState): string {
-  const item = m.elements[RATING_SWAP_BLOCK];
+function blockText(m: ModelState, id: string = RATING_SWAP_BLOCK): string {
+  const item = m.elements[id];
   if (item?.kind !== "drawing_item" || item.shape !== "field_block" || !item.block) throw new Error("Missing the A-1140 block.");
   return renderFieldBlock(m, item.block).text;
 }
@@ -133,6 +133,33 @@ describe("A-1140 model check: a door rated below its wall", () => {
     const s = new Session(model);
     s.ok({ type: "set_element_values", elementIds: [RATING_SWAP_PROPOSED_TYPE], values: { "architecture.acoustic_rating": "STC 45" } });
     expect(lint(s.head)).toEqual([]);
+  });
+});
+
+describe("A-1140 door handover review (#2324 later step 2)", () => {
+  it("prints RS2's schedule cell, its wall's ratings and the recorded IBC 2021 side by side, as building.doorHandover reads them", () => {
+    const text = lines(blockText(model, DOOR_HANDOVER_BLOCK));
+    expect(text).toContain("Door schedule RATING | 45-minute");
+    expect(text).toContain("Building code of record | IBC 2021");
+    expect(text).toContain("Sound transmission class | not rated | STC 45 | STC 45");
+    const read = doorHandoverReview(model, RATING_CHECK_DOOR);
+    if ("refused" in read) throw new Error(read.refused);
+    expect(read.notes).toEqual([
+      'Door RS2 is 45-minute, but its wall "Interior Partition — 5" Acoustic Gypsum, STC 45" has no fire resistance.',
+      "Sound transmission class: door RS2 not rated, wall STC 45.",
+    ]);
+    read.notes.forEach((n, i) => expect(text).toContain(`${i + 1} | ${n}`));
+    expect(print(model)).toContain("DOOR RS2: HANDOVER REVIEW (LIVE)");
+  });
+
+  it("reprints when the wall type gains a 1-hour rating, and when RS2's type gains the wall's STC", () => {
+    const s = new Session(model);
+    s.ok({ type: "set_element_values", elementIds: ["type-rating-swap-partition"], values: { "arch.fire_resistance": 1 } });
+    expect(lines(blockText(s.head, DOOR_HANDOVER_BLOCK))).toContain('1 | Door RS2 is 45-minute in a 1-hour wall "Interior Partition — 5" Acoustic Gypsum, STC 45": check the door rating IBC 2021 gives for that wall.');
+    s.ok({ type: "set_element_values", elementIds: [RATING_SWAP_PROPOSED_TYPE], values: { "architecture.acoustic_rating": "STC 45" } });
+    const text = lines(blockText(s.head, DOOR_HANDOVER_BLOCK));
+    expect(text).not.toContain("2 | Sound transmission class: door RS2 not rated, wall STC 45.");
+    expect(text.join("\n")).toMatch(/Things to look at \| 1 \|/);
   });
 });
 

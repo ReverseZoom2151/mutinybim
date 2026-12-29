@@ -1477,6 +1477,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["door rating", "window rating", "rated below wall", "sound", "acoustic", "stc", "smoke barrier", "model check", "lint", "architecture", "wall opening ratings", "opening-rating-check"],
   },
   {
+    name: "door-handover",
+    title: "Review doors for handover: schedule rating, wall and code side by side",
+    builds: "Draws a 1-hour STC 50 partition with a 45-minute door, a 60-minute door and a door marked \"90\" with no unit, then reads all three with building.doorHandover. It reports the schedule's RATING cell, the wall type, the recorded building code and what to look at for each door: the 45-minute door in the 1-hour wall, and the unreadable \"90\" with no sound class. It works out no required rating.",
+    topics: ["door handover", "fire door review", "door fire rating", "door schedule rating", "wall type rating", "code of record", "rated door", "architecture"],
+  },
+  {
     name: "action-receipt-review",
     title: "Exact model action review",
     builds: "Stages a synthetic notes sheet using an exact action receipt. The file request is listed as excluded, and no model revision changes until ordinary approval. A report-only option avoids edits entirely.",
