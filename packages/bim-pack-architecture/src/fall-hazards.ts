@@ -64,9 +64,9 @@ export type FallHazardTiming = "permanent" | "construction_only";
 export interface FallHazardOpenWhile {
   /** The surface's own stage: open from when it is built. */
   readonly from: FallHazardStage;
-  /** The latest stage among the pieces that finish the guard: open until it is built. */
+  /** The first stage with adequate protection at every station of the run or opening. */
   readonly until: FallHazardStage;
-  /** The guard or cover pieces in later stages. */
+  /** The guards, covers or supporting surfaces in later stages. */
   readonly laterIds: readonly string[];
 }
 
@@ -240,7 +240,7 @@ function segmentBoxDistance(a: Vec2, b: Vec2, box: { readonly min: Vec2; readonl
 }
 
 /** The slabs and roofs to walk, each with why it was left out when it was. */
-function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Surface[]; readonly skipped: { id: string; reason: string }[] } {
+function surfaces(model: ModelState, spec: FallHazardSpec, clock: StageClock | null): { readonly list: Surface[]; readonly earlyDecks: ReadonlySet<string>; readonly skipped: { id: string; reason: string }[] } {
   const elements = model.elements;
   const skipped: { id: string; reason: string }[] = [];
   const wanted = spec.ids ? new Set(spec.ids) : null;
@@ -300,6 +300,11 @@ function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Sur
   }
   // Only a roof we will actually walk can replace a deck. Require contact and complete
   // coverage of the deck material. Partial, perforated or unproven coverage keeps the deck.
+  // The first complete covering owns the finished walk. Keep the deck for
+  // construction comparison only if it predates that covering.
+  const earlyDecks = new Set<string>();
+  const builtAt = (s: Surface) => clock?.stageOf(s.el.id)?.order ?? -Infinity;
+  if (clock) roofs.sort((a, b) => builtAt(a.surface) - builtAt(b.surface));
   const walked = list.filter(deck => {
     if (deck.kind !== "slab" || !roofs.length) return true;
     const { min, max } = bounds(deck.rings.outline);
@@ -310,10 +315,14 @@ function surfaces(model: ModelState, spec: FallHazardSpec): { readonly list: Sur
       return typeof coverage !== "string" && coverage.regions.length === 0;
     });
     if (!over) return true;
+    if (clock?.stageOf(deck.el.id) && builtAt(deck) < builtAt(over.surface)) {
+      earlyDecks.add(deck.el.id);
+      return true;
+    }
     skipped.push({ id: deck.el.id, reason: `Roof ${over.surface.el.id} is laid on it: the roof's edges are walked.` });
     return false;
   });
-  return { list: walked, skipped };
+  return { list: walked, skipped, earlyDecks };
 }
 
 const isBad = (st: EdgeStation) => st.state === "low" || st.state === "missing";
@@ -321,6 +330,7 @@ const isBad = (st: EdgeStation) => st.state === "low" || st.state === "missing";
 /** A station that lacks a guard at some time: in the finished model, or only while the surface is built (then `st` is what stands there then). */
 interface Open {
   readonly st: EdgeStation;
+  readonly untilOrder?: number;
   readonly timing: FallHazardTiming;
   readonly laterIds: readonly string[];
 }
@@ -330,7 +340,7 @@ function runsOf(stations: readonly (Open | null)[]): Open[][] {
   const runs: Open[][] = [];
   let cur: Open[] = [];
   for (const o of stations) {
-    if (o && cur[0]?.timing === o.timing && cur[0].st.state === o.st.state) {
+    if (o && cur[0]?.timing === o.timing && cur[0].st.state === o.st.state && cur[0].untilOrder === o.untilOrder) {
       cur.push(o);
       continue;
     }
@@ -341,30 +351,56 @@ function runsOf(stations: readonly (Open | null)[]): Open[][] {
   return runs;
 }
 
-/**
- * Each finished-model station, open or not: open in the finished model, or
- * guarded or level with a floor there but open in `early`, the same edge
- * walked without the later pieces. `early`'s stations are never finer than
- * the finished ones (fewer pieces cut the edge in fewer places), so each
- * finished station lies inside one of them. Construction-only needs a later
- * piece to name: the guard, or the floor that carries on.
- */
-function openStations(final: readonly EdgeStation[], early: readonly EdgeStation[] | null, later: ReadonlySet<string>): (Open | null)[] {
-  let j = 0;
-  return final.map((st): Open | null => {
-    if (isBad(st)) return { st, timing: "permanent", laterIds: [] };
-    if (!early) return null;
-    while (j < early.length - 1 && (early[j]?.s ?? 0) + (early[j]?.halfMm ?? 0) < st.s - 1e-6) j++;
-    const then = early[j];
+/** Stages only add pieces. Find the first adequate protection, rather than
+ * the last stage contributing to the tallest finished guard. */
+function firstProtection(clock: StageClock, built: StageAt, at: (order: number) => readonly string[]): { order: number; ids: readonly string[] } | undefined {
+  let low = 0, high = clock.orders.length - 1;
+  let found;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const order = clock.orders[mid];
+    if (order === undefined) break;
+    const ids = order > built.order ? at(order) : [];
+    if (ids.length) {
+      found = { order, ids };
+      high = mid - 1;
+    } else low = mid + 1;
+  }
+  return found;
+}
+
+const protection = (st: EdgeStation) => st.state === "ok" ? st.guardIds : st.standIds ?? [];
+
+/** All stages share station boundaries. Cache each intermediate walk once
+ * per edge, even where different stations close at different times. */
+function openStations(final: readonly EdgeStation[], clock: StageClock | null, built: StageAt | null, later: ReadonlySet<string>,
+  scan: (notYet: ReadonlySet<string>) => readonly EdgeStation[], earlyDeck: boolean): (Open | null)[] {
+  const walks = new Map<number, readonly EdgeStation[]>();
+  const at = (order: number, stages: StageClock) => {
+    if (order === stages.orders.at(-1)) return final;
+    const cached = walks.get(order);
+    if (cached) return cached;
+    const stations = scan(stages.laterThan(order));
+    walks.set(order, stations);
+    return stations;
+  };
+  return final.map((st, i): Open | null => {
+    if (isBad(st)) return earlyDeck ? null : { st, timing: "permanent", laterIds: [] };
+    if (!clock || !built || !protection(st).some(id => later.has(id))) return null;
+    const then = at(built.order, clock)[i];
     if (!then || !isBad(then)) return null;
-    const laterIds = (st.state === "ok" ? st.guardIds : (st.standIds ?? [])).filter((id) => later.has(id));
-    return laterIds.length > 0 ? { st: { ...then, s: st.s, halfMm: st.halfMm, p: st.p }, timing: "construction_only", laterIds } : null;
+    const closed = firstProtection(clock, built, order => {
+      const probe = at(order, clock)[i];
+      return probe ? protection(probe).filter(id => later.has(id)) : [];
+    });
+    return closed ? { st: then, timing: "construction_only", laterIds: closed.ids, untilOrder: closed.order } : null;
   });
 }
 
 type StageAt = FallHazardStage & { readonly order: number };
 
 interface StageClock {
+  readonly orders: readonly number[];
   /** The stage an element is built in, or null. */
   stageOf(id: string): StageAt | null;
   /** Ids of every element in a stage ordered after `order`. */
@@ -378,6 +414,7 @@ function stageClock(model: ModelState): StageClock | null {
   const members = stageMembersOf(model.elements);
   const cache = new Map<number, ReadonlySet<string>>();
   return {
+    orders: [...new Set(list.map(s => s.stage.order))].sort((a, b) => a - b),
     stageOf(id) {
       const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
       const stageId = el ? constructionStageIdOf(el) : null;
@@ -474,11 +511,11 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
   };
   const maxItems = Math.max(1, Math.min(1000, Math.round(spec.maxItems ?? 200)));
   const { scene, unread } = provided ? { scene: provided, unread: [] } : modelScene(model);
-  const { list, skipped } = surfaces(model, spec);
+  const clock = spec.stages === false ? null : stageClock(model);
+  const { list, skipped, earlyDecks } = surfaces(model, spec, clock);
   for (const { el } of unread) {
     if (!skipped.some(s => s.id === el.id)) skipped.push({ id: el.id, reason: "Geometry unavailable. Review nearby guards and supporting surfaces manually." });
   }
-  const clock = spec.stages === false ? null : stageClock(model);
   const unstaged: string[] = [];
   const edges: FallHazardEdge[] = [];
   const openings: FallHazardOpening[] = [];
@@ -494,7 +531,8 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
       const b = bounds(h);
       if (Math.min(b.max.x - b.min.x, b.max.y - b.min.y) < basis.minOpeningMm) smallHoles.add(i);
     });
-    smallOpenings += smallHoles.size;
+    const earlyDeck = earlyDecks.has(surface.el.id);
+    if (!earlyDeck) smallOpenings += smallHoles.size;
     const holeStations = new Map<number, EdgeStation[]>();
     // The same, walked as the hole stands while the surface is built; absent when no later piece guards it.
     const holeEarly = new Map<number, Open[]>();
@@ -507,11 +545,9 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
         requiredMm: basis.guardHeightMm, dropMm: basis.minDropMm, reachMm: basis.reachMm, bandMm: basis.bandMm, maxGapMm: basis.maxGapMm,
       };
       const stations = scanEdgeStations(scene, walkSpec).filter((st) => Number.isFinite(st.z));
-      // Walk it again without the later pieces only where one of them guards it or carries the floor on.
-      const early = stations.some((st) => (st.state === "ok" ? st.guardIds : (st.standIds ?? [])).some((id) => later.has(id)))
-        ? scanEdgeStations(scene, { ...walkSpec, notYet: later }).filter((st) => Number.isFinite(st.z))
-        : null;
-      for (const st of stations) {
+      const open = openStations(stations, clock, built, later, notYet =>
+        scanEdgeStations(scene, { ...walkSpec, notYet }).filter(st => Number.isFinite(st.z)), earlyDeck);
+      if (!earlyDeck) for (const st of stations) {
         if (st.state === "clear") continue;
         dropEdgeMm += 2 * st.halfMm;
         if (st.state !== "ok") continue;
@@ -520,10 +556,10 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
       }
       if (e.hole !== undefined) {
         holeStations.set(e.hole, [...(holeStations.get(e.hole) ?? []), ...stations]);
-        if (early) holeEarly.set(e.hole, [...(holeEarly.get(e.hole) ?? []), ...openStations(stations, early, later).filter((o): o is Open => o?.timing === "construction_only")]);
+        holeEarly.set(e.hole, [...(holeEarly.get(e.hole) ?? []), ...open.filter((o): o is Open => o?.timing === "construction_only")]);
         continue;
       }
-      for (const run of runsOf(openStations(stations, early, later))) {
+      for (const run of runsOf(open)) {
         const first = run[0]?.st, last = run[run.length - 1]?.st;
         if (!first || !last) continue;
         const from = along(e, first.s - first.halfMm), to = along(e, last.s + last.halfMm);
@@ -574,11 +610,19 @@ export function fallHazards(model: ModelState, spec: FallHazardSpec, provided?: 
       let during: FallHazardOpenWhile | undefined;
       const openedThen = holeEarly.get(i) ?? [];
       if (!hazard && clock && built && (needed.length > 0 || openedThen.length > 0)) {
-        const laterCovers = coverIds.filter((id) => later.has(id));
-        const coveredThen = coverIds.length > 0 && (laterCovers.length === 0 || coverOf(scene, self, hole, z, later).length > 0);
-        const guardedThen = guarded === "all" && openedThen.length === 0;
-        if (!coveredThen && !guardedThen) during = openWhile(clock, built, [...laterCovers, ...openedThen.flatMap((o) => o.laterIds)]);
+        const coveredThen = coverIds.length > 0 && coverOf(scene, self, hole, z, later).length > 0;
+        const perimeterSafe = guarded === "all" || guarded === "not_needed";
+        if (!coveredThen && !(perimeterSafe && openedThen.length === 0)) {
+          // Either a complete cover or protection at every station closes
+          // an opening. A later redundant plate must not extend the exposure.
+          const cover = coverIds.length ? firstProtection(clock, built, order =>
+            coverOf(scene, self, hole, z, clock.laterThan(order)).filter(id => later.has(id))) : undefined;
+          const guardedAt = perimeterSafe ? Math.max(...openedThen.map(o => o.untilOrder ?? -Infinity)) : Infinity;
+          const ids = cover && cover.order <= guardedAt ? cover.ids : openedThen.flatMap(o => o.laterIds);
+          during = openWhile(clock, built, ids);
+        }
       }
+      if (earlyDeck && !during) return;
       if (during) constructionOnlyOpenings++;
       openings.push({
         tag: "",

@@ -448,7 +448,7 @@ export interface EdgeStation {
   /** Height of the guard found above the walking surface, mm (0 where the drop is within the limit). */
   readonly guardMm: number;
   readonly guardIds: readonly string[];
-  /** A `clear` station where a surface carries on level with the walking one: that surface. */
+  /** Surfaces limiting the drop to within the threshold, including lower landings. */
   readonly standIds?: readonly string[];
 }
 
@@ -482,7 +482,8 @@ export function scanEdgeStations(scene: CodeScene, e: EdgeSpec): EdgeStation[] {
     min: { x: Math.min(e.a.x, e.b.x) - e.bandMm, y: Math.min(e.a.y, e.b.y) - e.bandMm, z: range.minTop - 2 * e.maxGapMm - 25 },
     max: { x: Math.max(e.a.x, e.b.x) + e.bandMm, y: Math.max(e.a.y, e.b.y) + e.bandMm, z: range.maxTop + 3 * e.requiredMm },
   })) {
-    if (e.self.has(solid.id) || e.notYet?.has(solid.id)) continue;
+    // Keep the same station cuts for every stage. Only credit pieces already built.
+    if (e.self.has(solid.id)) continue;
     const path = solid.guardPath ?? [];
     for (const v of path) split(project(v));
     // At a corner an inset rail can turn continuously onto the adjacent edge.
@@ -519,23 +520,28 @@ export function scanEdgeStations(scene: CodeScene, e: EdgeSpec): EdgeStation[] {
     // Walk outward. A surface level with the walking one (a floor that carries on, a stair that
     // starts there) is somewhere to stand, not a drop, and nothing past it can be fallen to.
     let floor = w;
-    let standIds: string[] = [];
+    const standIds = new Set<string>();
     for (const r of reaches) {
       const q = { x: p.x + e.out.x * r, y: p.y + e.out.y * r };
       const spans = spansAt(scene, q.x, q.y, scene.gradeMm - 1, w + 25, (solid) => SURFACE_KINDS.has(solid.kind) && !e.notYet?.has(solid.id));
       const level = spans.filter((sp) => sp.lo <= w + 25 && sp.hi >= w - 25);
       if (level.length > 0) {
-        standIds = [...new Set(level.map((sp) => sp.solid.id))].sort();
+        for (const sp of level) standIds.add(sp.solid.id);
         break;
       }
       let top = scene.gradeMm;
       for (const sp of spans) if (sp.hi < w - 25 && sp.hi > top) top = sp.hi;
+      // A landing below the walking level can still prevent an excessive drop.
+      // Each reach contributes, even if a flush floor ends the walk farther out.
+      if (top > scene.gradeMm && w - top <= e.dropMm + EPS) {
+        for (const sp of spans) if (sp.hi === top) standIds.add(sp.solid.id);
+      }
       floor = Math.min(floor, top);
     }
     const drop = w - floor;
     const station = { s, halfMm: (end - start) / 2, p, z: w, dropMm: drop };
     if (drop <= e.dropMm + EPS) {
-      stations.push({ ...station, state: "clear", guardMm: 0, guardIds: [], ...(standIds.length > 0 ? { standIds } : {}) });
+      stations.push({ ...station, state: "clear", guardMm: 0, guardIds: [], ...(standIds.size ? { standIds: [...standIds].sort() } : {}) });
       continue;
     }
     let best = 0;
@@ -562,6 +568,7 @@ export function scanEdgeStations(scene: CodeScene, e: EdgeSpec): EdgeStation[] {
     for (const bend of returns) {
       if (bend.start ? s > bend.at : s < bend.at) continue;
       const { solid, corner } = bend;
+      if (e.notYet?.has(solid.id)) continue;
       for (const span of spansAt(scene, corner.x, corner.y, w - e.maxGapMm, w + e.requiredMm * 3, item => item.id === solid.id)) {
         if (span.lo <= w + e.maxGapMm && span.hi - w > best) {
           best = span.hi - w;

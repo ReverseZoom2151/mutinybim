@@ -337,4 +337,63 @@ describe("fall hazards: permanent or only during construction", () => {
     // Poured with the floor, the bay is no edge at all.
     expect(read(staged(infill, inStage("frame", "upper", "infill")), { ids: ["upper"] }).summary.constructionOnlyRuns).toBe(0);
   });
+  it("records a later lower landing that reduces the fall below the limit", () => {
+    const model = staged(level("landing-level", 12 - 500 / FT),
+      slab("landing", "landing-level", rect(0, 12, 20, 20), 6),
+      inStage("frame", "upper"), inStage("finish", "landing"));
+    const report = read(model, { ids: ["upper"] });
+    expect(report.edges.find(e => e.edge === 3)).toMatchObject({
+      timing: "construction_only", dropMm: Math.round(12 * FT),
+      openWhile: { until: { id: "finish" }, laterIds: ["landing"] },
+    });
+    expect(read(model, { ids: ["upper"], stages: false }).edges.some(e => e.edge === 3)).toBe(false);
+  });
+
+  it("walks an earlier deck before a matching roof and counts finished drops only once", () => {
+    const model = build([
+      level("L1", 0), level("R", 12), slab("ground", "L1", rect(-10, -10, 40, 30), 6),
+      slab("deck", "R", rect(0, 0, 10, 10), 4),
+      { type: "create_element", elementId: "roof", levelId: "R", kind: "architecture.roof",
+        placement: { kind: "area", outline: rect(0, 0, 10, 10) }, size: { thicknessMm: 200 }, values: { "architecture.roof_form": "flat" } } as Command,
+      wall("guard", "R", [0, 0], [10, 0], 60),
+      stage("frame", 1), stage("guarded", 2), stage("finish", 3),
+      inStage("frame", "deck"), inStage("guarded", "guard"), inStage("finish", "roof"),
+    ]);
+    const r = read(model, { levelIds: ["R"] });
+    expect(r.edges.filter(e => e.timing === "construction_only")).toEqual([expect.objectContaining({
+      surfaceId: "deck", edge: 1, openWhile: expect.objectContaining({ until: { id: "guarded", name: "Stage guarded" }, laterIds: ["guard"] }),
+    })]);
+    const final = read(model, { levelIds: ["R"], stages: false });
+    expect(final.checked).toEqual(["roof"]);
+    expect(r.summary.unguardedMm).toBe(final.summary.unguardedMm);
+  });
+
+  it("ends exposure with the first adequate guard, including a rail later hidden behind a taller wall", () => {
+    const model = staged(stage("cladding", 3), wall("curtain", "L2", [0, 0], [20, 0], 120),
+      inStage("frame", "upper"), inStage("finish", "rail-s"), inStage("cladding", "curtain"));
+    expect(read(model, { ids: ["upper"] }).edges.find(e => e.edge === 1)?.openWhile).toMatchObject({
+      until: { id: "finish" }, laterIds: ["rail-s"],
+    });
+    expect(read(model, { ids: ["upper"], guardHeightMm: 48 * IN }).edges.find(e => e.edge === 1)?.openWhile).toMatchObject({
+      until: { id: "cladding" }, laterIds: ["curtain"],
+    });
+  });
+
+
+  it("stops an opening's exposure at the first complete cover", () => {
+    const model = staged(stage("last", 3), slab("plate", "L2", rect(14, 4, 17, 7), 3),
+      slab("extra", "L2", rect(14, 4, 16, 7), 2),
+      inStage("frame", "upper"), inStage("finish", "plate"), inStage("last", "extra"));
+    expect(read(model, { ids: ["upper"] }).openings[0]?.openWhile).toMatchObject({
+      until: { id: "finish" }, laterIds: ["plate"],
+    });
+  });
+
+  it("splits adjacent guards when they close different lengths in different stages", () => {
+    const model = staged(stage("last", 3),
+      railing("rail-first", "L2", [0, 12], [10, 12], 42), railing("rail-last", "L2", [10, 12], [20, 12], 42),
+      inStage("frame", "upper"), inStage("finish", "rail-first"), inStage("last", "rail-last"));
+    const north = read(model, { ids: ["upper"] }).edges.filter(e => e.edge === 3);
+    expect(north.map(e => [e.lengthMm, e.openWhile?.until.id])).toEqual([[10 * FT, "last"], [10 * FT, "finish"]]);
+  });
 });
