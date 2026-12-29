@@ -135,6 +135,7 @@ routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
+routingPipePlanHeadings = routing:pipe_plan_headings
 routingPlusEveryRun = routing:plus_every_run
 routingProfilePaths = routing:profile_paths
 routingRunFace = routing:run_face
@@ -348,6 +349,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -548,6 +550,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face

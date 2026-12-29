@@ -2,6 +2,7 @@
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
+import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
@@ -154,6 +155,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
 export const SHOWCASE_STUDY_GROUPS = [
   WALL_DEVICE_TRIAL_GROUP,
   PONDING_GROUP,
+  PIPE_PLAN_HEADINGS_GROUP,
   CSV_FILL_GROUP,
   DEFAULT_CROP_GROUP,
   FURNITURE_PLANS_GROUP,
