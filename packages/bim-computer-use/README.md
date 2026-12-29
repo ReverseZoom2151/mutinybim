@@ -77,6 +77,16 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Views (#3505)
+
+`src/views.ts` keeps the views a later input action will quote. It is pure
+bookkeeping and sends nothing. A look gives a view id for one target (a browser
+page or a desktop process), and each target keeps a counter. The driver checks
+the whole request before the view is spent. A refused request leaves the view
+usable. A request that passes raises the counter before any input is sent, and
+requests on one target run one at a time. A target is a ref `<view id>:<n>`.
+A bare number, or a pixel action without a view id, is refused.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode

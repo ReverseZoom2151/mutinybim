@@ -13,6 +13,7 @@ export {
 } from "./guards";
 export { ACTIONS, checkAction, createPolicy, DEFAULT_LIMITS, READ_ONLY_ACTIONS, type ActionName, type Mode, type Policy, type PolicyLimits } from "./policy";
 export { CaptureRegistry, type CaptureFrame, type CaptureId } from "./capture";
+export { parseTargetRef, viewOfRequest, ViewStore, type Checked, type TargetRef, type ViewId, type ViewTicket } from "./views";
 export { redactTraceRecord, redactUrl, scrubSecrets } from "./redact";
 export { createPrivateFolder, sddlIsPrivate } from "./private-folder";
 export { DEFAULT_BUDGET, readBlob, readTrace, sha384, TRACE_FILE, TRACE_VERSION, TraceWriter, traceLine, type TraceBudget, type TraceLine } from "./trace";
