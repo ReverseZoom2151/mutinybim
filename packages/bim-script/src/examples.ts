@@ -172,6 +172,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "room-occupancy-basis", title: "Occupant counts beside the code table's",
     builds: "Draws three rooms on one rooftop unit: an office at the table's count, a classroom where the owner expects more people than the table, and a 5,000 sq ft gym where the owner limits classes to 12 people against the table's 35, each override with its source and justification. Reads both counts, the reason and what still needs approval with building.occupancy, then stores the gym's Ez for heating and the unit's occupant diversity with their reasons and reads the system outdoor air.",
     topics: ["occupancy", "occupant count", "occupant density", "table count", "owner count", "override", "justification", "approval", "IMC 403.3.1.1", "gym", "Ez", "occupant diversity", "outdoor air", "ventilation", "building.occupancy", "building.editSpace", "mechanical.setAirDistribution", "mechanical.setOccupantDiversity", "mechanical.ventilationMultiZone"] },
+  { name: "design-day-chart", title: "Refresh an imported EnergyPlus design day",
+    builds: "Link a synthetic eplusout.csv extract to a placed fan and sequence step. Refresh all 96 quarter hours on the existing M-791 chart with a second import.",
+    topics: ["design day", "thermal.importDesignDay", "thermal.design_day", "EnergyPlus", "eplusout.csv", "sequence", "charts.create"] },
   { name: "annual-comfort-chart", title: "EnergyPlus annual comfort chart",
     builds: "Charts the percentage of the year each room spends above a temperature. A full-year thermal.runEnergyPlus with writeback refreshes the saved results. A design day leaves them alone.",
     topics: ["annual comfort", "annual energy chart", "energyplus graph", "hours above temperature", "thermal.annual_comfort", "thermal.runEnergyPlus", "overheating", "charts.create"] },
@@ -202,6 +205,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "dryer-exhaust-length", title: "Check a clothes dryer exhaust duct's length",
     builds: "Places a dryer and a wall cap, ducts one to the other with two smooth elbows, and checks the developed length against two example bases with mechanical.dryerExhaustLength: one it fits and one it doesn't. Checks it again with nothing said about a transition duct, which can't be verified. The limits and allowances are example inputs.",
     topics: ["clothes dryer", "dryer vent", "dryer exhaust", "duct length", "developed length", "elbow allowance", "transition duct", "laundry", "wall cap", "mechanical.dryerExhaustLength", "M-409"] },
+  { name: "round-duct-flat-patterns", title: "Longitudinal seam flat patterns for rolled round duct",
+    builds: "Saves a shop cut list for a 300 mm inside diameter duct with two full joints and a shorter end piece. Reports the neutral diameter and stock limits, then requests a true-size DXF per mark. Illustrative inputs only.",
+    topics: ["round duct", "rolled", "longitudinal seam", "flat pattern", "DXF", "mechanical.ductCutList", "mechanical.saveDuctCutList", "M-407R"] },
   { name: "duct-flat-patterns", title: "Duct flat patterns for the sheet metal shop: cut list and DXF",
     builds: "Draws a 24x12 supply duct that drops to 16x12, with a tap on it. Lays it flat with mechanical.ductCutList from the shop's own gauge, joint length, seam and connector sizes: a blank for each full joint, the short joint and the sides of the transition, with bend lines, area and weight. Reports the joint with the tap's opening and the tap itself, which it doesn't lay out. Keeps the list with mechanical.saveDuctCutList, puts it on a sheet, and exports a ZIP with a true-size DXF for each mark and the cut list with mechanical.exportDuctBlanks.",
     topics: ["fabrication", "sheet metal", "flat pattern", "unfold", "duct blank", "cut list", "DXF", "plasma", "nesting", "MAJ", "CAMduct", "shop drawing", "LOD 400", "gauge", "weight", "transition", "seam", "Pittsburgh", "TDC", "mechanical.ductCutList", "mechanical.saveDuctCutList", "mechanical.exportDuctBlanks", "M-407"] },
@@ -325,6 +331,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "w-beam-design-workflow", title: "W-beam sizing proposal",
     builds: "Creates one synthetic 20 ft beam, evaluates an explicit property-verified synthetic catalogue with struct.w_beam_design, and stages the selected section through the Structural add-on command for normal host approval. The command rechecks the selected result against the same explicit inputs. Values and evidence are fabricated and are not engineering data.",
     topics: ["structural", "steel", "W shape", "beam sizing", "automatic sizing", "candidate selection", "serviceability", "AISC 360-22", "explicit catalogue", "property verification", "approval", "ctx.calc"] },
+  { name: "code-reference-schedule", title: "Schedule code references on a sheet",
+    builds: "Places a live doc.code_reference schedule of a local rule, then compares its printed citation with documents.codeReferences. Verification is the status of the reference itself.",
+    topics: ["code reference schedule", "code study", "citation", "schedule local rules", "print citations", "doc.code_reference", "documents.schedule", "verification", "section", "code references on sheets"] },
   { name: "element-checks-listed", title: "List a rule's checks on single elements",
     builds: "Draws two beams that stand in no room, adds one local rule on both by id and class, records a synthetic demand to capacity ratio on each, and lists the rule's checks with ctx.decisions.why. The beam over the limit is listed as not met, as it is in the Checklist and the findings.",
     topics: ["local rule", "checklist", "failed check", "beam check", "element rule", "appliesAt", "requirement", "demand capacity ratio", "findings", "why"] },
@@ -1079,6 +1088,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["clearance", "soft clash", "round duct", "round pipe", "oval duct", "12-sided", "facets", "least gap", "clearance range", "may be too close", "checks.clashes", "routes.suggestConduit", "G-465"],
   },
   {
+    name: "raceway-product",
+    title: "Conduit body and manufactured sweep",
+    builds: "Saves a synthetic LL conduit body and a 90 degree sweep for 3/4 inch EMT from dimensioned records. See the body on Showcase E-207.",
+    topics: ["conduit fitting", "conduit body", "manufactured sweep", "raceway", "EMT", "hubs", "E-207"],
+  },
+  {
     name: "clearance-evidence",
     title: "Why a soft clash passed or failed",
     builds: "Draws a 20 x 12 in. supply duct with a 12 in. round return-air duct beside its bottom corner and a rectangular return-air duct beside its other side, each with a real gap of 22 mm, inside the 1 in. clearance. Runs the soft clash check, then checks.clearanceEvidence on each pair: how each body was measured, the clearance, the gap on the solids and the least the real gap can be. The round pair's corners clear 1 in. and its least gap does not; the rectangular pair is exact. Set gap_mm to 30 and both pass.",
@@ -1142,6 +1157,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   { name: "catalog-match", title: "Match wall materials to a product catalog", builds: "A sample wall of board and insulation, matched to a small made-up product list before and after a person picks, then against a newer revision of that list, and a live block of the result on a new sheet.", topics: ["product catalog", "map materials to products", "product number", "catalog revision", "missing product", "live block", "A-1152"] },
   { name: "layer-packages", title: "Count boards for a room's walls", builds: "A small room of framed walls with gypsum board on both faces and a door, the boards and insulation it takes, and the same count as a live block on a new sheet. It then widens the door and counts again.", topics: ["drywall", "gypsum board", "sheet count", "insulation", "tile boxes", "waste", "layers", "board order", "live block", "A-1135"] },
+  { name: "egress-routes", title: "Walk named ways out and measure them", builds: "A small two-story sample with a stair and three doors, two named ways out before and after cabinets are moved, and a live block that lists them on a new sheet.", topics: ["egress route", "exit route", "travel distance", "common path", "way out", "stair", "blocked exit", "live block", "A-1150"] },
   { name: "room-layout", title: "Try furniture in a room before placing it", builds: "A 5 m by 4 m office with a door and a column. Three pieces that don't fit are tried, moved and placed, and a live block on a new sheet lists them.", topics: ["furniture layout", "furniture preview", "furnishing", "collision", "door swing", "live block", "A-1154"] },
   { name: "tile-layout", title: "Lay out floor tile", builds: "A small floor with a shaft and 600 x 300 mm tile laid on it from two starting points, with the whole and cut tiles, thin cuts, tiles and boxes for each, and the better one as a live block on a new sheet.", topics: ["tile layout", "cut tiles", "floor tile", "tile boxes", "waste", "setting out", "live block", "A-1141"] },
   { name: "countertop", title: "Draw a countertop with a sink cutout", builds: "Three base cabinets, a quartz top over them with a sink cutout, a report of the top before and after the sink goes in, and a live block that lists it on a new sheet.", topics: ["countertop", "sink cutout", "casework", "kitchen", "vanity top", "overhang", "live block", "A-1143"] },
@@ -1152,6 +1168,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "submittal-coverage", title: "Check a submittal log against the design: what has a submittal, what doesn't, what is still open", builds: "Two fan coils, a pump and an exhaust fan, and a submittal with two revisions. The read finds the exhaust fan with no submittal, a resent fan coil pending again, a sent-back fan coil the resubmittal dropped, and an item naming a deleted type.", topics: ["submittal", "submittal log", "submittal coverage", "not submitted", "pending review", "resubmittal", "revise and resubmit", "construction admin", "M-154"] },
   { name: "supplier-submittal", title: "Check one supplier submittal's lines against the selected parts and the catalog ratings", builds: "Two air handlers and a pump, a submittal offered for the air handlers, and a small synthetic rating catalog. The read finds one line that matches and meets its need, one whose design condition is outside its tested range, one line for a pump nobody selected, and a cover that names a different variant from the bill.", topics: ["submittal", "supplier", "bill of materials", "catalog variant", "component ratings", "design condition", "tested range", "construction admin", "M-156"] },
   { name: "fire-compartments", title: "Name fire compartments and check their walls", builds: "Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.", topics: ["fire compartment", "fire area", "fire rating", "rated wall", "rated door", "separation", "live block", "A-1156"] },
+  { name: "rated-crossings", title: "List what goes through a fire-rated wall", builds: "A sample 2-hour wall with a pipe in a round hole and a duct with no hole, a report of both before and after a firestop note is typed, and a live block that lists them on a new sheet.", topics: ["firestop", "rated penetration", "through penetration", "fire wall", "pipe through wall", "duct through wall", "live block", "A-1147"] },
   { name: "sun-hours", title: "Count the direct sun on a terrace before and after a wall goes up", builds: "A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.", topics: ["sun hours", "shadow study", "shade", "solar access", "terrace", "live block", "A-1158"] },
   {
     name: "layer-takeoff",
@@ -1603,6 +1620,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical.setBranchWire", "voltage drop", "equipment ground", "EGC", "branch circuit", "panel schedule", "NEC 250.122(B)"],
   },
   {
+    name: "wireway-fill",
+    title: "Check metal wireway fill and splice space",
+    builds: "Screen a wire trough and a narrower sheet metal auxiliary gutter under NEC 2020. Report the fill percentages, minimum area and current-carrying conductor review flag without changing the model.",
+    topics: ["wireway fill", "wire trough", "metal auxiliary gutter", "NEC 376", "NEC 366", "electrical.wirewayFill"],
+  },
+  {
     name: "box-fill",
     title: "Check wires and devices against a box's volume",
     builds: "Checks three electrical boxes under NEC 2023 314.16: a receptacle and a switch that each count by their own wire size, a junction box that is over its limit, and one that can't be verified because its clamps and terminal blocks weren't stated. Volumes and wires are example inputs. Makes no edits.",
@@ -1712,6 +1735,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["site photometrics", "exterior lighting", "property line spill", "missing samples"],
   },
   {
+    name: "office-receptacles",
+    title: "Office building receptacle minimum",
+    builds: "Compares 1,000 ft² with four and eight ordinary duplex yokes. The NEC 2020 screening values are 1,000 and 1,440 VA before demand.",
+    topics: ["office receptacles", "duplex yokes", "receptacle load", "NEC 220.14(K)"],
+  },
+  {
     name: "school-lighting",
     title: "School lighting minimum",
     builds: "Checks a school or university general lighting minimum from 1,000 ft² using NEC 2020 Table 220.12. Reports 3,000 VA including continuous loading, separately from panel demand.",
@@ -1815,10 +1844,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "campus-ifc",
-    title: "IFC of chosen slabs and run segments",
-    builds: "Checks the two Showcase G-926 samples, one slab and one run segment per campus building. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.",
+    title: "IFC of chosen slabs, walls, parts, run segments and fittings",
+    builds: "Checks the three Showcase G-926 samples: one slab and one run segment per campus building, and a studio wall with its window, a worktable and a duct elbow. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.",
     fixture: "showcase",
-    topics: ["campus", "selected IFC", "scoped IFC", "ifc subset", "export chosen elements", "data hall", "slab", "run segment", "cable tray", "documents.exportModel", "G-926"],
+    topics: ["campus", "selected IFC", "scoped IFC", "ifc subset", "export chosen elements", "data hall", "slab", "run segment", "cable tray", "wall", "window", "part", "fitting", "elbow", "documents.exportModel", "G-926"],
   },
   {
     name: "finish-schedule-join",
@@ -1993,6 +2022,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Structural details under graphic styles",
     builds: "A pad footing, a wall on a strip footing and a slab on grade drawn as native regions and lines that name stored graphic styles: cast-in-place concrete (opaque white under a heavy cut outline), earth (a hatch), a grade line and a centerline. Each element keeps its own outline; an item's own weight overrides the style. Placed on sheet S-501.",
     topics: ["graphic style", "drafting.graphicStyle", "style", "structural details", "cast-in-place concrete", "opaque white", "cut outline", "poche", "footing detail", "wall footing", "slab on grade", "hatch", "stem wall"],
+  },
+  {
+    name: "structural-graphics-profile",
+    title: "A structural detail on the graphics profile",
+    builds: "A pad footing with a pedestal and bars, drawn from native regions and paths whose graphic styles name line roles (cut outline, reinforcement, finished grade), with a dimension and notes, on a detail view that selects the structural graphics profile struct.usgs-1: bars 0.50, cut outlines 0.35, leaders and dimensions 0.13, hatch 0.09 mm on paper. Placed on sheet S-590. Widths only; the values drawn are illustrations, not a design.",
+    topics: ["graphics profile", "drafting.graphicsProfile", "line weight", "line role", "USGS", "structural details", "reinforcement", "footing detail"],
   },
   {
     name: "precast-connection-details",
@@ -3003,6 +3038,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["tag style", "structural tag", "beam tag", "beam size", "camber", "conditional field", "optional field", "documents.tagStyle", "documents.tagStylePresets", "documents.assignTagStyle", "struct.section", "struct.camber", "preset", "structure"],
   },
   {
+    name: "metal-deck-canopy",
+    title: "Metal deck canopy, loads to footings",
+    builds: "A bare steel deck canopy as its own element, on three beams, two girders, four columns and four footings. The deck's weight, superimposed dead and roof live load go down that path, and it is checked against an allowable load and span entered with their source. Wind uplift and diaphragm shear are not checked.",
+    topics: ["metal deck", "steel deck", "canopy", "roof deck", "load path", "deck check", "building.metalDeck", "structural.metalDeckChecks", "structure"],
+  },
+  {
     name: "structural-annotation",
     title: "Structural keys: reactions, studs, moment ends, reference TOS",
     builds: "Two steel beams and a column on a framing plan with a reference top of steel. G-1 prints W18X35 (24) C=3/4\" with reactions 15 and 12.5 at its two ends, a [65 KSI] grade note and a moment triangle at both ends; G-2 sits 6 in. below the reference, prints [-6\"], has stored camber 0 (nothing printed) and a moment triangle at its end only. The column prints its section over its base plate and grade. A roof deck is named 1.5B 22 GA and runs left to right. Everything printed was entered; nothing is calculated.",
@@ -3664,6 +3705,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
+  },
+  {
+    name: "pdf-markup",
+    title: "Review a PDF cut sheet beside the element it describes",
+    builds: "Pin a region of an exact PDF to a door, revise the review note and read back the markup on this branch. Uses a synthetic drawing from the example fixtures.",
+    topics: ["PDF annotation", "cut sheet", "cutsheet", "PDF redline", "page region", "element review", "question"],
   },
   {
     name: "record-evidence",

@@ -156,7 +156,7 @@ export function showcaseIfcClassificationImportSheet(model: ModelState, leftOut:
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-952", name: "CLASSIFICATION CODES FROM IFC", discipline: "general", group: "General", sortOrder: 952, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-952", name: "IFC CLASSIFICATION CODES", discipline: "general", group: "General", sortOrder: 952, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g952-ifc-classification-import", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
