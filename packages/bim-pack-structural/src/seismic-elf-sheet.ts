@@ -1,7 +1,7 @@
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { CalcRangeError, roundTo, type Sourced } from "./calc-inputs";
 import { printableCalcText } from "./calc-words";
-import { ASCE7_22_ELF_EQ as EQ, SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_INPUTS_NOTE, SEISMIC_BASE_SHEAR_METHOD_NOTE, runSeismicBaseShear, seismicBaseShearInputSchema } from "./seismic-elf";
+import { ASCE7_22_ELF_EQ as EQ, SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_INPUTS_NOTE, SEISMIC_BASE_SHEAR_METHOD_NOTE, printedSeismicCoefficient, runSeismicBaseShear, seismicBaseShearInputSchema } from "./seismic-elf";
 
 /**
  * `struct.asce7_seismic_base_shear` as a live calculation block on a sheet
@@ -10,8 +10,8 @@ import { ASCE7_22_ELF_EQ as EQ, SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_I
  * (`sds_g` and `sds_g_source`, `r` and `r_source`, and so on). A value without
  * its source is refused, as the calc refuses it. The block prints the period
  * (Ta, and Cu·Ta when a computed period is given), each limit on Cs and which
- * one set it, then V = Cs·W as a worked step. Cs goes into that step at the
- * six places it is printed to, so the printed Cs × W is the printed V.
+ * one set it, then V = Cs·W as a worked step. Display precision is chosen
+ * separately so the full coefficient goes into the calculation.
  */
 
 export const SEISMIC_BASE_SHEAR_SHEET_ID = SEISMIC_BASE_SHEAR_CALC_ID;
@@ -58,13 +58,11 @@ export function seismicBaseShearSheetSpec(request: CalcSheetBuildRequest): CalcS
     throw error;
   }
   const mark = request.options?.mark;
-  const typed = (key: string, label: string, unit: string, value: number, basis: string): CalcSheetInput => ({ key, label: text(label), unit, bind: { from: "typed", value }, basis: text(basis) });
-  // The standard block rounds its Value column to three places. Retain the
-  // given precision next to the source, especially just below the S1 cutoff.
+  const typed = (key: string, label: string, unit: string, value: number, basis: string, maximumFractionDigits = 20): CalcSheetInput => ({ key, label: text(label), unit, bind: { from: "typed", value }, basis: text(basis), maximumFractionDigits });
+  // Keep the given precision next to the source, especially just below the S1 cutoff.
   const given = (key: string, label: string, unit: string, { value, source }: Sourced) =>
     typed(key, label, unit, value, roundTo(value, 3) === value ? source : `Given ${value} (${source})`);
-  // Periods are printed to six places in the "How" text so each line can be
-  // reworked from the one above it; the Value column keeps three.
+  // Match the period precision in the Value and How columns.
   const ta6 = roundTo(r.taS, 6);
   const taWords = `Eq. ${EQ.ta}: Ct x hn^x = ${i.ct.value} x ${i.hn_ft}^${i.x.value} = ${ta6} s`;
   const capWords = i.cu ? `Cu x Ta = ${i.cu.value} x ${ta6} = ${roundTo(i.cu.value * r.taS, 6)} s (12.8.2)` : "";
@@ -74,10 +72,7 @@ export function seismicBaseShearSheetSpec(request: CalcSheetBuildRequest): CalcS
       : r.periodBasis === "capped"
         ? `Computed ${i.t_computed_s} s is above Cu x Ta, so T = Cu x Ta = ${roundTo(r.tS, 6)} s`
         : `Computed ${i.t_computed_s} s, not above Cu x Ta, so T = ${roundTo(r.tS, 6)} s`;
-  // The block prints its Value column to three places, too coarse for Cs.
-  // V is worked from Cs at six places, and the "How" text prints those six
-  // places, so Cs x W on the sheet reproduces V by hand.
-  const cs6 = roundTo(r.cs, 6);
+  const printedCs = printedSeismicCoefficient(r, i.w_kip);
   const inputs: CalcSheetInput[] = [
     given("sds", "SDS (g)", "1", i.sds_g),
     given("sd1", "SD1 (g)", "1", i.sd1_g),
@@ -88,15 +83,15 @@ export function seismicBaseShearSheetSpec(request: CalcSheetBuildRequest): CalcS
     typed("hn", "Structural height hn", "ft", i.hn_ft, "Typed on the block"),
     given("ct", "Period coefficient Ct", "1", i.ct),
     given("x", "Period exponent x", "1", i.x),
-    typed("ta", "Approximate period Ta", "s", roundTo(r.taS, 4), taWords),
+    typed("ta", "Approximate period Ta", "s", r.taS, taWords, 6),
     ...(i.t_computed_s !== undefined ? [typed("t_computed", "Computed period", "s", i.t_computed_s, "Typed on the block (from analysis)")] : []),
-    ...(i.cu ? [given("cu", "Period limit coefficient Cu", "1", i.cu), typed("cu_ta", "Period limit Cu x Ta", "s", roundTo(i.cu.value * r.taS, 4), capWords)] : []),
-    typed("t", "Period used T", "s", roundTo(r.tS, 4), periodBasis),
-    typed("cs", "Seismic response coefficient Cs", "1", cs6, `Method 2, Eq. ${EQ[r.governs]} sets it: Cs = ${cs6}`),
+    ...(i.cu ? [given("cu", "Period limit coefficient Cu", "1", i.cu), typed("cu_ta", "Period limit Cu x Ta", "s", i.cu.value * r.taS, capWords, 6)] : []),
+    typed("t", "Period used T", "s", r.tS, periodBasis, 6),
+    typed("cs", "Seismic response coefficient Cs", "1", r.cs, `Method 2, Eq. ${EQ[r.governs]} sets it: Cs = ${printedCs.text}`, printedCs.digits),
     typed("w", "Effective seismic weight W", "kip", i.w_kip, "Typed on the block"),
   ];
   const s1Words = typeof r.csMinS1 === "number" ? fmt(r.csMinS1, 6) : r.csMinS1 === "not_applicable" ? "not applicable (S1 below 0.6g)" : "not checked: S1 not given";
-  const limitRow = (limit: typeof r.governs, what: string, value: string) => [`Eq. ${EQ[limit]}`, what, value, r.governs === limit ? "SETS Cs" : ""];
+  const limitRow = (limit: typeof r.governs, what: string, value: string) => [`Eq. ${EQ[limit]}`, what, r.governs === limit ? printedCs.text : value, r.governs === limit ? "SETS Cs" : ""];
   return {
     template: SEISMIC_BASE_SHEAR_SHEET_ID,
     title: text(`Seismic base shear, equivalent lateral force${typeof mark === "string" && mark.trim() ? ` — ${mark.trim()}` : ""}`),

@@ -27,7 +27,7 @@ describe("S-701 seismic base shear", () => {
 
   it("prints the same base shear as ctx.calc on the block's inputs, with the limit that sets Cs and each source", () => {
     // Hand check: Ta = 0.028 x 100^0.8 = 0.028 x 39.811 = 1.1147 s. Cs = SDS/(R/Ie) = 0.125; upper limit
-    // SD1/(T R/Ie) = 0.6/(1.1147 x 8) = 0.067283 governs (above the 0.044 minimum). V = 0.067283 x 6,000 = 403.70 kip.
+    // SD1/(T R/Ie) = 0.6/(1.1147 x 8) = 0.0672827 governs (above the 0.044 minimum). V = 0.0672827 x 6,000 = 403.70 kip.
     const o = SEISMIC_OPTIONS;
     const given = (value: number, source: string) => ({ value, source });
     const run = builtinCalcRegistry().run({
@@ -39,9 +39,9 @@ describe("S-701 seismic base shear", () => {
     expect(run.run.values.find((v) => v.key === "cs_governs")?.value).toBe("Eq. 12.8-4");
 
     const text = renderFieldBlock(model, blockOf(model)).text;
-    // The block works V = Cs x W from the Cs it prints at six places: 0.067283 x 6,000 = 403.698 kip,
+    // The printed operands give 0.0672827 x 6,000 = 403.6962 kip (403.696 on the sheet),
     // which agrees with the calc's 403.70 kip to its 2 places.
-    expect(text).toContain("403.698");
+    expect(text).toContain("403.696");
     expect(text).toContain("SETS Cs");
     expect(text).toContain("Eq. 12.8-4");
     expect(text).toContain("ASCE 7-22 Table 12.2-1, steel special moment frame (example value)");
@@ -56,16 +56,17 @@ describe("S-701 seismic base shear", () => {
       if (!r) throw new Error(`no ${label} row`);
       return r;
     };
-    // Cs is printed at six places in its row and V is worked from exactly that Cs.
+    // The Value and How columns both show enough of Cs to check V.
     const cs = Number(/Cs = ([0-9.]+)$/.exec(row("Seismic response coefficient Cs")[3] ?? "")?.[1]);
     const w = Number((row("Effective seismic weight W")[1] ?? "").replace(/,/g, ""));
     const v = Number((row("V = Cs x W")[1] ?? "").replace(/,/g, ""));
-    expect(cs).toBe(0.067283);
+    expect(cs).toBe(0.0672827);
+    expect(Number(row("Seismic response coefficient Cs")[1])).toBe(cs);
     expect(w).toBe(6000);
     expect(Math.abs(cs * w - v)).toBeLessThan(0.0005);
     // Ta is printed with its equation, and the Cs row says which Method 2 equation set it.
     expect(row("Approximate period Ta")[3]).toBe("Eq. 12.8-8: Ct x hn^x = 0.028 x 100^0.8 = 1.1147 s");
-    expect(row("Seismic response coefficient Cs")[3]).toBe("Method 2, Eq. 12.8-4 sets it: Cs = 0.067283");
+    expect(row("Seismic response coefficient Cs")[3]).toBe("Method 2, Eq. 12.8-4 sets it: Cs = 0.0672827");
     const text = lines.map((l) => l.join(" | ")).join("\n");
     expect(text).toContain("Method 2 of ASCE 7-22 12.8.1.1");
     expect(text).not.toContain("Ss limit");

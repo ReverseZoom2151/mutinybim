@@ -2940,7 +2940,7 @@ export default defineScript({
     const block = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && field<string>(e, "shape") === "field_block");
     expect(field<{ calc?: { template: string; options: Record<string, unknown> } }>(block, "block")?.calc).toMatchObject({ template: "struct.asce7_seismic_base_shear", options: { r: 8, r_source: "ASCE 7-22 Table 12.2-1, steel special moment frame (example value)", hn_ft: 100 } });
     const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("403.698");
+    expect(svg).toContain("403.696");
     expect(svg).toContain("SETS CS");
   }, 120_000);
 

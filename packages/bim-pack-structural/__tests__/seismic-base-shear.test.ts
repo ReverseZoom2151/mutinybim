@@ -8,6 +8,7 @@
  * missing source or input is refused, and a missing optional input leaves its
  * value null ("not checked"), never zero.
  */
+import { evaluateCalcSheet, renderCalcSheet } from "@permitzip/bim-kernel/calc-sheets";
 import { PackSet, installedFirstPartyPacks, runPackCalc } from "@permitzip/bim-pack";
 import { ASCE7_22_ELF_EQ, SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_INPUTS_NOTE, SEISMIC_BASE_SHEAR_METHOD_NOTE, SEISMIC_BASE_SHEAR_REFERENCES, seismicBaseShearSheetSpec } from "../src";
 
@@ -134,9 +135,9 @@ describe("the live block", () => {
     expect(spec.title).toBe("Seismic base shear, equivalent lateral force — Test frame");
     const input = (key: string) => spec.inputs.find((i) => i.key === key);
     // Same hand case as above: T = 1.0637 s, Cs = 0.070511 (Eq. 12.8-4), V = 141.02 kip.
-    expect(input("t")?.bind).toEqual({ from: "typed", value: 1.0637 });
-    expect(input("cs")?.basis).toBe("Method 2, Eq. 12.8-4 sets it: Cs = 0.070511");
-    expect(input("cs")?.bind).toEqual({ from: "typed", value: 0.070511 });
+    expect(input("t")?.bind).toEqual({ from: "typed", value: 0.02 * 200 ** 0.75 });
+    expect(input("cs")?.basis).toBe("Method 2, Eq. 12.8-4 sets it: Cs = 0.0705113");
+    expect(input("cs")?.bind).toEqual({ from: "typed", value: 0.6 / (0.02 * 200 ** 0.75 * 8) });
     expect(input("r")?.basis).toBe("ASCE 7-22 Table 12.2-1 (example)");
     expect(spec.steps).toEqual([{ key: "base_shear", label: "V = Cs x W", formula: "{cs} * {w}", unit: "kip" }]);
     expect(spec.result.key).toBe("base_shear");
@@ -222,33 +223,41 @@ describe("the review on #3684", () => {
     expect(sheetText).toContain("Eq. 12.8-8");
   });
 
-  it("works V on the sheet from the Cs it prints, so the printed Cs x W is the printed V", () => {
-    // 200 ft: Cs = 0.6/(1.063659 x 8) = 0.0705110 (Eq. 12.8-4). 200 ft with S1 0.75g and SD1 0.2g: Cs = 0.046875 (Eq. 12.8-7).
-    // The S-701 case (W = 6,000 kip) is checked on the rendered block in the Showcase test.
-    for (const options of [OPTIONS, { ...OPTIONS, sd1_g: 0.2, s1_g: 0.75 }, { ...OPTIONS, hn_ft: 100, ct: 0.028, x: 0.8, w_kip: 6000 }]) {
+  it("prints enough of Cs to reproduce V while using the full coefficient for the calculation", () => {
+    const site = { ...OPTIONS, hn_ft: 100, ct: 0.028, x: 0.8 };
+    // At 20,000 kip a six-place operand gives 1,345.660 instead of 1,345.653.
+    for (const options of [OPTIONS, { ...OPTIONS, sd1_g: 0.2, s1_g: 0.75 }, { ...site, w_kip: 6000 }, { ...site, w_kip: 20000 }, { ...site, w_kip: 99999999.1234 }]) {
       const spec = sheet(options);
-      const printed = /Cs = ([0-9.]+)$/.exec(spec.inputs.find((i) => i.key === "cs")?.basis ?? "")?.[1];
-      expect(printed).toBeDefined();
-      // The step multiplies exactly the Cs that is printed, at six places.
-      expect(typedValue(spec, "cs")).toBe(Number(printed));
-      expect(spec.steps[0]?.formula).toBe("{cs} * {w}");
+      const ev = evaluateCalcSheet({ elements: {} }, spec, { tables: { table: () => null }, limits: {} });
+      if ("refused" in ev) throw new Error(ev.refused);
+      const cs = options.s1_g >= 0.6 ? 0.046875 : 0.6 / (options.ct * options.hn_ft ** options.x * 8);
+      expect(ev.values.cs).toBe(cs);
+      // The sheet evaluator keeps 12 significant digits on formula results.
+      expect(ev.values.base_shear).toBe(Number((cs * options.w_kip).toPrecision(12)));
+      const lines = renderCalcSheet(spec, ev).text.split("\n").map((line) => line.split(" | "));
+      const row = lines.find(([label]) => label === "Seismic response coefficient Cs");
+      const printed = (label: string) => Number(lines.find(([key]) => key === label)?.[1]?.replace(/,/g, ""));
+      const printedCs = printed("Seismic response coefficient Cs");
+      expect(row?.[3]).toContain(`Cs = ${printedCs}`);
+      expect(lines.find((line) => line[3] === "SETS Cs")?.[2]).toBe(String(printedCs));
+      expect(Math.abs(printedCs * printed("Effective seismic weight W") - printed("V = Cs x W"))).toBeLessThan(0.0005);
     }
   });
 
   it("prints Ta and Cu x Ta when a computed period is capped, and Ta always", () => {
     // Ta = 0.02 x 200^0.75 = 1.063659 s; Cu x Ta = 1.4 x 1.063659 = 1.489123 s < the computed 3 s, so T = 1.489123 s.
     const capped = sheet({ ...OPTIONS, t_computed_s: 3, cu: 1.4, cu_source: "Cu source" });
-    expect(typedValue(capped, "ta")).toBe(1.0637);
+    expect(typedValue(capped, "ta")).toBe(0.02 * 200 ** 0.75);
     expect(capped.inputs.find((i) => i.key === "ta")?.basis).toBe("Eq. 12.8-8: Ct x hn^x = 0.02 x 200^0.75 = 1.063659 s");
     expect(typedValue(capped, "t_computed")).toBe(3);
-    expect(typedValue(capped, "cu_ta")).toBe(1.4891);
+    expect(typedValue(capped, "cu_ta")).toBe(1.4 * typedValue(capped, "ta"));
     expect(capped.inputs.find((i) => i.key === "cu_ta")?.basis).toBe("Cu x Ta = 1.4 x 1.063659 = 1.489123 s (12.8.2)");
-    expect(typedValue(capped, "t")).toBe(1.4891);
+    expect(typedValue(capped, "t")).toBe(typedValue(capped, "cu_ta"));
     const keys = capped.inputs.map((i) => i.key);
     expect(keys.indexOf("ta")).toBeLessThan(keys.indexOf("cu_ta"));
     expect(keys.indexOf("cu_ta")).toBeLessThan(keys.indexOf("t"));
     const plain = sheet(OPTIONS);
-    expect(typedValue(plain, "ta")).toBe(1.0637);
+    expect(typedValue(plain, "ta")).toBe(0.02 * 200 ** 0.75);
     expect(plain.inputs.some((i) => i.key === "cu_ta")).toBe(false);
   });
 
