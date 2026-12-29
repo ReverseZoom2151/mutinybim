@@ -3425,7 +3425,10 @@ describe("createShowcaseDemoModel", () => {
           "BOQ!A23:F23", "possible_subtotal", "equals BOQ!A21:F21 + BOQ!A22:F22", "BOQ!F16", "subtotal_mismatch", "material difference",
           // The same estimate reconciled with the budget, with checkReport: standings beside the findings on each line's rows.
           "RECONCILED WITH BUDGET-03 REV R2, WITH CHECKREPORT", "03 Concrete / slab-on-grade", "missing budget",
-          "Result: budget arithmetic clean; estimate arithmetic 5 findings."]) expect(plainSvg).toContain(drawingCaps(text));
+          "Result: budget arithmetic clean; estimate arithmetic 5 findings.",
+          // A change order quote checked against the owner's own priceDelta pricing of the same lines.
+          "CHANGE ORDER PCO-001-QUOTE REV A", "26 Electrical / busway", "Quote!A7:F7", "23 HVAC / chw-piping",
+          "Result: owner pricing clean, its credit a marked deduction; quote 2 findings.", "(CHW header piping) (no rate)"]) expect(plainSvg).toContain(drawingCaps(text));
         expect(plainSvg).not.toMatch(/\$\d/);
       }
       if (sh.number === "G-902") {

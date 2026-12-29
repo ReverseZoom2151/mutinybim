@@ -550,6 +550,14 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.fromPricedDelta",
+    summary: "Turn the change order lines cost.priceDelta priced into a digest-pinned PinnedCostReport (kind approved_budget or detail_estimate, as you say) for cost.checkReport and cost.reconcile. Each row keeps its quantity in the rate's unit, the unit and the unit rate, so the arithmetic check sees quantity × rate; a credit (negative change) is marked deduction: true. Lines with no amount (noRate, unchanged, existing) are left out of the report and named in notPriced with the reason, never priced at $0, so a reconciliation shows them as missing. lineMap keys a priced line's label to { category, line } so it lines up with a contractor's quote. Prices stay in the script; nothing is stored in the model.",
+    signature: "fromPricedDelta(priced: PricedDelta, input: PricedDeltaReportInput): PricedDeltaReport",
+    topics: ["cost", "change order", "quote", "priceDelta", "quantity delta", "reconcile", "checkReport", "arithmetic", "deduction", "credit", "5d", "G-906"],
+    searchPhrases: ["check a change order quote", "reconcile a change order with our own pricing", "change order arithmetic"],
+    example: kitExampleSource("change-order-quote-check"),
+  },
+  {
     name: "cost.proForma",
     summary: "A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary. Pass groups: [groupId] to read only one massing or site instead of the whole model. The rents, costs, cap rate and land are the script's own and are never written to the model. Needs reads: { all: true }.",
     signature: "proForma(ctx: ScriptContext, input: ProFormaInput): ProFormaReport",
@@ -597,7 +605,7 @@ export default defineScript({
   },
   {
     name: "cost.priceDelta",
-    summary: "Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: \"demolition\" for something to take out: it takes the book's rates marked work: \"demolition\", or is named in noRate, and never the new-work rate. A line marked work: \"existing\" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.",
+    summary: "Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: \"demolition\" for something to take out: it takes the book's rates marked work: \"demolition\", or is named in noRate, and never the new-work rate. A line marked work: \"existing\" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match. To check a contractor's quote for the same lines, pass the result to cost.fromPricedDelta and cost.reconcile with checkReport.",
     signature: "priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta",
     topics: ["cost", "change order", "delta", "quantity delta", "price book", "no price", "5d", "classification", "size", "demolition", "demolition rate", "renovation"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -996,7 +1004,7 @@ export default defineScript({
   },
   {
     name: "cost.checkReport",
-    summary: "Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile.",
+    summary: "Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile. For change order lines cost.priceDelta priced, use cost.fromPricedDelta first.",
     signature: "checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck",
     topics: ["estimate", "budget", "bill of quantities", "BOQ", "arithmetic", "quantity times rate", "subtotal", "deduction", "negative line", "check estimate", "G-906"],
     example: kitExampleSource("estimate-arithmetic"),

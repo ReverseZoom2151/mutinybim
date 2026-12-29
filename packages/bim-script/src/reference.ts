@@ -17455,6 +17455,21 @@ export interface PricedDelta {
   readonly unchanged: readonly { readonly work?: "demolition"; readonly group: string; readonly label: string; readonly ratedBy: readonly string[] }[];
   readonly total: Money; readonly coverage: PricingCoverage;
 }
+export interface PricedDeltaReportInput {
+  readonly id: string; readonly revision: string;
+  /** Which side of a reconciliation this pricing is. */
+  readonly kind: "approved_budget" | "detail_estimate";
+  readonly scope: { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string };
+  /** Optional map from a priced line's label to { category, line }, to key the lines as the report they are compared with. */
+  readonly lineMap?: Readonly<Record<string, { readonly category: string; readonly line: string }>>;
+}
+/** A change order line with no row in the report, by why: no rate in the book, rated only by a measure that didn't change, or existing work. */
+export interface PricedDeltaLineLeftOut {
+  readonly reason: "no_rate" | "unchanged" | "existing"; readonly work?: "demolition"; readonly group: string; readonly label: string;
+}
+export interface PricedDeltaReport extends PinnedCostReport {
+  readonly notPriced: readonly PricedDeltaLineLeftOut[];
+}
 export interface PricedTakeoffReportInput {
   readonly id: string; readonly revision: string;
   readonly scope: { readonly projectId: string; readonly scopeId: string; readonly basis: string; readonly currency: string };

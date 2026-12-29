@@ -2771,6 +2771,24 @@ export default defineScript({
     } }]);
   }, 120_000);
 
+  it("change-order-quote-check checks a quote's arithmetic beside the owner's own pricing of the same lines without applying anything", async () => {
+    const result = await run("change-order-quote-check");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Change order quote, checked", value: {
+      lines: [
+        { line: "23 HVAC / chw-piping", status: "missing_budget", findings: [] },
+        { line: "23 HVAC / crah-units", status: "match", findings: [] },
+        { line: "26 Electrical / busway", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "26 Electrical / cable-tray-credit", status: "match", findings: ["negative_not_deduction"] },
+      ],
+      ownerArithmetic: "clean",
+      ownerNotPriced: ["+140 ft of 23 21 13 (CHW header piping) (no_rate)"],
+      quoteArithmetic: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 0, subtotal_mismatch: 0 },
+    } }]);
+  }, 120_000);
+
   it("design-option-brief measures existing Showcase outlines without editing", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["design-option-brief"]!, {
       repoRoot: REPO_ROOT, start: freshShowcase("design-option-brief"),

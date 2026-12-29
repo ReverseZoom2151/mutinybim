@@ -1243,6 +1243,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["estimate", "budget", "reconcile", "checkReport", "arithmetic", "subtotal", "deduction", "cost", "G-906"],
   },
   {
+    name: "change-order-quote-check",
+    title: "Check a change order quote against your own pricing",
+    builds: "Prices a change order's shared quantity lines with the owner's own book (cost.priceDelta), turns them into a report with cost.fromPricedDelta, and reconciles it with the contractor's quote with checkReport on: each line's standing beside the quote's own arithmetic (a transposed quantity × rate, a credit not marked as a deduction), and the lines the owner's book can't price, named. Reports only.",
+    topics: ["change order", "quote", "priceDelta", "fromPricedDelta", "reconcile", "checkReport", "arithmetic", "deduction", "credit", "cost", "G-906"],
+  },
+  {
     name: "power-variant-paths",
     title: "Power variant paths",
     builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",
