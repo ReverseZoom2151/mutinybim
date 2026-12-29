@@ -64,7 +64,11 @@ executable if it is not in the usual place.
 - **Fail closed (#3498).** Reads are `known`, `absent` or `unknown`. The policy
   allows a look only on a `known` allowed origin, read in an isolated world and
   matched with the frame URL. A check that says something is absent passes only
-  on a complete look.
+  on a complete look. A target counts as outside every approval control only
+  when the walk from it to the document root read every step and reached the
+  root; an unreadable step, a gone target or a cut walk refuses with
+  `evidence_unknown`, and a marker anywhere on the walk refuses with
+  `approval_control` (`src/marker-evidence.ts`).
 - **Traces (#3503).** Only verified screenshots are kept as blobs, once per
   digest. Accessibility trees stay in memory. Reports omit console and page
   error text. The runner requires a private folder outside source trees and

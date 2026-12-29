@@ -7,6 +7,7 @@ export const REFUSAL_CODES = [
   "mode_forbids_action",
   "unknown_action",
   "evidence_unknown",
+  "approval_control",
   "host_not_allowed",
   "host_not_loopback",
   "scheme_not_allowed",
