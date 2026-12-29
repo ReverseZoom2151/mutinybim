@@ -130,6 +130,7 @@ Built in.
 | `wall-top-slab-clearance` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall top differs from its intended slab height |
 | `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
+| `wall-recess-fit` | warning | 1 | `default`, `coordination`, `issue` | none | A wall recess that isn't cut, is cut off, or is in the way of an opening or another wall |
 | `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue`, `constructability` | none | A ceiling comes out through a roof, or lies above it |
 | `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
@@ -201,7 +202,7 @@ Built in.
 | `no-host` | warning | 4 | `default`, `coordination`, `issue`, `constructability` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |
 | `slab-opening-invalid` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A slab opening outside the slab, duplicated, overlapping another or crossing itself |
 | `lighting-control-plan-symbol` | warning | 1 | `default`, `coordination`, `issue` | none | A lighting control with no plan symbol at any detail level |
-| `electrical-plan-symbol-review` | warning | 1 | `default`, `coordination`, `issue` | none | A boxed disconnect label or a fixture drawn over a downlight |
+| `electrical-plan-symbol-review` | warning | 2 | `default`, `coordination`, `issue` | none | A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight |
 | `client-layout-drift` | warning | 1 | `default`, `coordination`, `issue` | none | Room layout differs from the client review or cannot be verified |
 
 ## process
