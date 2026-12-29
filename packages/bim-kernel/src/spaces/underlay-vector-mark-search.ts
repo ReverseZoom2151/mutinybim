@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ModelState } from "../types";
+import { OutlineGrid } from "../outline-grid";
+import type { ModelState, Vec2 } from "../types";
+import { segmentsProperlyCross } from "./space-geometry";
 import type { UnderlayVectorData } from "./types";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
 import { readVectorMarkChain, reviewVectorMarks, type VectorMarkFit, type VectorMarkTransform } from "./underlay-vector-marks";
@@ -84,8 +86,15 @@ function regionProblem(r: VectorMarkRegion | undefined): string | null {
   return null;
 }
 
+interface PageLine {
+  readonly index: number;
+  readonly outline: readonly [Vec2, Vec2];
+}
+
 /** Runs of segments on one layer that share endpoints, by exact stored coordinates. */
-function runsOnLayer(vectors: UnderlayVectorData, layer: number): number[][] {
+function runsOnLayer(vectors: UnderlayVectorData, layer: number) {
+  // Index the entire layer, including linework that extends beyond the requested region.
+  const grid = new OutlineGrid<PageLine>(32, () => false);
   const parent = new Map<number, number>();
   const find = (i: number): number => {
     let r = i;
@@ -104,59 +113,54 @@ function runsOnLayer(vectors: UnderlayVectorData, layer: number): number[][] {
       else parent.set(find(i), find(other));
     }
   });
-  const groups = new Map<number, number[]>();
+  const groups = new Map<number, PageLine[]>();
+  // Parent keys retain page order, so each run's segment indices are already ascending.
   for (const i of parent.keys()) {
+    const seg = vectors.segments[i];
+    if (!seg) continue;
+    const line: PageLine = { index: i, outline: [{ x: seg[0], y: seg[1] }, { x: seg[2], y: seg[3] }] };
+    grid.add(line);
     const r = find(i);
     const g = groups.get(r);
-    if (g) g.push(i); else groups.set(r, [i]);
+    if (g) g.push(line); else groups.set(r, [line]);
   }
-  return [...groups.values()].map((g) => g.sort((a, b) => a - b));
+  return { runs: groups.values(), grid };
 }
 
 /** How close, in page points, an endpoint must sit to a segment to touch it part way along. */
 const TOUCH_PT = 1e-3;
 
-/** Does point (px, py) lie on segment s strictly between its ends? */
-function onInterior(px: number, py: number, s: readonly number[]): boolean {
-  const [x1, y1, x2, y2] = s as [number, number, number, number];
-  const dx = x2 - x1, dy = y2 - y1;
+function onInterior(p: Vec2, a: Vec2, b: Vec2): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y;
   const len2 = dx * dx + dy * dy;
   if (!(len2 > 0)) return false;
-  const t = ((px - x1) * dx + (py - y1) * dy) / len2;
+  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
   const len = Math.sqrt(len2);
   if (t * len <= TOUCH_PT || (1 - t) * len <= TOUCH_PT) return false;
-  return Math.abs((px - x1) * dy - (py - y1) * dx) / len <= TOUCH_PT;
+  return Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len <= TOUCH_PT;
 }
 
-/**
- * True when another segment on the layer touches the run part way along one of its segments, or the run lands
- * part way along another segment: a leader ending mid edge, or a corner drawn onto a wall line. Shared
- * endpoints already join runs, so only these contacts are left to find.
- */
-function touchedMidway(vectors: UnderlayVectorData, layer: number, run: readonly number[], b: VectorMarkRegion): boolean {
-  const own = new Set(run);
-  const near = (x: number, y: number) => x >= b.minX - TOUCH_PT && x <= b.maxX + TOUCH_PT && y >= b.minY - TOUCH_PT && y <= b.maxY + TOUCH_PT;
-  return vectors.segments.some((o, j) => {
-    if (o[4] !== layer || own.has(j)) return false;
-    if (Math.max(o[0], o[2]) < b.minX - TOUCH_PT || Math.min(o[0], o[2]) > b.maxX + TOUCH_PT
-      || Math.max(o[1], o[3]) < b.minY - TOUCH_PT || Math.min(o[1], o[3]) > b.maxY + TOUCH_PT) return false;
-    for (const i of run) {
-      const s = vectors.segments[i];
-      if (!s) continue;
-      if ((near(o[0], o[1]) && onInterior(o[0], o[1], s)) || (near(o[2], o[3]) && onInterior(o[2], o[3], s))) return true;
-      if (onInterior(s[0], s[1], o) || onInterior(s[2], s[3], o)) return true;
+/** Shared endpoints already join runs. Also reject mid-edge contacts and lines crossing between endpoints. */
+function touchedMidway(grid: OutlineGrid<PageLine>, run: readonly PageLine[]): boolean {
+  for (const line of run) {
+    const [a, b] = line.outline;
+    for (const other of grid.candidates(line.outline, TOUCH_PT)) {
+      if (run.includes(other)) continue;
+      const [c, d] = other.outline;
+      if (Math.max(c.x, d.x) < Math.min(a.x, b.x) - TOUCH_PT || Math.min(c.x, d.x) > Math.max(a.x, b.x) + TOUCH_PT
+        || Math.max(c.y, d.y) < Math.min(a.y, b.y) - TOUCH_PT || Math.min(c.y, d.y) > Math.max(a.y, b.y) + TOUCH_PT) continue;
+      if (segmentsProperlyCross(a, b, c, d) || onInterior(c, a, b) || onInterior(d, a, b)
+        || onInterior(a, c, d) || onInterior(b, c, d)) return true;
     }
-    return false;
-  });
+  }
+  return false;
 }
 
-function boundsOf(vectors: UnderlayVectorData, run: readonly number[]): VectorMarkRegion {
+function boundsOf(run: readonly PageLine[]): VectorMarkRegion {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const i of run) {
-    const s = vectors.segments[i];
-    if (!s) continue;
-    minX = Math.min(minX, s[0], s[2]); maxX = Math.max(maxX, s[0], s[2]);
-    minY = Math.min(minY, s[1], s[3]); maxY = Math.max(maxY, s[1], s[3]);
+  for (const { outline: [a, b] } of run) {
+    minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
+    minY = Math.min(minY, a.y, b.y); maxY = Math.max(maxY, a.y, b.y);
   }
   return { minX, minY, maxX, maxY };
 }
@@ -185,14 +189,16 @@ export function findVectorMarks(
   const copies: VectorMarkCopy[] = [];
   const needsOptIn: VectorMarkCopy[] = [];
   let checked = 0, notCopies = 0, otherShapes = 0, crossingRegion = 0, truncated = false;
-  for (const run of runsOnLayer(vectors, layer)) {
-    if (run.some((i) => exemplarSet.has(i))) continue;
-    const bounds = boundsOf(vectors, run);
+  const { runs, grid } = runsOnLayer(vectors, layer);
+  for (const lines of runs) {
+    if (lines.some(({ index }) => exemplarSet.has(index))) continue;
+    const bounds = boundsOf(lines);
     if (region && !inside(bounds, region)) {
       if (overlaps(bounds, region)) crossingRegion++;
       continue;
     }
-    if (run.length !== n || touchedMidway(vectors, layer, run, bounds)) { otherShapes++; continue; }
+    if (lines.length !== n || touchedMidway(grid, lines)) { otherShapes++; continue; }
+    const run = lines.map(({ index }) => index);
     checked++;
     const r = reviewVectorMarks(vectors, { exemplar: spec.exemplar, candidate: run, ...(spec.allow ? { allow: spec.allow } : {}) });
     if (r.status !== "match" && r.status !== "needs_opt_in") { notCopies++; continue; }

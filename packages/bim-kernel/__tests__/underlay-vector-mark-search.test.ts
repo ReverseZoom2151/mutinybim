@@ -73,6 +73,17 @@ describe("findVectorMarks", () => {
     if (touched.status === "searched") expect(touched.copies.map((c) => c.segments)).toEqual([[11, 12, 13]]);
   });
 
+  it.each([15, 1e5])("excludes a copy crossed between endpoints by a line reaching ±%d points", (span) => {
+    const r = findVectorMarks({ ...page, segments: [
+      ...chain(MARK),
+      ...chain(at(100, 0)), [110, -span, 110, span, 0], // crosses the first edge, even if both ends are far outside the region
+      ...chain(at(200, 0)), [210, -15, 210, 15, 1], // same crossing, another layer
+      ...chain(at(300, 0)), [310, 0.01, 310, 15, 0], // inside the mark's bounds but clear of its outline
+    ] }, { exemplar: [0, 1, 2], region: { minX: 90, minY: -5, maxX: 340, maxY: 30 } });
+    expect(r).toMatchObject({ status: "searched", checked: 2, otherShapes: 2, crossingRegion: 1 });
+    if (r.status === "searched") expect(r.copies.map((c) => c.segments)).toEqual([[7, 8, 9], [11, 12, 13]]);
+  });
+
   it("stops listing at the cap and says so", () => {
     const many = Array.from({ length: MAX_VECTOR_MARK_COPIES + 1 }, (_, i) => chain(at((i % 100) * 40, 40 + Math.floor(i / 100) * 40))).flat();
     const r = findVectorMarks({ ...page, segments: [...PAGE.slice(0, 3), ...many] }, { exemplar: [0, 1, 2] });
