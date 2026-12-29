@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { ROUTE_KINDS, DANGER_LEVELS, checkAdapter, firstRoute, sideEffectDecision, type Adapter, type AdapterCheck, type AdapterDecision, type CheckedAdapter, type DangerLevel, type Executable, type FileRef, type OpenReadOnly, type Postcondition, type Precondition, type Route, type RouteKind, type SideEffect } from "./adapter";
