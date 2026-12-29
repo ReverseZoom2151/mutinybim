@@ -88,7 +88,13 @@ interface Tools {
 const modeClass = 'h-14 w-full flex-col gap-1.5 rounded-lg px-0.5 text-[10px] font-medium text-(--mutiny-muted) hover:bg-(--mutiny-subtle) hover:text-(--mutiny-text) aria-pressed:bg-(--mutiny-accent)! aria-pressed:text-(--mutiny-accent-foreground)!'
 
 /** All jobs are derived from the registered tabs, including transient selections and add-ons. */
-export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen, focus = null }: Tools & { openLibrary: () => void; libraryOpen?: boolean; focus?: RibbonFocus | null }) {
+export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, quick, openLibrary, libraryOpen, focus = null, chromeHidden = false }: Tools & {
+  openLibrary: () => void
+  libraryOpen?: boolean
+  focus?: RibbonFocus | null
+  /** The model chrome around the dock is hidden and inert (a part or shape editor is open): what the dock portals out goes too. */
+  chromeHidden?: boolean
+}) {
   const studio = useStudioAppearance()
   const workspace = useWorkspace()
   const [searchOpen, setSearchOpen] = useState(false)
@@ -155,7 +161,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
         {quick.map(command => <CommandButton key={command.id} command={command} compact />)}
       </div>
       {focused.hint && (
-        <BesideDock anchor={tradesButton}>
+        <BesideDock anchor={tradesButton} hidden={chromeHidden}>
           <MoreTabsHint hint={focused.hint} menu="Trades" placement="card" onDismiss={focused.dismissHint} onShowEveryTab={focused.showEveryTab} />
         </BesideDock>
       )}
@@ -173,10 +179,11 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
 /**
  * Floats its content just right of the dock, level with `anchor` (the Trades
  * button): the dock scrolls and is too narrow to hold it. Portaled like the
- * dock's menus, so it takes the page's theme rather than the dock's chrome;
- * F9 hides it with the dock.
+ * dock's menus, so it takes the page's theme rather than the dock's chrome.
+ * Being outside the dock, it leaves with it by hand: on F9, and while a part
+ * or shape editor hides and inerts the model chrome (`hidden`).
  */
-function BesideDock({ anchor, children }: { readonly anchor: { readonly current: HTMLElement | null }; readonly children: ReactNode }) {
+function BesideDock({ anchor, hidden, children }: { readonly anchor: { readonly current: HTMLElement | null }; readonly hidden: boolean; readonly children: ReactNode }) {
   const workspace = useWorkspace()
   const container = usePortalContainer()
   const [at, setAt] = useState<{ top: number; left: number } | null>(null)
@@ -188,8 +195,8 @@ function BesideDock({ anchor, children }: { readonly anchor: { readonly current:
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [anchor])
-  if (workspace?.focused || typeof document === 'undefined') return null
+  }, [anchor, hidden])
+  if (hidden || workspace?.focused || typeof document === 'undefined') return null
   return createPortal(<div className="fixed z-40" style={at ?? { top: 64, left: 72 }} data-testid="ribbon-more-tabs-hint-anchor">{children}</div>, container ?? document.body)
 }
 

@@ -462,8 +462,36 @@ describe('the More tabs hint (where did it go?)', () => {
     const hint = screen.getByTestId('ribbon-more-tabs-hint')
     expect(hint).toHaveTextContent(/Manage is under More tabs in the Trades menu/)
     expect(screen.getByTestId('ribbon-more-tabs-hint-anchor')).toContainElement(hint)
+    // The shared bim-ui controls (themed by --mutiny-*), not the editor's legacy copies.
+    for (const name of ['Show every tab', 'Got it']) expect(within(hint).getByRole('button', { name }).className).not.toMatch(/bg-background|--radius-md|hover:bg-muted/)
+    expect(hint.className).not.toMatch(/group\/alert/)
     fireEvent.click(within(hint).getByRole('button', { name: 'Got it' }))
     expect(screen.queryByTestId('ribbon-more-tabs-hint')).toBeNull()
+  })
+
+  it('leaves with the dock when a part or shape editor hides the model chrome, and comes back with it', async () => {
+    const mem = memoryPort([{ surface: WORKSPACE_SURFACE, collapsed: { focused: true }, widthPx: null }])
+    const onValueChange = jest.fn()
+    const ui = (chromeHidden: boolean) => (
+      <TooltipProvider>
+        <LayoutPrefsProviderFrom port={mem.port as never}>
+          <LayoutProbe />
+          <div className={chromeHidden ? 'hidden' : 'contents'} inert={chromeHidden}>
+            <ToolDock tabs={TABS} value="model" onValueChange={onValueChange} quick={[]} openLibrary={() => {}} focus={{ used: [], tabDiscipline: DISCIPLINE }} chromeHidden={chromeHidden} />
+          </div>
+        </LayoutPrefsProviderFrom>
+      </TooltipProvider>
+    )
+    const { rerender } = render(ui(false))
+    await waitFor(() => expect(screen.getByTestId('layout')).toHaveTextContent('ready:focused'))
+    await search('manage-c')
+    expect(screen.getByTestId('ribbon-more-tabs-hint')).toBeInTheDocument()
+    // Manage's New part opens the part editor: the hint is portaled outside the hidden, inert chrome, so it must go too.
+    rerender(ui(true))
+    expect(screen.queryByTestId('ribbon-more-tabs-hint')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show every tab' })).toBeNull()
+    rerender(ui(false))
+    expect(screen.getByTestId('ribbon-more-tabs-hint')).toBeInTheDocument()
   })
 
   it('never shows in Full', async () => {
