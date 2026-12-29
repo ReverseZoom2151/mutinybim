@@ -1000,8 +1000,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "asset-register",
     title: "Asset register for handover",
-    builds: "Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary) and creates a live asset register schedule.",
-    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "facilities", "schedule"],
+    builds: "Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary), creates a live asset register schedule and lays the same rows out as a COBie-shaped handover workbook's sheets.",
+    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "facilities", "schedule", "workbook", "xlsx"],
   },
   {
     name: "commissioning-checklist",

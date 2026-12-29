@@ -187,6 +187,13 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
     example: kitExampleSource("asset-register"),
   },
   {
+    name: "schedule.assetHandover",
+    summary: "The asset register laid out as a handover workbook's sheets, for an owner's facilities team: Contents (rows per sheet and the register summary), then COBie-shaped Type (product, warranty length, expected life), Component (one row per placed asset: space, level, systems, warranty start and end, where each value came from), System (each run system and power supply chain with its assets), Job (maintenance tasks, frequency in months) and Gaps (each value the model doesn't hold, each part it can't read, each part not placed yet). A value the model doesn't hold is MISSING, never blank; a type value its units differ on is VARIES BY UNIT. Column names follow COBie 2.4 where they mean the same; it is a subset, not a validated COBie file. Same options and reads as schedule.assetRegister. Cells only: mutiny export asset-register <file> --out <new.xlsx> writes the same sheets as a workbook.",
+    signature: "assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook",
+    topics: ["asset register", "handover", "closeout", "cobie", "spreadsheet", "workbook", "xlsx", "export", "warranty", "maintenance", "o&m", "facilities", "gaps"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
     name: "documents.designMetrics",
     summary: "Live design metrics of the whole model: gross floor area (total, by use from each floor's use value, by level), the floors left out and why (no use: counted in the total and by level but not by use; no area from the outline: named, never counted as zero; demolished in a phase: left out), element counts by kind and, when you bind one, a cost. cost: your rates per area by use ({ currency, uses: { residential: { hardCost: { amount, per: \"ft2\" } } } }, the pro forma's shape) or a price list you may read ({ source, reader }); absent, cost reads not_bound in words. A use or group with no price is named in unpriced, never priced as zero. The cost basis is yours and is never written to the model. The same read as the editor's metrics strip; it carries edit by edit, measuring only the floors an edit touched. Needs reads: { all: true }; refuses a level or zone slice.",
     signature: "designMetrics(ctx: ScriptContext, options?: { occupancyKey?: string; cost?: DesignMetricsCostInput }): DesignMetricsRead",

@@ -16004,6 +16004,12 @@ export interface AssetRegisterProblem { readonly elementId: string; readonly mes
 export interface AssetRegister { readonly rows: readonly AssetRegisterRow[]; readonly missing: Readonly<Record<AssetRegisterField, number>>; readonly summary: readonly string[]; readonly problems: readonly AssetRegisterProblem[]; readonly notPlaced: readonly string[] }
 /** schedule.assetRegister / documents.assetRegisterSchedule filter. Each list: omitted takes all, an empty list none. spaces: space or room ids. */
 export interface AssetRegisterReadOptions { readonly categories?: readonly string[]; readonly families?: readonly string[]; readonly spaces?: readonly string[] }
+/** schedule.assetHandover cell: text, or a number a spreadsheet can add up. */
+export type AssetHandoverCell = string | number;
+/** One handover workbook sheet: its tab name, column names and rows of cells in column order. */
+export interface AssetHandoverSheet { readonly name: string; readonly columns: readonly string[]; readonly rows: readonly (readonly AssetHandoverCell[])[] }
+/** sheets: Contents, Type, Component, System, Job, Gaps. counts: rows per sheet by name (Contents left out). MISSING: a value the model doesn't hold; VARIES BY UNIT: a type value its units differ on. */
+export interface AssetHandoverWorkbook { readonly profile: "cobie-2.4-shaped"; readonly sheets: readonly AssetHandoverSheet[]; readonly counts: Readonly<Record<string, number>> }
 /** What a checklist looks at. classes: element class ids, each with its subclasses, at least one. families (case-insensitive) and levels (name or id): omitted takes all, an empty list none. */
 export interface ChecklistFilter { readonly classes: readonly string[]; readonly families?: readonly string[]; readonly levels?: readonly string[] }
 /** documents.checklist / documents.checklistSchedule template. items: 1 to 10 checks in words, all different, each at most 60 characters. */

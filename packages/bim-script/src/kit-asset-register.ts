@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  assetHandoverWorkbook,
   assetRegister,
   assetRegisterOptionsProblem,
   assetRegisterScheduleDefinition,
+  type AssetHandoverWorkbook,
   type AssetRegister,
   type AssetRegisterOptions,
 } from "@permitzip/bim-kernel";
@@ -39,18 +41,33 @@ function checked(helper: string, options: AssetRegisterReadOptions): AssetRegist
   };
 }
 
-/** `schedule.assetRegister`: one row per placed part the filter takes, each value with its basis, and the missing counts. */
-export function assetRegisterRead(ctx: ScriptContext, options: AssetRegisterReadOptions = {}): AssetRegister {
-  const opts = checked("schedule.assetRegister", options);
+/** Read the register for `helper`, refusing a slice that would make a value read missing that the model holds. */
+function readRegister(ctx: ScriptContext, helper: string, options: AssetRegisterReadOptions): AssetRegister {
+  const opts = checked(helper, options);
   const slice = sliceOf(ctx);
   if (slice?.areaOnly) {
-    throw new ScriptReadError("schedule.assetRegister reads each part's type, level, space and systems across the whole model, and this script read only a level or zone of it: run it again without a level or zone, so nothing reads missing that the model holds.");
+    throw new ScriptReadError(`${helper} reads each part's type, level, space and systems across the whole model, and this script read only a level or zone of it: run it again without a level or zone, so nothing reads missing that the model holds.`);
   }
   const missing = slice ? KINDS.filter((k) => !sliceHoldsAll(slice, k)) : [];
   if (missing.length > 0) {
-    throw new ScriptReadError(`schedule.assetRegister reads each part's type, level, space and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }), so nothing reads missing that the model holds.`);
+    throw new ScriptReadError(`${helper} reads each part's type, level, space and systems: add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or set reads: { all: true }), so nothing reads missing that the model holds.`);
   }
-  return onWorking(ctx, "schedule.assetRegister", (model) => assetRegister(model.elements, opts));
+  return onWorking(ctx, helper, (model) => assetRegister(model.elements, opts));
+}
+
+/** `schedule.assetRegister`: one row per placed part the filter takes, each value with its basis, and the missing counts. */
+export function assetRegisterRead(ctx: ScriptContext, options: AssetRegisterReadOptions = {}): AssetRegister {
+  return readRegister(ctx, "schedule.assetRegister", options);
+}
+
+/**
+ * `schedule.assetHandover`: the same register laid out as a handover workbook's
+ * sheets (Contents, Type, Component, System, Job, Gaps), COBie-shaped column
+ * names, MISSING for each value the model doesn't hold. Cells only: the CLI's
+ * `export asset-register` writes them as an .xlsx file.
+ */
+export function assetHandoverRead(ctx: ScriptContext, options: AssetRegisterReadOptions = {}): AssetHandoverWorkbook {
+  return assetHandoverWorkbook(readRegister(ctx, "schedule.assetHandover", options));
 }
 
 /** `documents.assetRegisterSchedule`: a live schedule view printing the same rows, MISSING for each value not held. Returns its view id. */
@@ -66,5 +83,6 @@ export function assetRegisterSchedule(ctx: ScriptContext, input: AssetRegisterRe
 }
 
 export type {
+  AssetHandoverCell, AssetHandoverSheet, AssetHandoverWorkbook,
   AssetBasis, AssetCareInput, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterRow, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask,
 } from "@permitzip/bim-kernel";

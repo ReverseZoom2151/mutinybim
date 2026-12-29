@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { AssetRegister, AssetRegisterRow } from "./asset-register";
+import { ASSET_FIELD_WORDS, type AssetBasis, type AssetRegisterField, type AssetValue } from "./asset-values";
+
+/**
+ * The asset register as a handover workbook (#2263): the same rows
+ * `assetRegister` reads, laid out in COBie-shaped sheets (Type, Component,
+ * System, Job) with a Contents sheet first and a Gaps sheet last. Column
+ * names follow COBie 2.4 where a column means the same thing. It is not a
+ * full or validated COBie file: no Contact, Facility, Floor or Space sheets,
+ * and no COBie picklists.
+ *
+ * Nothing is guessed. A value the model doesn't hold is written MISSING,
+ * never left blank, and the Gaps sheet lists each one with its asset. A type
+ * value that differs between units of the type is written VARIES BY UNIT on
+ * the Type sheet; each unit's own value is on the Component sheet.
+ *
+ * This only lays out cells. A writer turns the sheets into a file: the CLI's
+ * `export asset-register` writes them as an .xlsx workbook.
+ */
+
+/** A cell: text, or a number a spreadsheet can add up. */
+export type AssetHandoverCell = string | number;
+
+export interface AssetHandoverSheet {
+  /** The sheet's tab name. */
+  readonly name: string;
+  readonly columns: readonly string[];
+  /** One list of cells per row, in `columns` order. */
+  readonly rows: readonly (readonly AssetHandoverCell[])[];
+}
+
+export interface AssetHandoverWorkbook {
+  /** What the cells follow: COBie 2.4 sheet and column names, a subset. */
+  readonly profile: "cobie-2.4-shaped";
+  /** Contents, Type, Component, System, Job, Gaps, in that order. */
+  readonly sheets: readonly AssetHandoverSheet[];
+  /** Rows per sheet, by sheet name (Contents left out). */
+  readonly counts: Readonly<Record<string, number>>;
+}
+
+/** What a value the model doesn't hold is written as. */
+export const ASSET_HANDOVER_MISSING = "MISSING";
+/** What a type value is written as when units of the type differ. */
+export const ASSET_HANDOVER_VARIES = "VARIES BY UNIT";
+
+const BASIS_WORDS: Readonly<Record<AssetBasis, string>> = { type: "from type", instance: "from unit", inferred: "found in model", missing: "missing" };
+
+const text = <T>(v: AssetValue<T>, show: (value: T) => AssetHandoverCell): AssetHandoverCell =>
+  v.value === null ? ASSET_HANDOVER_MISSING : show(v.value);
+
+const nameOf = (row: AssetRegisterRow) => row.mark ?? row.assetId;
+const spaceWords = (row: AssetRegisterRow) => text(row.space, (s) => [s.number ?? "", s.name].filter((w) => w.trim() !== "").join(" "));
+const systemWords = (row: AssetRegisterRow) => text(row.system, (list) => list.map((s) => s.name).join("; "));
+
+/** The basis of each value a unit holds, in words: "Level from unit; Space found in model; ...". */
+function basisWords(row: AssetRegisterRow): string {
+  const fields: readonly [string, AssetValue<unknown>][] = [
+    ["Level", row.level], ["Space", row.space], ["System", row.system], ["Manufacturer", row.manufacturer], ["ModelNumber", row.model],
+    ["WarrantyStartDate", row.warrantyStart], ["WarrantyEndDate", row.warrantyEnd], ["ExpectedLife", row.expectedLifeYears], ["Jobs", row.maintenance],
+  ];
+  return fields.filter(([, v]) => v.basis !== "missing").map(([name, v]) => `${name} ${BASIS_WORDS[v.basis]}`).join("; ");
+}
+
+/** One type's value from its units: the value when every unit agrees, MISSING when none holds it, VARIES BY UNIT otherwise. */
+function agreed(rows: readonly AssetRegisterRow[], read: (row: AssetRegisterRow) => AssetHandoverCell): AssetHandoverCell {
+  const values = new Set(rows.map(read));
+  return values.size === 1 ? [...values][0] as AssetHandoverCell : ASSET_HANDOVER_VARIES;
+}
+
+const FIELD_COLUMN: Readonly<Record<AssetRegisterField, string>> = {
+  level: "Level", space: "Space", system: "System", manufacturer: "Manufacturer", model: "ModelNumber",
+  warrantyEnd: "WarrantyEndDate", expectedLifeYears: "ExpectedLife", maintenance: "Jobs",
+};
+
+/** The workbook's sheets, read from a register. Same register, same cells, in the same order. */
+export function assetHandoverWorkbook(register: AssetRegister): AssetHandoverWorkbook {
+  const { rows } = register;
+  const byType = new Map<string, AssetRegisterRow[]>();
+  for (const row of rows) byType.set(row.type.id, [...(byType.get(row.type.id) ?? []), row]);
+  const types = [...byType.values()].sort((a, b) => (a[0] as AssetRegisterRow).type.label.localeCompare((b[0] as AssetRegisterRow).type.label));
+
+  const type: AssetHandoverSheet = {
+    name: "Type",
+    columns: ["Name", "Category", "Manufacturer", "ModelNumber", "WarrantyDurationParts", "WarrantyDurationUnit", "ExpectedLife", "DurationUnit", "ComponentCount", "ExtIdentifier"],
+    rows: types.map((units) => {
+      const first = units[0] as AssetRegisterRow;
+      return [
+        first.type.label, first.type.category,
+        agreed(units, (r) => text(r.manufacturer, (v) => v)),
+        agreed(units, (r) => text(r.model, (v) => v)),
+        agreed(units, (r) => text(r.warrantyYears, (v) => v)), "year",
+        agreed(units, (r) => text(r.expectedLifeYears, (v) => v)), "year",
+        units.length, first.type.id,
+      ];
+    }),
+  };
+
+  const component: AssetHandoverSheet = {
+    name: "Component",
+    columns: ["Name", "TypeName", "Space", "Level", "System", "Manufacturer", "ModelNumber", "WarrantyStartDate", "WarrantyEndDate", "ExpectedLife", "ExtIdentifier", "Missing", "Basis"],
+    rows: rows.map((r) => [
+      nameOf(r), r.type.label, spaceWords(r), text(r.level, (l) => l.name), systemWords(r),
+      text(r.manufacturer, (v) => v), text(r.model, (v) => v), text(r.warrantyStart, (v) => v), text(r.warrantyEnd, (v) => v),
+      text(r.expectedLifeYears, (v) => v), r.assetId,
+      r.missing.map((f) => FIELD_COLUMN[f]).join(", "), basisWords(r),
+    ]),
+  };
+
+  const systems = new Map<string, { name: string; via: string; complete?: boolean; members: string[] }>();
+  for (const r of rows) {
+    for (const s of r.system.value ?? []) {
+      const entry = systems.get(s.id) ?? { name: s.name, via: s.via, ...(s.complete === undefined ? {} : { complete: s.complete }), members: [] };
+      if (!entry.members.includes(nameOf(r))) entry.members.push(nameOf(r));
+      systems.set(s.id, entry);
+    }
+  }
+  const system: AssetHandoverSheet = {
+    name: "System",
+    columns: ["Name", "Category", "ComponentNames", "ExtIdentifier"],
+    rows: [...systems.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, s]) => [
+      s.name, s.via === "run" ? "Connected run" : s.complete === false ? "Power supply (chain stops early)" : "Power supply", s.members.join(", "), id,
+    ]),
+  };
+
+  const job: AssetHandoverSheet = {
+    name: "Job",
+    columns: ["Name", "TypeName", "Frequency", "FrequencyUnit", "Reference", "ExtIdentifier"],
+    rows: types.flatMap((units) => {
+      const first = units[0] as AssetRegisterRow;
+      const seen = new Set<string>();
+      return units.flatMap((r) => r.maintenance.value ?? []).filter((t) => {
+        const key = `${t.task}\u0000${t.intervalMonths}\u0000${t.reference ?? ""}`;
+        return seen.has(key) ? false : (seen.add(key), true);
+      }).map((t, i) => [t.task, first.type.label, t.intervalMonths, "month", t.reference ?? "", `${first.type.id}#${i + 1}`]);
+    }),
+  };
+
+  const gaps: AssetHandoverSheet = {
+    name: "Gaps",
+    columns: ["Name", "ExtIdentifier", "Field", "Why"],
+    rows: [
+      ...rows.flatMap((r) => r.missing.map((f) => {
+        const why = (r[f] as AssetValue<unknown>).problem;
+        return [nameOf(r), r.assetId, FIELD_COLUMN[f], why ?? `the model holds no ${ASSET_FIELD_WORDS[f]}`];
+      })),
+      ...register.problems.map((p) => [p.elementId, p.elementId, "", p.message]),
+      ...register.notPlaced.map((id) => [id, id, "", "not placed yet, so not in the register"]),
+    ],
+  };
+
+  const data = [type, component, system, job, gaps];
+  const counts = Object.fromEntries(data.map((s) => [s.name, s.rows.length]));
+  const contents: AssetHandoverSheet = {
+    name: "Contents",
+    columns: ["Sheet", "Rows", "What it holds"],
+    rows: [
+      ["Type", type.rows.length, "One row per part type in the register: product, warranty length and expected life."],
+      ["Component", component.rows.length, "One row per placed asset: where it is, its systems, its warranty dates and where each value came from."],
+      ["System", system.rows.length, "Each connected run system and power supply chain, with its assets."],
+      ["Job", job.rows.length, "Each part type's maintenance tasks and how often, in months."],
+      ["Gaps", gaps.rows.length, `Each value the model doesn't hold (written ${ASSET_HANDOVER_MISSING}), each part that couldn't be read, and each part not placed yet.`],
+      ...register.summary.map((line) => ["Summary", "", line]),
+      ["Note", "", "Sheet and column names follow COBie 2.4 where they mean the same. This is a subset, not a validated COBie file."],
+    ],
+  };
+  return { profile: "cobie-2.4-shaped", sheets: [contents, ...data], counts };
+}
