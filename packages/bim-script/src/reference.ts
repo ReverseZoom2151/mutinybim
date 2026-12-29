@@ -8719,10 +8719,16 @@ export type FloorFinishCoverage =
       readonly regions: readonly { readonly outline: readonly PlanPoint[]; readonly area: Measure }[];
     };
 export interface ServicesInRegion { readonly from: Measure; readonly to: Measure; readonly bottom: Measure; readonly top: Measure }
+/** A plan rectangle: two opposite corners, in either order. */
+export interface ServicesInPlanRegion { readonly from: PlanPoint; readonly to: PlanPoint }
 export type ServicesInSpec =
   | { readonly wall: string; readonly face?: "left" | "right"; readonly region?: ServicesInRegion; readonly behind?: Measure; readonly margin?: Measure }
   | { readonly opening: string; readonly face?: "left" | "right"; readonly margin?: Measure }
-  | { readonly box: { readonly min: Point3Spec; readonly max: Point3Spec }; readonly margin?: Measure };
+  | { readonly box: { readonly min: Point3Spec; readonly max: Point3Spec }; readonly margin?: Measure }
+  /** A floor slab through its thickness (openings left out), or with openingAt the opening that point is in. face "top" (default) or "bottom". */
+  | { readonly floor: string; readonly face?: "top" | "bottom"; readonly region?: ServicesInPlanRegion; readonly openingAt?: PlanPoint; readonly behind?: Measure; readonly margin?: Measure }
+  /** A ceiling and the space over it, up from its underside; above defaults to the underside of the floor over it, else the next level. */
+  | { readonly ceiling: string; readonly region?: ServicesInPlanRegion; readonly above?: Measure; readonly margin?: Measure };
 export interface ServiceCircuit { readonly linkId: string; readonly circuit: string; readonly panel: string; readonly panelId: string; readonly positions: readonly number[] }
 export interface ServiceInZone {
   readonly id: string;
@@ -8740,10 +8746,12 @@ export interface ServiceInZone {
 }
 export interface ServicesInResult {
   readonly zone: {
-    readonly kind: "wall" | "opening" | "box";
+    readonly kind: "wall" | "opening" | "box" | "floor" | "floor_opening" | "ceiling";
     readonly wallId: string | null;
     readonly openingId: string | null;
-    readonly face: "left" | "right" | null;
+    readonly floorId: string | null;
+    readonly ceilingId: string | null;
+    readonly face: "left" | "right" | "top" | "bottom" | null;
     readonly min: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
     readonly max: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
   };
