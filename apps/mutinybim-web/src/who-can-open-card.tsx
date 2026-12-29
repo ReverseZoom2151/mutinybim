@@ -6,13 +6,13 @@ import { Day } from "./ui";
 
 const ROLE: Record<ShareRole, string> = { edit: "Can edit", view: "View only" };
 const ANSWER: Record<AnsweredState, string> = { accepted: "Accepted", declined: "Declined", cancelled: "Cancelled" };
-const ROW = "flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2";
+const ROW = "flex flex-wrap items-center gap-x-3 gap-y-1.5 wrap-anywhere rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2";
 
 function Way({ way }: { readonly way: AccessWay }) {
   if (way.kind === "owner") {
     return (
       <li className={ROW} data-way="owner">
-        <span className="min-w-0 flex-1"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
+        <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
         <span className="text-sm text-(--mutiny-muted)">Owns the model</span>
         <Badge variant="outline">Owner</Badge>
       </li>
@@ -21,7 +21,7 @@ function Way({ way }: { readonly way: AccessWay }) {
   if (way.kind === "share") {
     return (
       <li className={ROW} data-way="share">
-        <span className="min-w-0 flex-1"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
+        <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
         <span className="text-sm text-(--mutiny-muted)">
           {way.invitation
             ? <>Accepted an invitation to {way.invitation.email} on <Day iso={way.invitation.accepted} /></>
@@ -33,7 +33,7 @@ function Way({ way }: { readonly way: AccessWay }) {
   }
   return (
     <li className={ROW} data-way="team">
-      <span className="min-w-0 flex-1"><strong>A team</strong></span>
+      <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>A team</strong></span>
       <span className="text-sm text-(--mutiny-muted)">Team grant since <Day iso={way.since} /></span>
       <Badge variant="secondary">{ROLE[way.role]}</Badge>
     </li>
@@ -74,14 +74,14 @@ export function WhoCanOpenCard({ audience }: { readonly audience: ModelAudience 
             <ul className="flex flex-col gap-2" data-testid="invitation-history">
               {audience.history.map((i) => (
                 <li key={i.id} className={ROW} data-state={i.state}>
-                  <span className="min-w-0 flex-1"><strong>{i.email}</strong> <span className="text-(--mutiny-muted)">sent <Day iso={i.created_at} /></span></span>
+                  <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>{i.email}</strong> <span className="text-(--mutiny-muted)">sent <Day iso={i.created_at} /></span></span>
                   <span className="text-sm text-(--mutiny-muted)">{ANSWER[i.state]} <Day iso={i.answered_at} /></span>
                   <Badge variant="outline">{ROLE[i.role]}</Badge>
                 </li>
               ))}
             </ul>
-          ) : <p className="text-sm text-(--mutiny-muted)">No invitations answered or cancelled yet.</p>}
-          <p className="text-sm text-(--mutiny-muted)">The latest answer for each address, up to {INVITATION_HISTORY_LIMIT}: accepted, declined or cancelled. Inviting an address again replaces it.</p>
+          ) : <p className="text-sm text-(--mutiny-muted)">No past invitations to show.</p>}
+          <p className="text-sm text-(--mutiny-muted)">The latest outcome for up to {INVITATION_HISTORY_LIMIT} addresses you invited. Addresses with a pending invitation appear above instead.</p>
         </section>
         <p className="text-sm text-(--mutiny-muted)" data-testid="audience-limits">
           Removed shares and role changes aren't recorded today, so they don't appear here.

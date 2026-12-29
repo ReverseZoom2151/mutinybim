@@ -48,6 +48,18 @@ describe("the access list builder", () => {
     expect(ways[1]).toMatchObject({ kind: "share", invitation: null });
   });
 
+  test("accepting a later invitation without changing the grant never replaces its source", () => {
+    const bea = share("bea", "2026-12-02T10:00:00.000Z");
+    // On Supabase the transaction starts before the acceptance timestamp is recorded.
+    const original = answer("original", "2026-12-02T10:00:00.001+00:00", { state: "accepted", answered_by: "bea" });
+    const later = answer("later", "2026-12-04T00:00:00.000Z", {
+      state: "accepted", answered_by: "bea", created_at: "2026-12-03T00:00:00.000Z",
+    });
+    const behind = (accepted: readonly AnsweredInvitation[]) => buildModelAudience(input({ shares: [bea], accepted })).ways[1];
+    expect(behind([later, original])).toMatchObject({ invitation: { email: original.email } });
+    expect(behind([later])).toMatchObject({ invitation: null });
+  });
+
   test("a team grant carries its role and date and no team name", () => {
     const team = { role: "edit", created_at: "2026-12-03T00:00:00.000Z", name: "Secret structural team", id: "t-1" } as const;
     const audience = buildModelAudience(input({ teams: [team] }));
@@ -63,6 +75,14 @@ describe("the access list builder", () => {
     expect(history).toHaveLength(20);
     expect(history[0]?.id).toBe("i-24");
     expect(history.at(-1)?.id).toBe("i-05");
+  });
+
+  test("a resend in the same millisecond hides the cancelled invitation regardless of id order", () => {
+    const at = "2026-12-02T10:00:00.000Z";
+    const email = "bea@example.test";
+    const answered = [answer("z", at, { email, state: "cancelled", created_at: at })];
+    const open = [{ id: "a", email, created_at: at }];
+    expect(buildModelAudience(input({ answered, open })).history).toEqual([]);
   });
 
   test("history keeps each address's latest invitation, so re-sends and open ones don't pile up", () => {
@@ -127,6 +147,10 @@ describe("the stores", () => {
     expect(Object.fromEntries(seen[1]!.searchParams)).toEqual({ select: "id,email,role,state,created_at,answered_at,answered_by",
       model_id: "eq.plant", invited_by: "eq.alex", state: "neq.open", order: "answered_at.desc,id.desc", limit: "20" });
     expect(Object.fromEntries(seen[2]!.searchParams)).toMatchObject({ model_id: "eq.plant", state: "eq.accepted", answered_by: "not.is.null" });
+    teamRows = { role: "edit", created_at: "2026-12-02T00:00:00+00:00" };
+    await expect(store.teamGrantsOf("plant")).rejects.toThrow(/team grants/);
+    teamRows = [{ role: "edit", created_at: "not a timestamp" }];
+    await expect(store.teamGrantsOf("plant")).rejects.toThrow(/team grants: row 0 is not valid/);
     teamRows = [{ role: "owner", created_at: "2026-12-02T00:00:00+00:00" }];
     await expect(store.teamGrantsOf("plant")).rejects.toThrow(/team grants: row 0 is not valid/);
   });
@@ -196,10 +220,18 @@ describe("the Share page", () => {
       expect(card).not.toContain("Secret structural team");
     }
 
+    const teams = jest.spyOn(a.db, "teamGrantsOf");
+    const accepted = jest.spyOn(a.db.invitations, "accepted");
+    const answered = jest.spyOn(a.db.invitations, "answered");
     const viewer = await get("/models/plant/share", bea);
-    expect(viewer.status).toBe(403);
-    const refused = await viewer.text();
-    expect(refused).not.toContain("who-can-open");
-    expect(refused).not.toContain("alex@example.test");
+    expect(viewer.status).toBe(200);
+    const inviteOnly = await viewer.text();
+    expect(inviteOnly).toContain("Invite someone");
+    expect(inviteOnly).not.toContain("who-can-open");
+    expect(inviteOnly).not.toContain("alex@example.test");
+    expect(inviteOnly).not.toContain("Secret structural team");
+    expect(teams).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
   });
 });

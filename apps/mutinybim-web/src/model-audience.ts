@@ -35,22 +35,24 @@ export interface AnsweredInvitation {
 }
 
 const role = z.enum(["view", "edit"]);
+const timestamp = z.iso.datetime({ offset: true });
 
 // Only role and date are read; the queries never ask for a team's id or name.
-export const teamGrantSchema: z.ZodType<TeamGrant> = z.looseObject({ role, created_at: z.string() });
+export const teamGrantSchema: z.ZodType<TeamGrant> = z.object({ role, created_at: timestamp });
 
-export const answeredInvitationSchema: z.ZodType<AnsweredInvitation> = z.looseObject({
+export const answeredInvitationSchema: z.ZodType<AnsweredInvitation> = z.object({
   id: z.string(),
   email: z.string(),
   role,
   state: z.enum(["accepted", "declined", "cancelled"]),
-  created_at: z.string(),
-  answered_at: z.string(),
+  created_at: timestamp,
+  answered_at: timestamp,
   answered_by: z.string().nullable(),
 });
 
 /** Checks the rows a store read. A damaged row stops the page rather than hiding someone who has access. */
-export function readRows<T>(schema: z.ZodType<T>, rows: readonly unknown[], what: string): T[] {
+export function readRows<T>(schema: z.ZodType<T>, rows: unknown, what: string): T[] {
+  if (!Array.isArray(rows)) throw new Error(`[mutinybim-web] ${what}: expected an array of rows`);
   return rows.map((row, i) => {
     const parsed = schema.safeParse(row);
     if (!parsed.success) throw new Error(`[mutinybim-web] ${what}: row ${i} is not valid (${parsed.error.issues[0]?.message ?? "unknown"})`);
@@ -89,7 +91,7 @@ export interface AudienceInput {
   readonly accepted: readonly AnsweredInvitation[];
   /** The owner's answered invitations, any order. */
   readonly answered: readonly AnsweredInvitation[];
-  /** The owner's open invitations. A later invitation to an address replaces its earlier answers. */
+  /** All open invitations on the model. A later invitation to an address replaces its earlier answers. */
   readonly open: readonly { readonly id: string; readonly email: string; readonly created_at: string }[];
   readonly fileCount: number;
 }
@@ -108,27 +110,37 @@ const newestFirst = (a: AnsweredInvitation, b: AnsweredInvitation): number =>
  * cancelled; listing those would show the owner their own re-sends.
  */
 function lastPerAddress(answered: readonly AnsweredInvitation[], open: AudienceInput["open"]): AnsweredInvitation[] {
-  const latest = new Map<string, { readonly id: string; readonly at: number }>();
-  for (const i of [...answered, ...open]) {
-    const at = time(i.created_at);
-    const seen = latest.get(i.email);
-    if (!seen || at > seen.at || (at === seen.at && i.id > seen.id)) latest.set(i.email, { id: i.id, at });
-  }
-  return answered.filter((i) => latest.get(i.email)?.id === i.id);
+  // The stores allow only one open invitation per address. A resend can
+  // have the same timestamp as the invitation it cancelled.
+  const seen = new Set(open.map((i) => i.email));
+  return [...answered].sort(newestFirst).filter((i) => {
+    if (seen.has(i.email)) return false;
+    seen.add(i.email);
+    return true;
+  });
 }
 
 /**
  * The owner first, then personal shares and team grants, each oldest first.
- * A share is credited to the latest invitation its person accepted no earlier
- * than the share was made: an acceptance before a removal and a later re-grant
- * isn't why they have access now.
+ * The invitation must have been open when the grant was created. An older
+ * acceptance may predate a re-grant, and a later invitation can be accepted
+ * without changing an existing share. PostgreSQL records the grant at the
+ * transaction start and the answer at the time of the update.
  */
 export function buildModelAudience(input: AudienceInput): ModelAudience {
-  const accepted = [...input.accepted].filter((i) => i.state === "accepted" && i.answered_by).sort(newestFirst);
+  const grantedAt = new Map(input.shares.map((s) => [s.user_id, time(s.created_at)]));
+  const accepted = new Map<string, AnsweredInvitation>();
+  for (const i of input.accepted) {
+    if (i.state !== "accepted" || !i.answered_by) continue;
+    const at = grantedAt.get(i.answered_by);
+    if (at === undefined || time(i.created_at) > at || at > time(i.answered_at)) continue;
+    const prior = accepted.get(i.answered_by);
+    if (!prior || newestFirst(i, prior) > 0) accepted.set(i.answered_by, i);
+  }
   const shares: AccessWay[] = [...input.shares]
     .sort((a, b) => time(a.created_at) - time(b.created_at))
     .map((s) => {
-      const behind = accepted.find((i) => i.answered_by === s.user_id && time(i.answered_at) >= time(s.created_at));
+      const behind = accepted.get(s.user_id);
       return {
         kind: "share", userId: s.user_id, name: s.display_name, email: s.email, role: s.role, since: s.created_at,
         invitation: behind ? { email: behind.email, sent: behind.created_at, accepted: behind.answered_at } : null,
@@ -140,6 +152,6 @@ export function buildModelAudience(input: AudienceInput): ModelAudience {
   return {
     ways: [{ kind: "owner", name: input.owner.display_name, email: input.owner.email }, ...shares, ...teams],
     fileCount: input.fileCount,
-    history: lastPerAddress(input.answered, input.open).sort(newestFirst).slice(0, INVITATION_HISTORY_LIMIT),
+    history: lastPerAddress(input.answered, input.open).slice(0, INVITATION_HISTORY_LIMIT),
   };
 }

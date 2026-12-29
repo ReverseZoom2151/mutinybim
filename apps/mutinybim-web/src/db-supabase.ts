@@ -121,9 +121,14 @@ export function webRest(options: SupabaseStoreOptions) {
     return { data, contentRange: response.headers.get("content-range") };
   }
 
-  async function selectRows(table: string, params: Record<string, string>): Promise<readonly unknown[]> {
+  async function selectData(table: string, params: Record<string, string>): Promise<unknown> {
     const query = new URLSearchParams(params).toString();
     const { data } = await request(`/rest/v1/${table}${query ? `?${query}` : ""}`);
+    return data;
+  }
+
+  async function selectRows(table: string, params: Record<string, string>): Promise<readonly unknown[]> {
+    const data = await selectData(table, params);
     return isReadonlyArray(data) ? data : [];
   }
 
@@ -146,11 +151,11 @@ export function webRest(options: SupabaseStoreOptions) {
     return data;
   }
 
-  return { request, selectRows, selectOne, countRows, rpc };
+  return { request, selectData, selectRows, selectOne, countRows, rpc };
 }
 
 export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
-  const { request, selectRows, selectOne, countRows, rpc } = webRest(options);
+  const { request, selectData, selectRows, selectOne, countRows, rpc } = webRest(options);
   const userById = async (id: string) => toUser(await selectOne("users", { select: "*", id: eq(id) }));
 
   return {
@@ -177,25 +182,24 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
     },
     invitations: {
       async create(input) {
-        return (await rpc("web_create_model_invitation", { p_id: input.id, p_model: input.modelId, p_owner: input.ownerId,
+        return (await rpc("web_create_model_invitation", { p_id: input.id, p_model: input.modelId, p_owner: input.inviterId,
           p_email: normalizeInviteEmail(input.email), p_role: input.role, p_token_hash: input.tokenHash, p_expires_at: input.expiresAt.toISOString() })) === true;
       },
       async outgoing(modelId, ownerId) {
-        return (await selectRows("model_invitations", { select: "id,model_id,email,role,invited_by,created_at,expires_at",
-          model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), order: "created_at,id" })).map(invitationRow);
+        const rows = await rpc("web_outgoing_model_invitations", { p_model: modelId, p_owner: ownerId });
+        if (!Array.isArray(rows)) throw new Error("[mutinybim-web supabase-db] expected an invitation list");
+        return rows.map(invitationRow);
       },
       async answered(modelId, ownerId, limit) {
-        return readRows(answeredInvitationSchema, await selectRows("model_invitations", { select: ANSWERED_COLUMNS,
+        return readRows(answeredInvitationSchema, await selectData("model_invitations", { select: ANSWERED_COLUMNS,
           model_id: eq(modelId), invited_by: eq(ownerId), state: "neq.open", order: "answered_at.desc,id.desc", limit: String(limit) }), "answered invitations");
       },
       async accepted(modelId) {
-        return readRows(answeredInvitationSchema, await selectRows("model_invitations", { select: ANSWERED_COLUMNS,
+        return readRows(answeredInvitationSchema, await selectData("model_invitations", { select: ANSWERED_COLUMNS,
           model_id: eq(modelId), state: eq("accepted"), answered_by: "not.is.null", order: "answered_at.desc,id.desc" }), "accepted invitations");
       },
       async cancel(id, modelId, ownerId) {
-        const { data } = await request(`/rest/v1/model_invitations?${new URLSearchParams({ id: eq(id), model_id: eq(modelId), invited_by: eq(ownerId), state: eq("open"), select: "id" })}`,
-          { method: "PATCH", prefer: "return=representation", body: { state: "cancelled", answered_at: now() } });
-        return Array.isArray(data) && data.length === 1;
+        return (await rpc("web_cancel_model_invitation", { p_id: id, p_model: modelId, p_owner: ownerId })) === true;
       },
       async byToken(tokenHash) {
         const rows = await rpc("web_open_model_invitations", { p_email: null, p_token_hash: tokenHash });
@@ -501,7 +505,7 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       return editors;
     },
     async teamGrantsOf(modelId) {
-      return readRows(teamGrantSchema, await selectRows("team_shares", { select: "role,created_at", model_id: eq(modelId), order: "created_at.asc" }), "team grants");
+      return readRows(teamGrantSchema, await selectData("team_shares", { select: "role,created_at", model_id: eq(modelId), order: "created_at.asc" }), "team grants");
     },
     async sharesOf(modelId) {
       const rows = await selectRows("model_shares", {
