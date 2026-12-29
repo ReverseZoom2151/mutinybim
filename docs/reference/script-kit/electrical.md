@@ -8,8 +8,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`electrical.comparePowerVariants`](#electricalcomparepowervariants): Compare two declared port graphs on one saved revision.
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
+- [`electrical.loadBasis`](#electricalloadbasis): An electrical load basis for an engineering handoff, one row per listed consumer: a part and its electrical connector in the model, a source that declares its facts, or both.
 - [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
+- [`electrical.reviewEquipmentSupply`](#electricalreviewequipmentsupply): Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID.
 - [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load as a power_apparent Measure, including its connection type.
 - [`electrical.loadScenarios`](#electricalloadscenarios): Totals declared simultaneous-load scenarios on one panel's circuits: what if these circuits run together?
 - [`electrical.placeLoadScenarios`](#electricalplaceloadscenarios): Places the same declared scenarios on a sheet as a live calculation block (electrical.load_scenarios), for one panel: the scenarios are stored on the block and the totals are worked out from the circuits each time the sheet draws, so a load edit reprints them and an undo prints them as before.
@@ -24,6 +26,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.setBranchWire`](#electricalsetbranchwire): Set a single-set branch wire size for voltage drop.
 - [`electrical.boxFill`](#electricalboxfill): Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition).
 - [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
@@ -114,6 +117,51 @@ export default defineScript({
 
 </details>
 
+## electrical.loadBasis
+
+An electrical load basis for an engineering handoff, one row per listed consumer: a part and its electrical connector in the model, a source that declares its facts, or both. Keeps real power (W), apparent power (VA), frequency (Hz), coincidence (a ratio) and inrush (A) as separate typed values and never derives one from another. A connector gives its apparent power and voltage; a part's nameplate value counts only when the part has one electrical connector. Declared values count only while their pin matches the digest saved on a drawing underlay (sha256, sha384 or sha512); a disagreement between the source and the model is listed, not resolved. The connected subtotals say how many rows fed them. Phase comes only from a pinned source. Runs on a saved revision and edits nothing. A row with anything missing stays unverified and lists it; the result is not a demand, a service size or a utility answer. Include the parts, their part types and the source underlays in reads.
+
+```ts
+loadBasis(ctx: ScriptContext, spec: LoadBasisSpec): LoadBasisReport
+```
+
+Topics: load basis, electrical load list, consumer list, connected load, real power, apparent power, VA, watts, coincidence, inrush, engineering handoff, source pin, missing inputs
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * An electrical load basis for a handoff to an electrical engineer (Showcase sheet G-942, second table). Read-only:
+ * nothing is edited, so there is nothing to approve. Each row keeps apart what the part says in the model, what a
+ * pinned source declares and what is still missing. The subtotals say how many rows fed them. Not a demand or a
+ * service size.
+ */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["rec-110", "underlay-g942-consumer-schedule"] },
+  parameters: {},
+  run(ctx) {
+    // The pump's schedule page isn't linked in the Showcase, so its pin reads as missing and its values aren't counted.
+    const schedule = { underlayId: "underlay-g942-consumer-schedule", digest: "sha256:" + "7d3a".repeat(16), locator: "Consumer schedule, row P-01" };
+    const report = electrical.loadBasis(ctx, { consumers: [
+      { id: "R-04", label: "Wall receptacle, Level 1 east wall", native: { partId: "rec-110", connectorId: "power" } },
+      { id: "P-01", label: "Booster pump (schedule only)", declared: { source: schedule, facts: {
+        connectedW: units.of("power_real", 2, "kW"), connectedVa: units.of("power_apparent", 2.5, "kVA"), frequency: units.of("frequency", 60, "Hz"),
+        coincidence: units.of("ratio", 0.8, "1"), inrush: units.of("current", 18, "A"), phase: "three_phase",
+      } } },
+      { id: "FUT-1", label: "Future process line", exclusion: "Outside this handoff; a later phase" },
+    ] });
+    ctx.report("Load basis by consumer", report.rows.map((r) => ({ id: r.id, state: r.state, counted: r.counted, missing: r.missing })));
+    ctx.report("Connected subtotals", report.connectedSubtotals);
+    ctx.report("Full load basis report", report);
+  },
+});
+```
+
+</details>
+
 ## electrical.schoolLightingMinimum2020
 
 Check the NEC 2020 Table 220.12 general lighting minimum for a school or university. Give positive area served by the supply under this row. Uses the US customary rate of 3 VA/ft² including continuous loading, converting the input to ft². Verify the adopted table before permit use. Compare against lighting used for sizing without summing the two or adding 25% again. Leaves panel schedules, demand and connected loads unchanged.
@@ -161,6 +209,39 @@ export default defineScript({
   run(ctx) {
     const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });
     ctx.report("Luminaire evidence", evidence);
+  },
+});
+```
+
+</details>
+
+## electrical.reviewEquipmentSupply
+
+Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID. A nearby outlet, old connection point or same-mark proxy cannot prove a fan is fed. Shows inline disconnects, separate or candidate-only paths, circuit positions and unassessed cases. Uses electrical.supply_path with reads: { all: true }. Verifies radial connectivity only, never ratings, energized state or equipment identity.
+
+```ts
+reviewEquipmentSupply(ctx: ScriptContext, spec: EquipmentSupplySpec): EquipmentSupplyReview
+```
+
+Topics: equipment supply, fan circuit, exhaust fan, circuit proxy, equipment connection, power provision, disconnect path, dedicated outlet, receptacle or fan, compare circuits, electrical.supply_path
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Compare actual part IDs. A circuit number by itself cannot tell us which load it serves.
+    ctx.report("Fan and candidate connections", electrical.reviewEquipmentSupply(ctx, {
+      sourceId: "lp-1",
+      equipmentId: "ef-1",
+      candidateIds: ["disc-ef-1", "rec-105"],
+    }));
   },
 });
 ```
@@ -689,6 +770,44 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
     electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });
+  },
+});
+```
+
+</details>
+
+## electrical.setBranchWire
+
+Set a single-set branch wire size for voltage drop. Keeps the breaker, sizes the equipment grounding conductor by NEC 250.122(B) from the breaker minimum and preserves a larger ground. For an existing circuit include its link, panel and members in reads. Give necEdition or also read determinations and views for the code basis. Check installation conditions separately. To return to breaker defaults, clear conductors with edit_service_link.
+
+```ts
+setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult
+```
+
+Topics: branch wire, voltage drop, upsize wire, equipment ground, grounding conductor, EGC, panel schedule wire, manual wire override, NEC 250.122(B)
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Show a larger branch conductor and matching equipment ground for voltage drop." },
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Annex", elevation: units.ft(0) });
+    const at = (x: number) => ({ x: units.ft(x), y: units.ft(0) });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2), mark: "LP" });
+    const outlet = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: at(100) });
+    const linkId = ctx.id("branch");
+    ctx.edit({ type: "create_service_link", linkId, sourceId: panel.id, positions: [1], members: [{ elementId: outlet.id, connector: "power" }], electrical: { ratingA: 20 } });
+    // A design choice for the example. Check the actual voltage drop separately.
+    const result = electrical.setBranchWire(ctx, { linkId, phaseSize: "10", necEdition: "2020" });
+    ctx.report("20 A branch with #10 copper and #10 equipment ground", result);
+    ctx.label("Upsize branch wire and equipment ground for voltage drop");
   },
 });
 ```

@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { DEFAULT_SETTINGS, OPENING_SILL_KEY, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, OPENING_SILL_KEY, planUnderlayOpening, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { building, defineScript, documents, runScript, searchReference, sliceModel, units } from "../src";
 import type { OpeningFromCadSpec } from "../src/underlay-opening";
 import openingFromCadExample from "../examples/opening-from-cad";
@@ -100,6 +100,56 @@ describe("documents.openingFromCad", () => {
     const tall = await run({ segments: [openingLine], ask: { ...ask, height: 2800 } });
     expect(tall.result).toEqual({ status: "not_placed", reason: expect.stringContaining("would be above wall") });
     for (const r of [face, chained, missing, tall]) expect(r.model.elements["op-1"]).toBeUndefined();
+  });
+
+  it("does not trim an overhanging line to the wall or cut a line across the wall", async () => {
+    for (const [x1, y1, x2, y2, why] of [[-2, 0, 1100, 0, "past the end"], [4800, 0, 6002, 0, "past the end"], [2600, -2, 2600, 2, "across the wall"]] as const) {
+      const line = { from: { x: x1, y: y1 }, to: { x: x2, y: y2 } };
+      const { result, model } = await run({ segments: [{ x1, y1, x2, y2, layer: "A-OPENING" }], ask: { ...ask, line } });
+      expect(result).toMatchObject({ status: "not_placed", reason: expect.stringContaining(why) });
+      expect(model.elements["op-1"]).toBeUndefined();
+    }
+  });
+
+  it("keeps a fractional jamb and the other at the exact wall end", async () => {
+    const x1 = 4200.0006;
+    const line = { from: { x: x1, y: 0 }, to: { x: 6000, y: 0 } };
+    const { model } = await run({ segments: [{ ...openingLine, x1, x2: 6000 }], ask: { ...ask, line } });
+    const opening = model.elements["op-1"];
+    if (opening?.kind !== "opening") throw new Error("expected an opening at the end");
+    expect(opening.offset - opening.width / 2).toBeCloseTo(x1, 6);
+    expect(opening.offset + opening.width / 2).toBeCloseTo(6000, 6);
+  });
+
+  it("checks the full wall profile and requires a straight host and live drawing", async () => {
+    const { model, result } = await run({ segments: [openingLine], ask });
+    const wall = model.elements[result.wall ?? ""], drawing = model.elements["arch-plan"];
+    if (wall?.kind !== "wall" || drawing?.kind !== "drawing_underlay") throw new Error("expected a wall and drawing");
+    const bodyProfile = [0, 3100, 3100, 6000].map((atMm, i) => ({ atMm, baseMm: 0, topMm: i < 2 ? 3000 : 1250 }));
+    const stepped = { ...model, elements: { ...model.elements, [wall.id]: { ...wall, bodyProfile } } };
+    const spec = { underlayId: drawing.id, wallId: wall.id, line: ask.line, openingLayers: ask.openingLayers, heightMm: 1100, sillMm: 300 };
+    expect(planUnderlayOpening(stepped, spec, "op-2")).toMatchObject({ ok: false, reason: expect.stringContaining("profile") });
+    const level = model.elements[LEVEL];
+    if (level?.kind !== "level") throw new Error("expected the host level");
+    const placement = { kind: "path", levelId: level.id, start: wall.start, segments: [{ kind: "arc", to: wall.end, bulge: 0.25 }], offsetMm: 0, lateral: "center" } as const;
+    const curved = { ...model, elements: { ...model.elements, [wall.id]: { ...wall, placement } } };
+    expect(planUnderlayOpening(curved, spec, "op-2")).toMatchObject({ ok: false, reason: expect.stringContaining("straight wall") });
+    const removed = { ...model, elements: { ...model.elements, [drawing.id]: { ...drawing, deleted: true } } };
+    expect(() => planUnderlayOpening(removed, spec, "op-2")).toThrow(/not a linked drawing/);
+  });
+
+  it("projects exactly the coordinates matched against the stored line", async () => {
+    let reads = 0;
+    const line = { from: { get x() { return ++reads <= 2 ? 2400 : 2950; }, y: 0 }, to: { x: 3500, y: 0 } };
+    const { model } = await run({ segments: [openingLine], ask: { ...ask, line } });
+    expect(model.elements["op-1"]).toMatchObject({ offset: 2950, width: 1100 });
+  });
+
+  it("rejects a misspelt tolerance or a misplaced endpoint option", async () => {
+    const wrong = { ...ask, tolerence: units.mm(50) };
+    await expect(run({ segments: [openingLine], ask: wrong })).rejects.toThrow(/tolerence/);
+    const line = { ...ask.line, from: { ...ask.line.from, z: 30 } };
+    await expect(run({ segments: [openingLine], ask: { ...ask, line } })).rejects.toThrow(/line.from.*z/);
   });
 
   it("refuses an empty opening layer list as misuse", async () => {

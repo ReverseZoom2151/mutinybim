@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "../commands";
+import { fineLengthText } from "../display-units";
+import { cross, dot, length, scale, sub } from "../geometry";
+import { wallBaseAtMm, wallProfileCoversBand, wallProfileStretch } from "../placement/wall-span";
+import { isLiveElement } from "../store";
 import { levelOf } from "../fields/providers/spatial";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
 import type { ModelState } from "../types";
-import { isCalibrated } from "./space-geometry";
+import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
 
 /** Values an opening placed from a drawing line keeps, so a person can find the line it came from. */
@@ -29,7 +33,7 @@ export type UnderlayOpeningPlan =
   | { readonly ok: true; readonly command: Extract<Command, { type: "create_hosted" }>; readonly layer: string; readonly alongMm: number; readonly widthMm: number }
   | { readonly ok: false; readonly reason: string };
 
-const mmText = (value: number) => `${Number(value.toFixed(1))} mm`;
+const mmText = (value: number) => fineLengthText(value, "metric");
 const sameEnd = (ax: number, ay: number, p: { readonly x: number; readonly y: number }) => ax === p.x && ay === p.y;
 
 /**
@@ -41,24 +45,28 @@ const sameEnd = (ax: number, ay: number, p: { readonly x: number; readonly y: nu
  */
 export function planUnderlayOpening(model: ModelState, spec: UnderlayOpeningSpec, openingId: string): UnderlayOpeningPlan {
   const underlay = model.elements[spec.underlayId];
-  if (underlay?.kind !== "drawing_underlay") throw new Error(`"${spec.underlayId}" is not a linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
+  if (!isLiveElement(underlay) || underlay.kind !== "drawing_underlay") throw new Error(`"${spec.underlayId}" is not a linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
   if (underlay.source.format !== "dxf" && underlay.source.format !== "dwg") throw new Error(`"${spec.underlayId}" is a ${underlay.source.format.toUpperCase()}, not a CAD drawing. Openings are placed from a linked DXF or DWG line.`);
   if (!underlay.vectors || !isCalibrated(underlay)) throw new Error(`"${spec.underlayId}" has no calibrated stored linework. Set its scale first.`);
-  if (underlay.placement && underlay.placement.kind !== "level") throw new Error(`"${spec.underlayId}" is not on a level plan.`);
-  const levelId = underlay.placement?.levelId ?? underlay.levelId;
+  const levelId = underlayHostLevelId(underlay);
+  if (!levelId) throw new Error(`"${spec.underlayId}" is not on a level plan.`);
+  const level = model.elements[levelId];
+  if (!isLiveElement(level) || level.kind !== "level") throw new Error("Read the linked drawing's host level before placing openings.");
   const wall = model.elements[spec.wallId];
-  if (wall?.kind !== "wall") throw new Error(`"${spec.wallId}" is not a wall this script read.`);
+  if (!isLiveElement(wall) || wall.kind !== "wall") throw new Error(`"${spec.wallId}" is not a wall this script read.`);
   const { heightMm, sillMm } = spec;
   const toleranceMm = spec.toleranceMm ?? 5;
-  if (!(heightMm > 0) || !(sillMm >= 0) || !(toleranceMm > 0)) throw new Error("Give a positive height and tolerance and a sill at or above the wall's floor.");
-  const named = spec.openingLayers.map((name) => name.trim().toUpperCase()).filter(Boolean);
-  if (!named.length) throw new Error("Name at least one opening layer, such as \"A-OPENING\".");
-  const { from, to } = spec.line;
+  if (![heightMm, sillMm, toleranceMm].every(Number.isFinite) || !(heightMm > 0) || !(sillMm >= 0) || !(toleranceMm > 0)) throw new Error("Give a positive height and tolerance and a sill at or above the wall's floor.");
+  const named = new Set(spec.openingLayers.map((name) => name.trim().toUpperCase()).filter(Boolean));
+  if (!named.size) throw new Error("Name at least one opening layer, such as \"A-OPENING\".");
+  const requested = spec.line;
+  const a = requested.from, b = requested.to;
+  const from = { x: a.x, y: a.y }, to = { x: b.x, y: b.y };
   if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) throw new Error("Give both line ends as finite drawing coordinates.");
 
   const layers = underlay.vectors.layers;
   const layerName = (index: number) => layers[index]?.name ?? "0";
-  const isOpeningLayer = (index: number) => named.includes(layerName(index).toUpperCase());
+  const isOpeningLayer = (index: number) => named.has(layerName(index).toUpperCase());
   const matches = underlay.vectors.segments.filter(([ax, ay, bx, by]) =>
     (sameEnd(ax, ay, from) && sameEnd(bx, by, to)) || (sameEnd(ax, ay, to) && sameEnd(bx, by, from)));
   if (!matches.length) return { ok: false, reason: "The drawing has no stored line with those two ends. Copy the ends exactly from the drawing." };
@@ -70,25 +78,32 @@ export function planUnderlayOpening(model: ModelState, spec: UnderlayOpeningSpec
   if (joined) return { ok: false, reason: "The line continues into another line on an opening layer, as an arc or polyline does. Only a single straight line places an opening." };
 
   if (levelOf(model.elements, wall)?.id !== levelId) return { ok: false, reason: `Wall ${wall.id} is not on the drawing's level.` };
+  if (wall.placement?.kind === "path") return { ok: false, reason: "Choose a straight wall for this opening. The selected wall follows a path." };
   const frame = resolveUnderlayFrame(model.elements, underlay);
   const line = hostLineOf(wall, model.elements);
   if (!frame || !line) return { ok: false, reason: "The drawing's saved placement or the wall's line is not available." };
-  const dx = line.end.x - line.start.x, dy = line.end.y - line.start.y, length = Math.hypot(dx, dy);
-  if (!(length > 0)) throw new Error(`Wall ${wall.id} has no length.`);
-  const ux = dx / length, uy = dy / length;
+  const axis = sub(line.end, line.start), span = length(axis);
+  if (!Number.isFinite(span) || !(span > 0)) throw new Error(`Wall ${wall.id} has no length.`);
+  const direction = scale(axis, 1 / span);
   const stations: number[] = [];
   for (const end of [from, to].map((p) => underlayPointToModel3d(frame, underlay.calibration, p))) {
-    const rx = end.x - line.start.x, ry = end.y - line.start.y;
-    const off = Math.abs(rx * -uy + ry * ux), s = rx * ux + ry * uy;
+    const delta = sub(end, line.start);
+    const off = Math.abs(cross(direction, delta)), s = dot(delta, direction);
+    if (!Number.isFinite(off) || !Number.isFinite(s)) return { ok: false, reason: "The line cannot be mapped through the drawing's saved placement." };
     if (off > toleranceMm) return { ok: false, reason: `A line end is ${mmText(off)} off the line of wall ${wall.id}, more than ${mmText(toleranceMm)}.` };
-    if (s < -toleranceMm || s > length + toleranceMm) return { ok: false, reason: `A line end is past the end of wall ${wall.id}.` };
-    stations.push(Math.min(length, Math.max(0, s)));
+    // The named tolerance permits a sideways offset, never shortening the opening to make it fit.
+    if (s < -1e-6 || s > span + 1e-6) return { ok: false, reason: `A line end is past the end of wall ${wall.id}.` };
+    stations.push(Math.min(span, Math.max(0, s)));
   }
   const [s0 = 0, s1 = 0] = stations;
-  const round = (value: number) => Math.round(value * 1000) / 1000;
-  const widthMm = round(Math.abs(s1 - s0)), alongMm = round((s0 + s1) / 2);
-  if (!(widthMm > 0)) return { ok: false, reason: "The line runs across the wall, not along it, so it gives no opening width." };
+  const alongMm = (s0 + s1) / 2;
+  // Never round one jamb past the wall end when the other lands between millimetres.
+  const widthMm = Math.min(Math.abs(s1 - s0), 2 * alongMm, 2 * (span - alongMm));
+  if (!(widthMm > 1e-6)) return { ok: false, reason: "The line runs across the wall, not along it, so it gives no opening width." };
   if (sillMm + heightMm > wall.height + 1e-6) return { ok: false, reason: `The opening's head at ${mmText(sillMm + heightMm)} would be above wall ${wall.id} (${mmText(wall.height)}).` };
+  const bottom = wallBaseAtMm(wall, alongMm) + sillMm;
+  const stretch = wallProfileStretch(wall, alongMm - widthMm / 2, alongMm + widthMm / 2, wall.height);
+  if (!wallProfileCoversBand(stretch, bottom, bottom + heightMm)) return { ok: false, reason: `The opening would extend outside the profile of wall ${wall.id}.` };
   const layer = layerName(chosen[4]);
   return { ok: true, layer, alongMm, widthMm, command: {
     type: "create_hosted", elementId: openingId, kind: "opening", openingType: "opening", hostId: wall.id, s: alongMm, side: 1,

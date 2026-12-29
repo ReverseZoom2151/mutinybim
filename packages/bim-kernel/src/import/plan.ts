@@ -394,6 +394,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       kind: "level",
       version: 0,
       authoredRev: {},
+      partition: GLOBAL_PARTITION,
       name,
       elevationMm: Math.round(storey.elevationMm * 10) / 10,
       source: { referenceId: opts.referenceId, storeyId: storey.sourceId, storeyName: storey.name },
@@ -467,7 +468,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     });
     if (selected) return [g.sourceId, g];
     withheldSlopeGroupCount++;
-    return [g.sourceId, { ...g, stated: { systemKind: g.stated.systemKind, classId: g.stated.classId } }];
+    const { pipeSlopeBands: _withheld, ...stated } = g.stated;
+    return [g.sourceId, { ...g, stated }];
   }));
   if (withheldSlopeGroupCount > 0) notes.add(`Reviewed slope criteria not supplied for ${withheldSlopeGroupCount} file system(s). Destination slope rules still apply.`);
   // Products by their type, read once on the first rule that asks (a file whose rules never ask doesn't build it).
