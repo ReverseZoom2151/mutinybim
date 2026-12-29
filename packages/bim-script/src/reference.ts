@@ -15194,6 +15194,39 @@ export interface CivilCadastralParcel {
   readonly proposedZone: { readonly type: "create_zone"; readonly zoneId: string; readonly name: string; readonly purpose: "civil.parcel"; readonly outline: { readonly levelId: string; readonly outline: readonly { readonly x: number; readonly y: number }[] } } | null;
   readonly note: string;
 }
+/** civil.reviewCadastralParcels: every parcel in one file, each read or turned away on its own. */
+export interface CivilCadastralParcelsSpec {
+  /** A GeoJSON FeatureCollection (with a crs member), a WKT MULTIPOLYGON or one WKT POLYGON per line. At most 1 MiB, 200 parcels, 10,000 corners. */
+  readonly text: string;
+  /** Its ending says the format: .geojson, .json or .wkt. */
+  readonly fileName: string;
+  /** An EPSG code. Must be the saved site's CRS. */
+  readonly crsCode: string;
+  /** Propose one civil.parcel zone per parcel on this level, only when every parcel was read, saved only when the run is applied. */
+  readonly keepOnLevel?: string;
+  /** Optional sha384: or sha512: digest recorded for the file. */
+  readonly digest?: string;
+}
+export interface CivilCadastralParcels {
+  readonly format: "geojson" | "wkt"; readonly crsCode: string; readonly linearUnit: "m" | "ft" | "ftUS"; readonly gridScaleFactor: number;
+  readonly fileName: string; readonly digest?: string;
+  readonly features: number; readonly read: number; readonly refused: number;
+  /** The read parcels' areas added up, m². Overlaps are not taken out. */
+  readonly totalAreaM2: number;
+  readonly parcels: readonly {
+    /** 1 for the file's first parcel. */
+    readonly index: number;
+    /** The feature's name, parcel or id; null for WKT. */
+    readonly label: string | null;
+    readonly status: "read" | "refused";
+    /** Present only when refused. */
+    readonly reason?: string;
+    /** Present only when read. */
+    readonly parcel?: Omit<CivilCadastralParcel, "fileName" | "digest" | "proposedZone" | "note">;
+    readonly proposedZone: CivilCadastralParcel["proposedZone"];
+  }[];
+  readonly note: string;
+}
 export interface CivilYieldStudySpec {
   readonly display: "imperial" | "metric";
   /** Each control is needed; a missing one gives not_checked naming it. */

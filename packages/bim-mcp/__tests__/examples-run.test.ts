@@ -903,6 +903,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report?.[0]).toMatchObject({ label: "Cadastral parcel", value: { vertices: 4, perimeterM: 97.536, proposedZone: "parcel-syn-0001" } });
   }, 120_000);
 
+  // #2330: several parcels in one file, each read or turned away on its own.
+  it("showcase-cadastral-parcels reads lots B-1a and B-1b, turns the easement with a hole away, and writes nothing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["showcase-cadastral-parcels"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "C-140 lots review", value: {
+      features: 3, read: 2, refused: 1,
+      lots: [
+        { label: "Lot B-1a", status: "read" },
+        { label: "Lot B-1b", status: "read" },
+        { label: "Drainage easement", status: "refused", reason: expect.stringContaining("holes") },
+      ],
+    } }]);
+    expect(result.model.elements["sheet-c140"]).toMatchObject({ kind: "sheet", number: "C-140" });
+  }, 120_000);
+
+  it("cadastral-parcels lands three lots as civil.parcel zones only through the applied run", async () => {
+    const result = await run("cadastral-parcels");
+    const zones = ofKind(result.model, "zone");
+    expect(zones.map((z) => field<string>(z, "purpose"))).toEqual(["civil.parcel", "civil.parcel", "civil.parcel"]);
+    expect(result.report?.[0]).toMatchObject({ label: "Cadastral lots", value: { features: 3, read: 3, refused: 0 } });
+  }, 120_000);
+
   // #2342: a received control list checked against the saved benchmarks; the new point is staged as a benchmark.
   it("survey-control finds one match, one 30 mm off, one new point and one in the wrong unit, and adds only the new point", async () => {
     const result = await run("survey-control");

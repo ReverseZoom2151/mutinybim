@@ -35103,6 +35103,65 @@ export default defineScript({
 });
 ```
 
+## Parcel B-1 as two lots from one survey file (C-140)
+
+Reads a made-up surveyor's GeoJSON giving Parcel B-1 as lots B-1a and B-1b plus a drainage easement, in the saved EPSG:2283 grid. Each feature is read on its own: the two lots are read and add up to Parcel B-1, the easement has a hole and is turned away with that reason. Reads only.
+
+Run it: `npm run example -- showcase-cadastral-parcels --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/showcase-cadastral-parcels.ts`](../../packages/bim-script/examples/showcase-cadastral-parcels.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Parcel B-1 as two lots and an easement from one made-up survey GeoJSON, read on the Showcase (sheet C-140).
+ *
+ * The file is in the site's saved grid: EPSG:2283, US survey feet, grid scale
+ * 0.99995. Each feature is read on its own. Lots B-1a and B-1b are read and
+ * together make up Parcel B-1. The drainage easement has a hole, so it is
+ * turned away with that reason, and the file is not kept. Reads only.
+ * Run: npm run example -- showcase-cadastral-parcels --showcase
+ */
+import { civil, defineScript } from "@permitzip/bim-script";
+
+const W = -43.997712;
+const E = 255.986688;
+const S = -35.998128;
+const N = 103.994592;
+const SPLIT = 105.994488;
+const ring = (corners: readonly (readonly [number, number])[]) => [...corners, corners[0]];
+const TEXT = JSON.stringify({
+  type: "FeatureCollection",
+  crs: { type: "name", properties: { name: "urn:ogc:def:crs:EPSG::2283" } },
+  features: [
+    { type: "Feature", properties: { name: "Lot B-1a" }, geometry: { type: "Polygon", coordinates: [ring([[W, S], [SPLIT, S], [SPLIT, N], [W, N]])] } },
+    { type: "Feature", properties: { name: "Lot B-1b" }, geometry: { type: "Polygon", coordinates: [ring([[SPLIT, S], [E, S], [E, N], [SPLIT, N]])] } },
+    {
+      type: "Feature", properties: { name: "Drainage easement" },
+      geometry: { type: "Polygon", coordinates: [ring([[W, S], [W + 20, S], [W + 20, S + 20], [W, S + 20]]), ring([[W + 5, S + 5], [W + 5, S + 15], [W + 15, S + 15], [W + 15, S + 5]])] },
+    },
+  ],
+});
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    // The file is in the Showcase's saved grid; elsewhere the CRS check refuses it. Say so and stop.
+    if (!ctx.model.ofKind("zone").some((z) => z.id === "civil-parcel-1")) {
+      ctx.report("C-140 lots review", "No Parcel B-1 here. Run this on the Showcase.");
+      return;
+    }
+    const review = await civil.reviewCadastralParcels(ctx, { text: TEXT, fileName: "parcel-b1-lots.geojson", crsCode: "EPSG:2283" });
+    ctx.report("C-140 lots review", {
+      features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      lots: review.parcels.map((p) => ({ index: p.index, label: p.label, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null })),
+      note: review.note,
+    });
+    ctx.label(`Parcel B-1 survey file: ${review.read} lots read, ${review.refused} turned away`);
+  },
+});
+```
+
 ## Check a received survey control list against the saved benchmarks (C-134)
 
 Compares a made-up owner's control list (EPSG:2283, NAD83, NAVD88, US survey feet) with the site's saved benchmarks: BM-2 matches, BM-3 is 30 mm off, CP-10 is new and BM-4 came in international feet, so it is not compared. Stages CP-10 as a site benchmark, saved only when the run is applied. On a new model it first saves the same made-up site frame.
@@ -35230,6 +35289,53 @@ export default defineScript({
       planCornersMm: review.model, proposedZone: review.proposedZone?.zoneId ?? null, note: review.note,
     });
     ctx.label(`Parcel SYN-0001: ${review.areaM2} m², proposed as a parcel zone`);
+  },
+});
+```
+
+## Bring several lots from one survey file
+
+Sets a made-up base point and NAD83 State Plane CRS in US survey feet, reads three adjoining 50 ft by 60 ft lots from one WKT MULTIPOLYGON, reports each lot on its own, and proposes one civil.parcel zone per lot, saved only when the run is applied.
+
+Run it: `npm run example -- cadastral-parcels`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cadastral-parcels.ts`](../../packages/bim-script/examples/cadastral-parcels.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Bring several lots from one survey file into the model, for lot consolidation.
+ *
+ * The script sets a made-up project base point and a projected CRS (NAD83
+ * State Plane, US survey feet), then reads three adjoining 50 ft by 60 ft lots
+ * given as one WKT MULTIPOLYGON in that CRS. Each lot is placed through the
+ * site frame and reported on its own. Every lot was read, so the review
+ * proposes one civil.parcel zone per lot: normal edits, saved only when the
+ * person applies the run. A lot turned away (a hole, a self-crossing ring)
+ * would be reported with its reason, and nothing would be proposed.
+ * npm run example -- cadastral-parcels
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const lot = (west: number) => `((${west} 2000020, ${west + 50} 2000020, ${west + 50} 2000080, ${west} 2000080, ${west} 2000020))`;
+const LOTS = `MULTIPOLYGON (${[1500010, 1500060, 1500110].map(lot).join(", ")})`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // The lots' grid positions are near this made-up base point.
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcels(ctx, { text: LOTS, fileName: "SYN-LOTS.wkt", crsCode: "EPSG:2283", keepOnLevel: level });
+    ctx.report("Cadastral lots", {
+      features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      lots: review.parcels.map((p) => ({ index: p.index, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null, proposedZone: p.proposedZone?.name ?? null })),
+      note: review.note,
+    });
+    ctx.label(`${review.read} lots read, ${review.totalAreaM2} m² together, proposed as parcel zones`);
   },
 });
 ```

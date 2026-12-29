@@ -8196,6 +8196,14 @@ export default defineScript({
     searchPhrases: ["import a parcel from geojson", "bring a parcel boundary from a wkt file", "read a survey parcel file", "compare the survey parcel with the drawn parcel", "cadastral parcel"],
   },
   {
+    name: "civil.reviewCadastralParcels",
+    summary: "Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its name from the feature's name, parcel or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Adds up the read parcels' areas (overlaps are not taken out). A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.",
+    signature: "reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>",
+    example: kitExampleSource("cadastral-parcels"),
+    topics: ["civil", "cadastral", "parcels", "lots", "lot consolidation", "survey file", "geojson", "featurecollection", "wkt", "multipolygon", "crs", "epsg", "state plane", "grid scale", "site frame", "civil.parcel", "C-140"],
+    searchPhrases: ["import several parcels from geojson", "read all the lots in a survey file", "lot consolidation from a parcel file", "bring parcels from a multipolygon", "which parcels in the file can be read"],
+  },
+  {
     name: "civil.yieldStudy",
     summary: "Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.",
     signature: "yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy",
