@@ -69,7 +69,12 @@ executable if it is not in the usual place.
   digest. Accessibility trees stay in memory. Reports omit console and page
   error text. The runner requires a private folder outside source trees and
   stops recording at its size budget. A missing capture or failed report write
-  prevents a pass.
+  prevents a pass. The first line says redaction is on and that kept captures
+  are never redacted. Each look line names its captures by `sha384` digest, and
+  `checkTrace` reads a trace back through those digests: it refuses a trace over
+  the budget before reading it, and refuses the whole trace if one stored file
+  changed. Errors keep their type and our own refusal words only. Text redaction
+  can be turned off only in a test run against a loopback fixture page.
 
 ## Not in this slice
 

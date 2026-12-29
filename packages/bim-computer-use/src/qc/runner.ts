@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { insideSourceTree } from "../paths";
+import { redactError } from "../redact";
 import { BrowserDriver, findBrowser, type DriverEvent, type Observation } from "../cdp/browser";
 import { checkPageUrl, normalizeAllowedHost } from "../guards";
 import { checkAction, createPolicy, DEFAULT_LIMITS, type Policy } from "../policy";
@@ -200,8 +201,8 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
   } catch (error) {
     failed = true;
     if (error instanceof RefusedError) onRefusal(error.refusal);
-    notChecked.push({ what: "the rest of the run", why: error instanceof RefusedError ? `refused: ${error.refusal.code}` : `the browser run stopped (${error instanceof Error ? error.name : "error"})` });
-    trace.record({ kind: "error", errorType: error instanceof Error ? error.name : "unknown" });
+    notChecked.push({ what: "the rest of the run", why: error instanceof RefusedError ? `refused: ${error.refusal.code}` : `the browser run stopped (${redactError(error).errorType})` });
+    trace.record({ kind: "error", ...redactError(error) });
   } finally {
     await driver?.close().catch(() => undefined);
   }
@@ -279,6 +280,7 @@ async function recordLook(
     images.push([part, await driver.screenshot(clip)]);
   }
   await verify();
+  const digests: string[] = [];
   for (const [part, bytes] of images) {
     if (bytes.length <= 8 || !bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
       throw new RefusedError(refuse("evidence_unknown", "the screenshot was not a PNG"));
@@ -287,10 +289,12 @@ async function recordLook(
       notChecked.push({ what: `${part} capture, ${scheme} at ${width} px`, why: stored.detail });
       throw new RefusedError(stored);
     }
+    digests.push(stored.sha384);
     captures.push({ captureId: look.captureId, scheme, width, part, file: stored.file ?? null, sha384: stored.sha384, bytes: stored.bytes,
       ...(part === "toolbar" ? { toolbarId: "ribbon-commands" as const } : {}) });
   }
-  trace.record({ kind: "look", action: "look", capture: look.captureId, scheme, width, navigations: look.frame.navigations,
+  // The line names its captures by digest only, so a reader can check each stored file (#3503).
+  trace.record({ kind: "look", action: "look", capture: look.captureId, scheme, width, sha384: digests, navigations: look.frame.navigations,
     treeNodes: look.tree.nodes.length, complete: look.tree.complete, stopReason: look.tree.stopReason });
   for (const result of results) {
     checks.push({ id: result.id, scheme, width, status: result.status, summary: result.summary, findings: result.findings.map((finding) => ({ ...finding })), ...(result.notRead ? { notRead: result.notRead } : {}) });

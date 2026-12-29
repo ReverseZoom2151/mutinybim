@@ -80,7 +80,7 @@ describe("private folder (#3503)", () => {
   it("opens a session folder only after showing it is private", () => {
     const trace = writer();
     expect(path.basename(trace.dir)).toMatch(/^mutiny-cu-/);
-    expect(readdirSync(trace.dir)).toEqual([BLOB_DIR]);
+    expect(readdirSync(trace.dir).sort()).toEqual([BLOB_DIR, TRACE_FILE]);
   });
 });
 
@@ -128,25 +128,26 @@ describe("size budget and reading back", () => {
     for (const line of text.trimEnd().split("\n")) expect(Buffer.byteLength(line)).toBeLessThan(1024);
     const back = readTrace(trace.dir);
     expect(back).toMatchObject({ badLines: 0, tornLastLine: false });
-    expect(back.lines.map((line) => line.seq)).toEqual([...Array(51).keys()]);
+    expect(back.lines.map((line) => line.seq)).toEqual([...Array(52).keys()]);
+    expect(back.lines[0]).toMatchObject({ kind: "start", redaction: "on", keepCaptures: true, capturesRedacted: false });
     expect(back.lines.at(-1)).toMatchObject({ kind: "end", reason: "done" });
   });
 
   it("stops recording at the event limit and says so", () => {
-    const trace = writer({ budget: { maxEvents: 4 } });
+    const trace = writer({ budget: { maxEvents: 5 } });
     expect(trace.record({ kind: "a" })).toBeNull();
     expect(trace.record({ kind: "b" })).toBeNull();
     expect(trace.record({ kind: "c" })).toBeNull();
     expect(trace.record({ kind: "d" })).toMatchObject({ ok: false, code: "budget_exceeded" });
     expect(trace.record({ kind: "e" })).toMatchObject({ code: "budget_exceeded" });
     expect(trace.putBlob(Buffer.from("late"), "json")).toMatchObject({ code: "budget_exceeded" });
-    expect(readTrace(trace.dir).lines.map((line) => line.kind)).toEqual(["a", "b", "c", "stopped"]);
+    expect(readTrace(trace.dir).lines.map((line) => line.kind)).toEqual(["start", "a", "b", "c", "stopped"]);
   });
 
   it("stops at the byte budget, and shortens an over-long line instead of writing it", () => {
     const trace = writer({ budget: { maxLineBytes: 300, maxBytes: 4_000 } });
     trace.record({ kind: "big", detail: "x".repeat(1_000) });
-    expect(readTrace(trace.dir).lines[0]).toMatchObject({ kind: "line_too_long", of: "big" });
+    expect(readTrace(trace.dir).lines[1]).toMatchObject({ kind: "line_too_long", of: "big" });
     expect(trace.putBlob(Buffer.alloc(10_000), "json")).toMatchObject({ code: "budget_exceeded" });
   });
 
@@ -158,7 +159,7 @@ describe("size budget and reading back", () => {
     appendFileSync(file, "not json\n{\"v\":1,\"seq\":\"x\",\"t\":0,\"kind\":\"bad\"}\n{\"v\":1,\"seq\":4,");
     const before = readFileSync(file, "utf8");
     const back = readTrace(trace.dir);
-    expect(back.lines.map((line) => line.kind)).toEqual(["a", "b"]);
+    expect(back.lines.map((line) => line.kind)).toEqual(["start", "a", "b"]);
     expect(back).toMatchObject({ badLines: 2, tornLastLine: true });
     expect(readFileSync(file, "utf8")).toBe(before);
   });

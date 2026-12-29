@@ -11,6 +11,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import path from "node:path";
 import { z } from "zod";
 import { saidYes } from "./evidence";
+import { isLoopbackHostname } from "./guards";
 import { createPrivateFolder } from "./private-folder";
 import { redactTraceRecord } from "./redact";
 import { refuse, type Refusal } from "./refusal";
@@ -65,6 +66,34 @@ export interface TraceWriterOptions {
   /** Where the private session folder is made. Defaults to the system temp folder. */
   readonly parent?: string;
   readonly now?: () => number;
+  /**
+   * Test only: leave text fields readable for a fixture run. Refused outside a test run and for any page that is not
+   * on loopback, so no session the agent drives can turn redaction off.
+   */
+  readonly fixtureText?: { readonly pageUrl: string };
+}
+
+/** Refuses the fixture switch unless this is a test run against a loopback page. */
+function checkFixtureText(fixture: { readonly pageUrl: string }): Refusal | null {
+  if (process.env.NODE_ENV !== "test") return refuse("bad_policy", "text redaction can only be turned off in a test run");
+  let url: URL;
+  try {
+    url = new URL(fixture.pageUrl);
+  } catch {
+    return refuse("bad_url", "the fixture page is not a URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return refuse("scheme_not_allowed", "the fixture page must be served over http");
+  if (url.username || url.password) return refuse("credentials_in_url", "the fixture page URL carries credentials");
+  if (!isLoopbackHostname(url.hostname)) return refuse("host_not_loopback", "text redaction can only be turned off for a loopback fixture page");
+  return null;
+}
+
+/** JSON with object keys sorted, so the same tree always gives the same bytes and the same digest. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  });
 }
 
 export class TraceWriter {
@@ -81,10 +110,20 @@ export class TraceWriter {
     this.now = options.now ?? Date.now;
     this.started = this.now();
     mkdirSync(path.join(dir, BLOB_DIR));
+    // The session start says what this trace keeps, and that kept captures are never redacted.
+    this.record({
+      kind: "start",
+      redaction: options.fixtureText ? "off_for_fixture" : "on",
+      keepCaptures: options.keepCaptures,
+      capturesRedacted: false,
+      budget: { ...this.budget },
+    });
   }
 
   /** Makes a private session folder. A folder that cannot be shown to be private is removed and refused. */
   static open(options: TraceWriterOptions): TraceWriter | Refusal {
+    const fixture = options.fixtureText ? checkFixtureText(options.fixtureText) : null;
+    if (fixture) return fixture;
     const folder = createPrivateFolder("mutiny-cu-", options.parent);
     if (!saidYes(folder.private)) {
       rmSync(folder.dir, { recursive: true, force: true });
@@ -106,7 +145,7 @@ export class TraceWriter {
     if (this.stopped) return this.stopped;
     // One line is kept back so the "stopped" line always fits.
     if (this.seq + 1 >= this.budget.maxEvents) return this.stop("event count");
-    const full = redactTraceRecord({ ...record, v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started });
+    const full = redactTraceRecord({ ...record, v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started }, { text: this.options.fixtureText ? "fixture" : "redact" });
     let line = `${JSON.stringify(full)}\n`;
     if (Buffer.byteLength(line) > this.budget.maxLineBytes) {
       line = `${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: full.t, kind: "line_too_long", of: record.kind })}\n`;
@@ -130,6 +169,11 @@ export class TraceWriter {
     this.files += 1;
     this.bytes += bytes.byteLength;
     return { sha384: digest, bytes: bytes.byteLength, file };
+  }
+
+  /** Stores an accessibility tree once by digest. A tree that did not change gives the same digest and file. */
+  putTree(tree: unknown): StoredBlob | Refusal {
+    return this.putBlob(Buffer.from(canonicalJson(tree)), "json");
   }
 
   /** A finished report beside the trace, counted against the same budget. */

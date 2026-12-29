@@ -6,6 +6,7 @@ import path from "node:path";
 import { BrowserDriver } from "../src/cdp/browser";
 import { runQc } from "../src/qc/runner";
 import { TraceWriter } from "../src/trace";
+import { checkTrace } from "../src/trace-check";
 import fs from "node:fs";
 import { refuse } from "../src/refusal";
 
@@ -129,4 +130,13 @@ test("a refused report returns error and no report link", async () => {
   expect(result.outcome).toBe("error");
   expect(result.report?.outcome).toBe("error");
   expect(existsSync(path.join(result.dir!, "report.json"))).toBe(false);
+});
+
+test("a full run's trace names every stored capture by digest, and each one checks on read (#3503)", async () => {
+  synthetic();
+  const result = await runQc(input());
+  const checked = checkTrace(result.dir!);
+  const stored = readdirSync(path.join(result.dir!, "blobs")).length;
+  expect(stored).toBeGreaterThan(0);
+  expect(checked).toMatchObject({ ok: true, verified: stored, strayFiles: 0, badDigests: 0, badLines: 0, tornLastLine: false });
 });

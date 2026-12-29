@@ -3,6 +3,8 @@
 // One redaction function for every trace writer (#3503). It runs before anything reaches disk. Typed and read text
 // never lands in a trace; action names, refusal codes, capture ids, timings and digests stay readable.
 
+import { RefusedError, type RefusalCode } from "./refusal";
+
 /** Words that mark a field as carrying text. Keys are split into words on camelCase and separators first. */
 const TEXT_WORDS = new Set([
   "text", "value", "values", "name", "names", "label", "labels", "title", "description", "query", "password", "passwd",
@@ -57,18 +59,26 @@ export function scrubSecrets(value: string): string {
 const redactedText = (value: unknown): string =>
   typeof value === "string" ? `<redacted ${value.length} chars>` : "<redacted>";
 
-function redactValue(key: string | null, value: unknown, depth: number): unknown {
-  if (key !== null && isTextKey(key)) return redactedText(value);
+export interface RedactOptions {
+  /**
+   * `fixture` leaves text fields readable for a run against the local fixture page. Only `TraceWriter.open` sets it,
+   * after its own checks; URLs, secret shapes and suppressed steps are still redacted.
+   */
+  readonly text?: "redact" | "fixture";
+}
+
+function redactValue(key: string | null, value: unknown, depth: number, options: RedactOptions): unknown {
+  if (key !== null && isTextKey(key) && options.text !== "fixture") return redactedText(value);
   if (depth > 8) return "<redacted depth>";
   if (typeof value === "string") {
     if (key !== null && isUrlKey(key)) return redactUrl(value);
     if (key !== null && isOwnIdKey(key) && /^[A-Za-z0-9_-]{1,128}$/.test(value)) return value;
     return scrubSecrets(value);
   }
-  if (Array.isArray(value)) return value.slice(0, 200).map((item) => redactValue(key, item, depth + 1));
+  if (Array.isArray(value)) return value.slice(0, 200).map((item) => redactValue(key, item, depth + 1, options));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [childKey, child] of Object.entries(value)) out[childKey] = redactValue(childKey, child, depth + 1);
+    for (const [childKey, child] of Object.entries(value)) out[childKey] = redactValue(childKey, child, depth + 1, options);
     return out;
   }
   return value;
@@ -78,9 +88,22 @@ function redactValue(key: string | null, value: unknown, depth: number): unknown
  * Redacts one trace record. A record marked `suppressed` (a step in a protected field or a private window) keeps only
  * that a step happened.
  */
-export function redactTraceRecord(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
+export function redactTraceRecord(record: Readonly<Record<string, unknown>>, options: RedactOptions = {}): Record<string, unknown> {
   if (record.suppressed === true) {
     return { v: record.v, seq: record.seq, t: record.t, kind: "suppressed" };
   }
-  return redactValue(null, record, 0) as Record<string, unknown>;
+  return redactValue(null, record, 0, options) as Record<string, unknown>;
+}
+
+/** An error name we can trust to be a type name, not text from the app or page. */
+const ERROR_TYPE = /^[A-Z][A-Za-z0-9]{0,47}$/;
+
+/**
+ * What a trace may say about an error: its type, and for our own refusals the code and our own words. The message of
+ * any other error can carry text from the app or page, so it is never kept.
+ */
+export function redactError(error: unknown): { errorType: string; code?: RefusalCode; detail?: string } {
+  if (error instanceof RefusedError) return { errorType: "RefusedError", code: error.refusal.code, detail: error.refusal.detail };
+  if (error instanceof Error) return { errorType: ERROR_TYPE.test(error.name) ? error.name : "Error" };
+  return { errorType: typeof error };
 }
