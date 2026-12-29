@@ -6,9 +6,8 @@
  * the least the real gap can be, and the gap measured on the corners.
  */
 import { componentPlanOutline, elementValues, isAnalyticalStandIn, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { aabbOfPoints, clearanceGap, facetDepthMm, growAabb, leastGapMm, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
-import { measureSlabPair } from "./geometry/slab-overlap";
-import { measureBodyPair, type MeasuredBody } from "./measure-bodies";
+import { aabbOfPoints, facetDepthMm, growAabb, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
+import { leastNeighborGapMm, measureNeighborPair, type MeasuredBody } from "./measure-bodies";
 import { elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { bodyJoint, coexist } from "./body-pairs";
@@ -126,6 +125,18 @@ function nameOf(elements: Elements, el: BimElement): string {
   return typeof mark === "string" && mark.trim() ? `${el.kind.replace(/_/g, " ")} ${mark.trim()}` : name;
 }
 
+/** Put the floor second for the same seam-aware reading in either order.
+ * Nearest searches stop beyond the clearance. Direct inspection asks for
+ * the full distance and overlap depth. */
+function pairReading(elements: Elements, first: MeasuredBody, second: MeasuredBody, clearanceMm: number, nearest: boolean) {
+  const isSlab = (body: MeasuredBody) => body.elementId && elements[body.elementId]?.kind === "slab" && body.pieces().length > 1;
+  const [a, b] = isSlab(first) && !isSlab(second) ? [second, first] : [first, second];
+  const slack = facetDepthMm(a.pieces()) + facetDepthMm(b.pieces());
+  const m: PairMeasure = measureNeighborPair({ elements }, a, b, nearest ? clearanceMm + slack + 1 : Infinity, nearest ? 0 : Infinity);
+  if (m.kind === "overlap") return { gapMm: 0, leastMm: 0, overlapMm: m.depthMm };
+  return { gapMm: m.gapMm, leastMm: leastNeighborGapMm({ elements }, a, b, m.gapMm, clearanceMm, slack) };
+}
+
 /**
  * Each body within its clearance of element `id`, by the least its real gap
  * can be, nearest first. Pieces joined to it end to end are left out, as the
@@ -136,10 +147,11 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
   const soft = options.softClearanceMm ?? 25.4;
   const structure = options.structureClearanceMm ?? 50.8;
   const { placed, unplaced, byId, grid, joined } = placedOf(elements);
+  if (isAnalyticalStandIn(elements[id])) return { readings: [], unread: [] };
   const own = byId.get(id);
   if (!own?.shape) return { readings: [], unread: own || unplaced.includes(id) ? [id] : [] };
   const model = { elements, connections: [] };
-  const unread = unplaced.filter(u => coexist(model, id, u));
+  const unread = unplaced.filter(u => !isAnalyticalStandIn(elements[u]) && coexist(model, id, u));
   let pieces;
   try {
     pieces = own.shape.pieces();
@@ -152,9 +164,9 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
   const out: ClearanceReading[] = [];
   for (const slot of grid.query(reach)) {
     const other = placed[slot];
-    if (!other || other === own || !coexist(model, id, other.el.id)) continue;
+    if (!other || other === own || isAnalyticalStandIn(other.el) || !coexist(model, id, other.el.id)) continue;
     if (!other.shape) { unread.push(other.el.id); continue; }
-    const clearanceMm = STRUCTURE.has(other.shape.role) ? structure : soft;
+    const clearanceMm = STRUCTURE.has(own.shape.role) || STRUCTURE.has(other.shape.role) ? structure : soft;
     let theirs;
     try {
       if (joined(id, other.el.id)) continue;
@@ -168,8 +180,9 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
       unread.push(other.el.id);
       continue;
     }
-    const g = clearanceGap(pieces, theirs, clearanceMm);
-    const gapMm = g.kind === "overlap" ? 0 : g.gapMm, leastMm = g.kind === "overlap" ? 0 : g.leastMm;
+    const { gapMm, leastMm } = pairReading(elements,
+      { elementId: id, box: own.shape.box, pieces: () => pieces },
+      { elementId: other.el.id, box: other.shape.box, pieces: () => theirs }, clearanceMm, true);
     if (leastMm >= clearanceMm) continue;
     out.push({ id: other.el.id, name: nameOf(elements, other.el), clearanceMm, gapMm, leastMm });
   }
@@ -298,34 +311,22 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     const gapMm = a && b ? boxGapMm(a, b) : undefined;
     return out("broad_phase_only", `Only the box of ${boxed} is known, so the gap is between boxes: the real gap is at least that.`, { clearanceMm, ...(gapMm !== undefined ? { gapMm } : {}) });
   }
-  // As the clash check (`measureNeighbor`): a slab cut into pieces is the second body, measured as one slab.
-  const slabOf = (id: string, b: typeof first) => {
-    const el = elements[id];
-    const box = boxOf(id);
-    return el?.kind === "slab" && b.pieces && b.pieces.length > 1 && box ? { el, box } : undefined;
-  };
-  const swap = slabOf(firstId, first) !== undefined && slabOf(secondId, second) === undefined;
-  const [nearId, farId, a, b] = swap ? [secondId, firstId, second.pieces, first.pieces] : [firstId, secondId, first.pieces, second.pieces];
-  const slab = slabOf(farId, swap ? first : second);
   const record = (id: string, pieces: readonly Convex[]): MeasuredBody | undefined => {
     const box = boxOf(id);
     return box ? { elementId: id, box, pieces: () => pieces } : undefined;
   };
-  const nearBody = record(nearId, a), farBody = record(farId, b);
-  if (!nearBody || !farBody) return out("unread", "Where one of the two stands could not be worked out, so the gap is not known. It is not clear.");
-  const m: PairMeasure = slab ? measureSlabPair(a, b, slab.el, slab.box, Infinity) : measureBodyPair({ elements }, nearBody, farBody, Infinity);
+  const a = record(firstId, first.pieces), b = record(secondId, second.pieces);
+  if (!a || !b) return out("unread", "Where one of the two stands could not be worked out, so the gap is not known. It is not clear.");
+  const { gapMm, leastMm, overlapMm } = pairReading(elements, a, b, clearanceMm, false);
   const envelope = [first, second].filter((x) => x.read === "envelope").map((x) => x.name).join(" and ");
   if (envelope) {
     // An envelope encloses the part: a gap to it is the least the real gap can be, and an overlap with it proves none.
-    const gapMm = m.kind === "overlap" ? 0 : m.gapMm;
-    return out("broad_phase_only", `${envelope} is measured on an envelope round its lofts, which the real part stands inside, so the real gap is at least ${r(gapMm)} mm.`, { clearanceMm, gapMm });
+    // The opposite body can itself be sampled inside its true surface.
+    return out("broad_phase_only", `${envelope} is measured on an envelope round its lofts, which the real part stands inside, so the real gap is at least ${r(leastMm)} mm.`, { clearanceMm, gapMm: leastMm });
   }
-  if (m.kind === "overlap") {
-    const overlapMm = m.depthMm;
+  if (overlapMm !== undefined) {
     return out("measured", overlapMm > 0 ? `The solids overlap by ${r(overlapMm)} mm.` : "The solids touch.", { clearanceMm, gapMm: 0, leastMm: 0, ...(overlapMm > 0 ? { overlapMm } : {}) });
   }
-  const slack = facetDepthMm(a) + facetDepthMm(b);
-  const least = leastGapMm(a, b, m.gapMm, clearanceMm, slack, slab ? (x, y, reach) => measureSlabPair(x, y, slab.el, slab.box, reach, 0) : undefined);
-  const exact = slack <= 0;
-  return out("measured", exact ? "Measured on both solids: the gap is exact." : "A round or oval section is measured on corners on its curve, so the real gap is between the least and the measured gap.", { clearanceMm, gapMm: m.gapMm, leastMm: least });
+  const exact = !first.facetMm && !second.facetMm;
+  return out("measured", exact ? "Measured on both solids: the gap is exact." : "A round or oval section is measured on corners on its curve, so the real gap is between the least and the measured gap.", { clearanceMm, gapMm, leastMm });
 }

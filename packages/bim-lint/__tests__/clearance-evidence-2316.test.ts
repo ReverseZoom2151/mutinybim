@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // checks.clearanceEvidence (#2316): the numbers behind one pair's clearance, read the way clash-soft reads it.
 import { commandSchema, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type RunSize } from "@permitzip/bim-kernel";
-import { clearanceEvidence, elementShape, measurePair } from "../src";
+import { clearanceEvidence, clearanceReadings, elementShape, measurePair } from "../src";
 import { measureSlabPair } from "../src/geometry/slab-overlap";
 import { FT, IN, Model, RETURN, SUPPLY, rulesFired } from "./fixtures";
 
@@ -138,6 +138,7 @@ describe("clearanceEvidence on a slab and on stand-ins, as the clash check measu
       const e = clearanceEvidence(model.elements, a, b);
       expect(e.status).toBe("measured");
       expect(e.overlapMm!).toBeCloseTo(whole.depthMm, 6);
+      expect(clearanceReadings(model.elements, a).readings).toMatchObject([{ id: b, gapMm: 0, clearanceMm: e.clearanceMm }]);
     }
   });
 
@@ -145,6 +146,7 @@ describe("clearanceEvidence on a slab and on stand-ins, as the clash check measu
     const model = seam({ "analytical.stand_in": true });
     for (const [a, b] of [["duct", "slab"], ["slab", "duct"]] as const) {
       expect(clearanceEvidence(model.elements, a, b)).toMatchObject({ status: "unsupported", clearanceMm: null, note: expect.stringMatching(/stand-in/) });
+      expect(clearanceReadings(model.elements, a)).toEqual({ readings: [], unread: [] });
     }
   });
 });

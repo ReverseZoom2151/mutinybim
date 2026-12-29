@@ -1,5 +1,6 @@
 import { isPartModel3, lengthText, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
-import { measurePair, straightRunOverlap, type PairMeasure } from "./geometry/convex";
+import { leastGapMm, measurePair, straightRunOverlap, type PairMeasure } from "./geometry/convex";
+import { measureSlabPair } from "./geometry/slab-overlap";
 import type { BodyRecord } from "./index-state";
 import { usesMeshHulls } from "./shapes";
 
@@ -42,11 +43,31 @@ function hasExtrusionBounds(model: Pick<ModelState, "elements">, body: Pick<Body
     shape.features.every(f => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern"));
 }
 
-/** The clash rules and direct inspection must use the same separation proof. */
 /** What `measureBodyPair` reads of a body. */
 export type MeasuredBody = Pick<BodyRecord, "elementId" | "box" | "pieces">;
 
-export function measureBodyPair(model: Pick<ModelState, "elements">, body: MeasuredBody, other: MeasuredBody, far: number, enoughMm = Infinity): PairMeasure {
+type BodyModel = Pick<ModelState, "elements">;
+
+function splitSlab(model: BodyModel, body: MeasuredBody) {
+  const el = body.elementId ? model.elements[body.elementId] : undefined;
+  return el?.kind === "slab" && body.pieces().length > 1 ? el : undefined;
+}
+
+/** The clash rules, schedule and pair inspection read a cut slab as one body. */
+export function measureNeighborPair(model: BodyModel, body: MeasuredBody, other: MeasuredBody, far: number, enoughMm = Infinity): PairMeasure {
+  const slab = splitSlab(model, other);
+  return slab ? measureSlabPair(body.pieces(), other.pieces(), slab, other.box, far, enoughMm)
+    : measureBodyPair(model, body, other, far, enoughMm);
+}
+
+export function leastNeighborGapMm(model: BodyModel, body: MeasuredBody, other: MeasuredBody, gapMm: number, clearanceMm: number, slack: number): number {
+  const slab = splitSlab(model, other);
+  return leastGapMm(body.pieces(), other.pieces(), gapMm, clearanceMm, slack,
+    slab ? (a, b, far) => measureSlabPair(a, b, slab, other.box, far, 0) : undefined);
+}
+
+/** The clash rules and direct inspection must use the same separation proof. */
+export function measureBodyPair(model: BodyModel, body: MeasuredBody, other: MeasuredBody, far: number, enoughMm = Infinity): PairMeasure {
   const a = body.pieces();
   const b = other.pieces();
   const hit = straightRunOverlap(a, b);

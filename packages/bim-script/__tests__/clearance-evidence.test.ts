@@ -75,6 +75,14 @@ it("reads a part measured on envelopes round its lofts as a bound, never as an e
       ctx.edit({ type: "place_part", partId: "probe-1", typeId: "taper", levelId, position: { x: 0, y: 0 }, offsetMm: 500 });
       ctx.edit({ type: "place_part", partId: "sensor-1", typeId: "cube", levelId, position: { x: 0, y: 400 }, offsetMm: 500 });
       ctx.report("evidence", checks.clearanceEvidence(ctx, { first: "probe-1", second: "sensor-1" }));
+      // The duct runs past the envelope's (d, d) corner. Its true surface is
+      // 22 mm from that point, but a flat between two sampled corners is farther.
+      const side = d + (50 + 22) / Math.SQRT2;
+      const height = units.mm(500 + side);
+      const duct = routes.along(ctx, { level: levelId, domain: "duct", size: routes.round(units.mm(100)),
+        system: { id: "return", kind: "return_air", name: "Return" }, height,
+        points: [-900, 900].map(x => ({ x: units.mm(x), y: units.mm(side), height })) });
+      ctx.report("sampled", checks.clearanceEvidence(ctx, { first: "probe-1", second: duct.segment(1) }));
     },
   });
   const out = await runScript(script, { slice: sliceModel(m, { all: true }, [], Object.values(PROTOCOL_FEATURES)), values: {}, scriptHash: "sha256:clearance-evidence-loft" });
@@ -83,4 +91,9 @@ it("reads a part measured on envelopes round its lofts as a bound, never as an e
   expect(e.status).toBe("broad_phase_only");
   expect(e.least).toBeUndefined();
   expect(e.note).toMatch(/envelope/);
+  const sampled = out.report![1]!.value as ReturnType<typeof checks.clearanceEvidence>;
+  expect(sampled).toMatchObject({ status: "broad_phase_only", second: { read: "sampled" } });
+  // The kit stores the two plan coordinates to 0.001 mm. Subtract the true
+  // 50 mm radius, not the apothem to a sampled flat.
+  expect(measureIn(sampled.gap!, "mm")).toBeCloseTo((121.622 - 70.711) * Math.SQRT2 - 50, 6);
 });
