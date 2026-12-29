@@ -72,6 +72,8 @@ export interface LocalEditorHostOptions {
     readonly ifcImport?: EditorIfcImportPort
     sessionReferences(projectId: string, signal?: AbortSignal): Promise<readonly EditorReferenceInfo[]>
   }
+  /** The server's shared files (mesh files, walk figures) when it links no models; `linked.references` wins when both are given. */
+  readonly references?: EditorReferencesPort
   /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint?: string | null
   /** Keep each person's private "reviewed up to here" marker in this browser. Leave off when several people share one identity. */
@@ -254,7 +256,7 @@ export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHo
       },
     } : {}),
     data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.ifcExport ? { ifcExport: options.ifcExport } : {}), ...(options.meetingVoiceWorker ? { meetingVoiceWorker: options.meetingVoiceWorker } : {}), ...(options.pageBuild ? { pageBuild: options.pageBuild } : {}),
-      ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : {}), ...(options.nativeMembership && options.token
+      ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : options.references ? { references: options.references } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),
     identity: { userId: options.userId ?? 'local-user', displayName: options.displayName ?? 'You' },

@@ -77,17 +77,28 @@ import {
 } from "@permitzip/bim-kernel";
 import { placementIndexSteps, previewPlacementFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { lengthOptionIn } from "./length-option";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assemblyFireEvidence } from "./kit-fire-evidence";
 export type { AssemblyFireEvidenceInput, AssemblyFireEvidenceReport, AssemblyFireEvidenceSpec } from "./kit-fire-evidence";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
+import { dockLeveller } from "./kit-dock-leveller";
+export type { DockLevellerFixture } from "@permitzip/bim-moves";
+import { steerSlew, type SteerSlewCheck } from "./kit-steer-slew";
+export type { SteerSlewCheck };
+export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
-import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance } from "./kit-move";
-export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
-export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput } from "@permitzip/bim-moves";
+export type { VehicleSteerInput } from "./kit-move";
+import { blindShade, articulatedYard, heldTrack, loadedHandover, drivenMotion, move, timedVehiclePair, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
+export type { FlexPaveInput, ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
+export type { FlexPaveCheck, ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
+export type { TrailerHitchCheck };
+export type { TrailerHitchInput } from "@permitzip/bim-moves";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, unreadLinksWords, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
@@ -101,12 +112,14 @@ import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./
 import { disciplinesInUseRead } from "./kit-disciplines";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { GroupedLintOptionsError, evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "@permitzip/bim-lint";
+import { clearanceEvidence as lintClearanceEvidence, type ClearanceEvidence as LintClearanceEvidence, type ClearanceEvidenceStatus } from "@permitzip/bim-lint";
 import { partialApplyPlan, type PartialApplyPlanReport, type PartialApplyPlanSpec } from "./kit-partial-apply";
 export type { PartialApplyChange, PartialApplyPlanReport, PartialApplyPlanSpec } from "./kit-partial-apply";
-import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
+import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskChangeInput, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
+import type { VersionDelta } from "./kit-cost";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingPage, LintFindingPageCursor, LintFindingPageRequest, LintFindingRow, LintFindingSample, LintRuleCheck } from "@permitzip/bim-lint";
 export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
-export type { RiskBucket, RiskBucketKind, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
+export type { RiskBucket, RiskBucketKind, RiskChangeInput, RiskChanges, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
 export { CONSTRUCTABILITY_CATEGORIES, CONSTRUCTABILITY_CATEGORY_WORDS } from "@permitzip/bim-lint";
 export type { ConstructabilityCategory, ConstructabilityFinding, ConstructabilityLevelRow, ConstructabilityNotChecked, ConstructabilityReview, ConstructabilityRuleRow } from "@permitzip/bim-lint";
 
@@ -254,7 +267,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs, same-category parts or matching straight walls on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -298,7 +311,7 @@ export interface ClashCheckSpec {
   /**
    * Run these rules and no others (their ids, as `checks.rules` lists them). The check then costs
    * what those rules cost, so a code check on a large model fits inside a script run. With no
-   * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused.
+   * `ruleset` given, every rule set is searched ("issue"). A misspelt id is refused. Use "water-straight-drop" to review offsets below a domestic water main.
    * Use ["no-host"] for ceiling air terminals and any part whose type's hosting is "ceiling" (a sensor, a light): it finds
    * one with no ceiling, slab or roof at its height, or one above the ceiling. Ceilings are read at the part's centre.
    * Lights and electrical devices whose type has no hosting are counted in `not_checked`.
@@ -314,7 +327,7 @@ export interface ClashCheckSpec {
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
 }
 
-/** `checks.doorClearance`: which doors' clear floor to check, and how deep the landing is. */
+/** `checks.doorClearance`: which doors to check, and the depth of each landing or rolling door approach. */
 export interface DoorClearanceSpec {
   /** Where the landing depth comes from: "IRC R311.3" (36 in., exterior doors) or "IBC 1010.1.5" (44 in. under the 2021 code); "IBC 1010.1.5 Exception" (36 in.) for Groups R-3 and U and within individual R-2 units. "IBC 1010.1.6" (44 in.) is the earlier section number. Default: the stored rule setting, else the building code and whole-building occupancy the model records, else IBC 1010.1.5, which each finding calls assumed. */
   readonly codeBasis?: DoorLandingBasis;
@@ -497,6 +510,7 @@ const IN_PER_MM = 1 / 25.4;
 
 function inches(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return measureIn(m, "mm") * IN_PER_MM;
 }
 
@@ -1559,20 +1573,28 @@ export interface SurfaceContactsSpec {
 export type SurfaceContactsResult = ReturnType<typeof referenceSurfaceContacts>;
 
 function contactPointMm(p: Point3Spec) {
-  if (p?.x?.kind !== "length" || p.y?.kind !== "length" || p.z?.kind !== "length") {
+  const [x, y, z] = [p?.x, p?.y, p?.z];
+  if (x?.kind !== "length" || y?.kind !== "length" || z?.kind !== "length") {
     throw new ScriptBuildError("Give x, y and z as lengths in checks.surfaceContacts.");
   }
-  return { x: measureIn(p.x, "mm"), y: measureIn(p.y, "mm"), z: measureIn(p.z, "mm") };
+  for (const [axis, length] of Object.entries({ x, y, z })) refuseExtraUnit(length, `checks.surfaceContacts ${axis}`);
+  return { x: measureIn(x, "mm"), y: measureIn(y, "mm"), z: measureIn(z, "mm") };
 }
 
-export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec } from "./kit-move";
+export type { DriveSegmentSpec, JointPathCheckSpec, MoveCheckSpec, ObstacleSpec, SlideCheckSpec, TurnCheckSpec, UseCheckSpec, VehicleCheckSpec, VehiclePieceSpec, TimedVehicleSpec, TimedVehiclePairSpec, TimedVehiclePairCheck } from "./kit-move";
 
 /** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
-export interface RiskReportSpec extends RiskReportOptions {
+export interface RiskReportSpec extends Omit<RiskReportOptions, "changes"> {
   /** Default `["clashes", "questions:open"]`. `"clashes"` is the coordination check; `"ruleset:documents"` (or `default`, `coordination`, `issue`) one lint rule set. */
   readonly sources?: readonly RiskSource[];
   /** Passed to each clash or rule-set source (default scope "all"): `level`, `ids`, `types`, `minSeverity`, `onlyRules`... */
   readonly clashes?: Omit<ClashCheckSpec, "ruleset" | "maxFindings">;
+  /**
+   * Where recent changes landed: what `cost.versionDelta` returns (the measured elements that changed between
+   * two saved versions), or `{ label, elementIds }`. Each bucket then counts the changed elements in it, beside
+   * its findings; `changes` says how many were located, unlocated or removed since.
+   */
+  readonly changes?: VersionDelta | Omit<RiskChangeInput, "completeRead">;
 }
 
 const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]>>({
@@ -1580,7 +1602,52 @@ const RISK_CLASH_OPTIONS = knownOptionKeys<NonNullable<RiskReportSpec["clashes"]
   idPrefix: true, includeLinked: true, tolerance: true, softClearance: true, structureClearance: true,
   skipRules: true, onlyRules: true, ruleParams: true,
 });
-const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true });
+const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true, changes: true });
+const RISK_CHANGE_OPTIONS = knownOptionKeys<Omit<RiskChangeInput, "completeRead">>({ label: true, elementIds: true, changedCount: true });
+
+/** `RiskReportSpec.changes` as the report takes it: a version read's measured elements, or the list given. */
+function riskChangesOf(changes: unknown): RiskChangeInput {
+  const helper = "checks.riskReport";
+  if (!changes || typeof changes !== "object" || Array.isArray(changes)) {
+    throw new ScriptBuildError(`${helper}: changes is what cost.versionDelta returns, or { label, elementIds }.`);
+  }
+  const lines = (changes as { lines?: unknown }).lines;
+  if (lines !== undefined) {
+    const delta = changes as VersionDelta;
+    if (!Array.isArray(lines)) throw new ScriptBuildError(`${helper}: changes.lines must be the lines cost.versionDelta returns.`);
+    const named = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+    const count = (v: number) => Number.isSafeInteger(v) && v >= 0;
+    const invalid = () => new ScriptBuildError(`${helper}: supply the full result of cost.versionDelta, including both versions, the edit count and measured contributors.`);
+    if (!named(delta.fromVersion) || !named(delta.toVersion) || typeof delta.fromName !== "string" || typeof delta.toName !== "string"
+      || !count(delta.fromRevision) || !count(delta.toRevision) || !count(delta.changedCount) || !named(delta.digest)) throw invalid();
+    const ids = new Set<string>();
+    for (const line of delta.lines) {
+      if (!line || !named(line.measure) || !Number.isFinite(line.delta)) throw invalid();
+      const contributors: unknown = line.contributors;
+      if (contributors === undefined) continue;
+      if (!Array.isArray(contributors)) throw invalid();
+      for (const entry of contributors as readonly unknown[]) {
+        if (!entry || typeof entry !== "object" || !("elementId" in entry)) throw invalid();
+        const id = entry.elementId;
+        if (!named(id)) throw invalid();
+        ids.add(id);
+      }
+    }
+    const from = delta.fromName.trim() || delta.fromVersion;
+    const to = delta.toName.trim() || delta.toVersion;
+    return { label: `${from} to ${to}`, elementIds: [...ids], changedCount: delta.changedCount };
+  }
+  assertKnownOptions(changes, RISK_CHANGE_OPTIONS, `${helper} changes`);
+  const { label, elementIds, changedCount } = changes as RiskChangeInput;
+  if (typeof label !== "string" || !label.trim()) throw new ScriptBuildError(`${helper}: changes.label says what changed, such as "Issue 1 to Issue 2".`);
+  if (!Array.isArray(elementIds) || elementIds.some((id: unknown) => typeof id !== "string" || !id.trim())) {
+    throw new ScriptBuildError(`${helper}: changes.elementIds must be a list of element ids.`);
+  }
+  if (changedCount !== undefined && (typeof changedCount !== "number" || !Number.isInteger(changedCount) || changedCount < 0)) {
+    throw new ScriptBuildError(`${helper}: changes.changedCount is a whole number, 0 or more.`);
+  }
+  return { label: label.trim(), elementIds, ...(changedCount !== undefined ? { changedCount } : {}) };
+}
 
 /** `checks.constructability`: which levels and categories to count, and how many findings to list. */
 export interface ConstructabilitySpec {
@@ -1631,15 +1698,95 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
   });
 }
 
+/** `checks.clearanceEvidence`'s input (#2316). */
+export interface ClearanceEvidenceSpec {
+  /** The two elements, by id: two ducts, a duct and a slab, a pipe and a beam. */
+  readonly first: string;
+  readonly second: string;
+  /** The clearance between services the check would hold the pair to (default 1 in.). */
+  readonly softClearance?: Measure;
+  /** The clearance to architecture and structure (default 2 in.). */
+  readonly structureClearance?: Measure;
+}
+
+const CLEARANCE_EVIDENCE_OPTIONS = knownOptionKeys<ClearanceEvidenceSpec>({ first: true, second: true, softClearance: true, structureClearance: true });
+
+/** What one body of the pair was measured on (see `ClearanceEvidence.status`). */
+export interface ClearanceEvidenceBody {
+  readonly id: string;
+  readonly name: string;
+  /** "structure" (architecture, structure, roofs) or "service"; null when the body was not read. */
+  readonly role: "structure" | "service" | null;
+  /** exact: its solids are its surface. sampled: a round or oval section measured on corners on its curve. mesh: hulls of an imported mesh. envelope: an envelope round its lofts, which the real part stands inside. box: only its box. unread: not worked out. none: no body the check measures. */
+  readonly read: "exact" | "sampled" | "mesh" | "envelope" | "box" | "unread" | "none";
+  /** With `sampled`: how far its real surface can stand outside the corners. */
+  readonly facet?: Measure;
+}
+
+/** The numbers behind one pair's clearance. It tests nothing: compare `least` with `clearance` yourself. */
+export interface ClearanceEvidence {
+  readonly status: ClearanceEvidenceStatus;
+  readonly first: ClearanceEvidenceBody;
+  readonly second: ClearanceEvidenceBody;
+  /** The clearance the soft clash check holds this pair to; null when it was not measured. */
+  readonly clearance: Measure | null;
+  /** measured: the gap on the solids, the most the real gap can be. broad_phase_only: the gap between boxes or envelopes, the least it can be. */
+  readonly gap?: Measure;
+  /** measured: the least the real gap can be; equal to `gap` when both bodies are exact. */
+  readonly least?: Measure;
+  /** measured: how deep the solids overlap, when they do. */
+  readonly overlap?: Measure;
+  readonly note: string;
+}
+
+const evidenceLength = (mm: number): Measure => measure("length", mm, "mm");
+
+/** A clearance given as a length measure only, like `units.in(1)`: no bare number, no second unit label to misread. */
+function clearanceOptionMm(value: Measure | undefined, name: "softClearance" | "structureClearance"): number | undefined {
+  if (value === undefined) return undefined;
+  const what = `checks.clearanceEvidence: ${name}`;
+  if (!value || typeof value !== "object" || (value as { kind?: unknown }).kind !== "length") throw new ScriptBuildError(`${what} must be a length, like units.in(1).`);
+  let mm: number;
+  try {
+    mm = lengthOptionIn(value, "mm", what);
+  } catch (e) {
+    throw new ScriptBuildError(e instanceof Error ? e.message : String(e));
+  }
+  if (!(mm >= 0)) throw new ScriptBuildError(`${what} must be a length of 0 or more.`);
+  return mm;
+}
+
+function evidenceOf(e: LintClearanceEvidence): ClearanceEvidence {
+  const body = (b: LintClearanceEvidence["first"]): ClearanceEvidenceBody => {
+    const { facetMm, ...rest } = b;
+    return { ...rest, ...(facetMm !== undefined ? { facet: evidenceLength(facetMm) } : {}) };
+  };
+  return {
+    status: e.status,
+    first: body(e.first),
+    second: body(e.second),
+    clearance: e.clearanceMm === null ? null : evidenceLength(e.clearanceMm),
+    ...(e.gapMm !== undefined ? { gap: evidenceLength(e.gapMm) } : {}),
+    ...(e.leastMm !== undefined ? { least: evidenceLength(e.leastMm) } : {}),
+    ...(e.overlapMm !== undefined ? { overlap: evidenceLength(e.overlapMm) } : {}),
+    note: e.note,
+  };
+}
+
 export const checks = {
+  blindShade,
   /** Fire evidence for a handoff, one row per assembly. Read-only; never a pass. */
   assemblyFireEvidence,
+  steerSlew,
   heldTrack,
+  vehicleSteer,
   articulatedYard,
   loadedHandover,
   scissorLift,
   momentBalance,
+  timedVehiclePair,
   drivenMotion,
+  trailerHitch,
   move,
   /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
   openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
@@ -1652,6 +1799,7 @@ export const checks = {
     });
   },
   routedTension,
+  dockLeveller,
   uses,
   /** Attach the current sprinkler evidence tag to every dependent code note. */
   sprinklered(ctx: ScriptContext, notes: readonly string[] = []): SprinkleredReport {
@@ -1775,8 +1923,9 @@ export const checks = {
   /**
    * A fall-hazard design review: unguarded slab and roof edges and openings where the drop is more
    * than `minDrop` and nothing modelled reaches `guardHeight`, with parts near each run. Both are
-   * the person's to supply. Uses the guard rule's edge scan. Needs `reads: { all: true }`. Not a
-   * code compliance check or a safety certification.
+   * the person's to supply. Uses the guard rule's edge scan. With construction stages, each run
+   * and opening says whether it is open in the finished model or only until a later stage guards
+   * it (`timing`). Needs `reads: { all: true }`. Not a code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
     assertFallHazardsSpec(spec);
@@ -1833,6 +1982,35 @@ export const checks = {
   /** Every matching finding (worst first): rule, elements, location and fix hint. Routed services are checked against native roof solids, including slopes. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, `maxFindings`, and `onlyRules` (run the named rules and no others). */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     return runClashCheck(ctx, spec);
+  },
+  /**
+   * The numbers behind one pair's clearance (#2316), read the way the soft clash check reads it: what each body was
+   * measured on, the clearance the check holds the pair to, and the gap. `status`: `measured` on both bodies' solids;
+   * `broad_phase_only` when a body is known only by its box or by an envelope round its lofts (`gap` is then to that,
+   * the least the real gap can be); `unread` when a body's solid could not be worked out (not clear); `unsupported`
+   * when the check does not measure the pair (the same element, pieces joined end to end, phases that never stand
+   * together, an analytical stand-in, or an element with no body). A slab cut into pieces is measured as one slab.
+   * Give a clearance as a length, like `units.in(1)`. A round or oval section is measured on corners on its curve, so `least` can be under `gap`: the
+   * real gap is between them. It tests no clearance and changes nothing. Needs `reads: { all: true }`.
+   */
+  clearanceEvidence(ctx: ScriptContext, spec: ClearanceEvidenceSpec): ClearanceEvidence {
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") throw new ScriptBuildError("checks.clearanceEvidence(ctx, spec) takes your script's ctx, then { first, second }.");
+    assertKnownOptions(spec, CLEARANCE_EVIDENCE_OPTIONS, "checks.clearanceEvidence");
+    for (const key of ["first", "second"] as const) {
+      if (typeof spec[key] !== "string" || !spec[key].trim()) throw new ScriptBuildError(`checks.clearanceEvidence needs ${key}: an element id.`);
+    }
+    const softClearanceMm = clearanceOptionMm(spec.softClearance, "softClearance");
+    const structureClearanceMm = clearanceOptionMm(spec.structureClearance, "structureClearance");
+    return onCompleteWorking(ctx, "checks.clearanceEvidence", (model) => {
+      for (const id of [spec.first, spec.second]) {
+        const el = model.elements[id];
+        if (!el || (el as { deleted?: boolean }).deleted) throw new ScriptBuildError(`checks.clearanceEvidence: no element ${id} in this model.`);
+      }
+      return evidenceOf(lintClearanceEvidence(model.elements, spec.first, spec.second, {
+        ...(softClearanceMm !== undefined ? { softClearanceMm } : {}),
+        ...(structureClearanceMm !== undefined ? { structureClearanceMm } : {}),
+      }));
+    });
   },
   /**
    * Beams, pipes, ducts, fittings, accessories, parts and floor-standing components in a door's clear floor: its leaf swing
@@ -2052,7 +2230,9 @@ export const checks = {
    * questions) put once in the room or space it is in, else its level, with counts by source and
    * category, density per 1,000 sf (or per 100 m²) and the elements named. No score: buckets are
    * sorted by count and ranking is the reader's call. A finding with no point, element or level is
-   * `unlocated`. Reads levels, rooms (or spaces), questions and what the clash check reads.
+   * `unlocated`. Reads levels, rooms (or spaces), questions and what the clash check reads. Pass
+   * `changes` (what `cost.versionDelta` returns, or `{ label, elementIds }`) to see where recent changes
+   * landed: each bucket counts the changed elements in it beside its findings.
    */
   riskReport(ctx: ScriptContext, spec: RiskReportSpec = {}): RiskReport {
     assertKnownOptions(spec, RISK_OPTIONS, "checks.riskReport");
@@ -2079,6 +2259,9 @@ export const checks = {
     if (spec.bucket !== undefined && !RISK_BUCKETS.includes(spec.bucket)) throw new ScriptBuildError(`checks.riskReport: bucket is "room" or "level"; "${String(spec.bucket)}" was given.`);
     if (spec.units !== undefined && spec.units !== "imperial" && spec.units !== "metric") throw new ScriptBuildError(`checks.riskReport: units is "imperial" or "metric"; "${String(spec.units)}" was given.`);
     if (spec.maxBuckets !== undefined && (typeof spec.maxBuckets !== "number" || !Number.isInteger(spec.maxBuckets) || spec.maxBuckets < 1)) throw new ScriptBuildError("checks.riskReport: maxBuckets is a whole number, 1 or more.");
+    const slice = sliceOf(ctx);
+    // On a partial read an id the script didn't load is not proof it was removed.
+    const changes = spec.changes !== undefined ? { ...riskChangesOf(spec.changes), completeRead: !slice || sliceHoldsAll(slice) } : undefined;
     const inputs: RiskFindingInput[] = [];
     for (const source of sources) {
       if (source === "questions:open") continue;
@@ -2091,6 +2274,7 @@ export const checks = {
       ...(spec.rooms !== undefined ? { rooms: spec.rooms } : {}),
       ...(spec.units !== undefined ? { units: spec.units } : {}),
       ...(spec.maxBuckets !== undefined ? { maxBuckets: spec.maxBuckets } : {}),
+      ...(changes ? { changes } : {}),
     };
     return onWorking(ctx, "checks.riskReport", (model) =>
       evaluateRiskReport(model, inputs, sources.has("questions:open") ? openQuestionsOf(model) : null, options));

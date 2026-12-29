@@ -1,5 +1,5 @@
 import type { PathPlacement } from "../placement/geometric";
-import type { BimElement, MaterialLayer } from "../types";
+import type { BimElement, MaterialLayer, Wall, WallRecess } from "../types";
 import { resolveViewProps, type ViewProps } from "../documents";
 import type { GroupEntry, OrganizationEntry, PhaseEntry, PhaseFilterEntry } from "../organization/model";
 import { modelLevels } from "../levels";
@@ -13,6 +13,7 @@ import { forkLoadOf } from "../part-model/load";
 import { isStudSpaceLayer } from "../elements/material-layers";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
 import { usablesOf } from "../use/usable";
+import { wallCutsOf } from "../hosting/wall-cuts";
 import type { KindPlayFace, PlayContext } from "./face";
 import { playGame } from "./game";
 import { picturesLeft, playMaterial } from "./material";
@@ -64,6 +65,14 @@ function guestPath(p: PathPlacement): PathPlacement {
   };
 }
 
+/** The recesses a wall is drawn with, as shapes. Anything else stored among its cuts stays behind, and so do their ids. */
+function playRecesses(wall: Wall, { elements }: PlayContext): Partial<Wall> {
+  if (!wall.cuts) return {};
+  return { cuts: wallCutsOf(elements, wall).recesses.map((r, i): WallRecess => ({
+    id: `recess-${i + 1}`, kind: "recess", face: r.side === 1 ? "left" : "right", fromMm: r.a, toMm: r.b, bottomMm: r.lo, topMm: r.hi, depthMm: r.depthMm,
+  })) };
+}
+
 /** How the view looks. What it hides one by one is gone through (`playView`). */
 const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "categoryOverrides"];
 /** Where a walk starts and what there is to play in it. Never what it is called, or whose view it is. A game goes word by word (`playGame`). */
@@ -73,7 +82,7 @@ const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
   if (!ctx.viewIds.has(view.id)) return null;
   const from = resolveViewProps(ctx.elements, view).props;
-  const { atmosphere, discipline, level, walkGame, hiddenElementIds } = from;
+  const { atmosphere, discipline, level, walkGame } = from;
   const props: Record<string, unknown> = {};
   for (const key of VIEW_PROPS) if (from[key] !== undefined) props[key] = from[key];
   // A box that isn't cropping is the host's own, so a guest hears only that nothing is cut off. Left out, the view would be.
@@ -84,8 +93,10 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   // Nobody arrives in the others, so where they look from stays behind.
   if (view.id !== ctx.startViewId) delete props.camera3d;
   // What another view shows, or something drawn needs, is hidden here and sent. Of the rest a guest isn't told that it is there.
-  const hidden = hiddenElementIds?.filter((id) => ctx.sent(id)) ?? [];
-  if (hidden.length > 0) props.hiddenElementIds = hidden;
+  for (const key of ["hiddenElementIds", "halftoneElementIds"] as const) {
+    const sent = from[key]?.filter((id) => ctx.sent(id));
+    if (sent?.length) props[key] = sent;
+  }
   const game = walkGame && playGame(walkGame);
   if (game) props.walkGame = game;
   if (atmosphere) props.atmosphere = playSky(atmosphere);
@@ -174,7 +185,7 @@ const playInsulation = (layer: RunInsulation | undefined) => layer
 export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>> = {
   ...Object.fromEntries([
     play("level", ["elevationMm", "buildingStory"], { shape: (level) => ({ name: level.id }) }),
-    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall" }) }),
+    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall, ctx) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall", ...playRecesses(wall, ctx) }) }),
     play("slab", ["outline", "thickness", "edgeThickenings", "placement"]),
     play("column", ["material", "position", "size", "height", "sectionOutline", "sectionHole", "placement"]),
     play("beam", ["start", "end", "widthMm", "depthMm", "depthMeasured", "sectionOutline", "sectionHole", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),

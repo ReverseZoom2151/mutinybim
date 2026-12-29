@@ -21,6 +21,19 @@ describe('the standalone editor host', () => {
     expect(host.links.hrefFor({ kind: 'price_books' })).toBeNull()
   })
 
+  it('reads shared files (mesh files) without linked models, and lets linked models win when both are given', async () => {
+    const meshFile = jest.fn()
+    const references = { meshFile } as unknown as NonNullable<Parameters<typeof createLocalEditorHost>[0]['references']>
+    const host = createLocalEditorHost({ authorityUrl: AUTHORITY, references })
+    expect(host.data.references).toBe(references)
+    expect(host.data.linkedModels).toBeUndefined()
+    await expect(host.session.openConfig('demo')).resolves.toEqual({ references: [], authority: { url: AUTHORITY, modelId: 'demo' } })
+    const linkedReferences = { meshFile: jest.fn() } as unknown as typeof references
+    const linked = { linkedModels: {} as never, references: linkedReferences, sessionReferences: async () => [] }
+    expect(createLocalEditorHost({ authorityUrl: AUTHORITY, references, linked }).data.references).toBe(linkedReferences)
+    expect(createLocalEditorHost({ authorityUrl: AUTHORITY }).data.references).toBeUndefined()
+  })
+
   it("signs in as the local person unless told it can't", async () => {
     await expect(createLocalEditorHost({ authorityUrl: AUTHORITY }).session.getAccessToken()).resolves.toBe('local')
     await expect(createLocalEditorHost({ authorityUrl: AUTHORITY, token: null }).session.getAccessToken()).resolves.toBeNull()

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_SETTINGS,
+  convexPlanOverlapExceeds,
   doorwayObstructions,
   executeCommand,
   findPathsOfTravel,
@@ -82,6 +83,22 @@ function expectClear(route: readonly { x: number; y: number }[], obstacles: read
     for (const o of obstacles) expect(segmentOutlineDistance(route[k]!, route[k + 1]!, o.outline)).toBeGreaterThanOrEqual(need - 1e-6);
   }
 }
+
+describe("convexPlanOverlapExceeds", () => {
+  it("measures distance to separation when one projection contains the other", () => {
+    const box = (x: number, y: number, w: number, h: number) => [
+      { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },
+    ];
+    const wide = box(0, 0, 1600, 800);
+    const strip = box(795, -200, 10, 1200);
+    // The shortest move is 805 mm along x or 1000 mm along y.
+    expect(convexPlanOverlapExceeds(wide, strip, 804)).toBe(true);
+    expect(convexPlanOverlapExceeds(strip, wide, 805)).toBe(false);
+    expect(convexPlanOverlapExceeds(strip, wide, 20)).toBe(true);
+    expect(convexPlanOverlapExceeds(wide, box(1580, -200, 10, 1200), 20)).toBe(false);
+    expect(convexPlanOverlapExceeds(wide, box(1579, -200, 10, 1200), 20)).toBe(true);
+  });
+});
 
 describe("planObstaclesInBand", () => {
   it("reads the walls cut at the door, a chair in the band, and leaves the door's head out below it", () => {
@@ -312,4 +329,41 @@ describe("circulation files carry no trade word", () => {
     const words = readFileSync(path.join(dir, name), "utf8").replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z]+/).map((w) => w.toLowerCase());
     expect(TRADE.filter((t) => words.some((w) => w === t || w === `${t}s`))).toEqual([]);
   });
+});
+
+it.each([25, 50, 100])("reports the selected requested endpoint displacement at %d mm grid", (cellMm) => {
+  const obstacle: PlanObstacle = { id: "wall", grade: "exact", outline: [{ x: 3000, y: -2000 }, { x: 3300, y: -2000 }, { x: 3300, y: 2000 }, { x: 3000, y: 2000 }] };
+  const point = (id: string, x: number, snapMm?: number) => ({ id, at: { x, y: 0 }, ...(snapMm === undefined ? {} : { snapMm }) });
+  const base = { obstacles: [obstacle], widthMm: 800, area: { min: { x: -1000, y: -2000 }, max: { x: 4000, y: 2000 } }, cellMm };
+  const solve = (origin: ReturnType<typeof point>, targets: ReturnType<typeof point>[]) => findPathsOfTravel({ ...base, origins: [origin], targets }).routes[0]!;
+  const reached = (origin: ReturnType<typeof point>, targets: ReturnType<typeof point>[]) => {
+    const result = solve(origin, targets);
+    expect(result.status).toBe("reached");
+    if (result.status !== "reached") throw Error("expected reached route");
+    const selected = targets.find((t) => t.id === result.target)!;
+    const end = result.route[result.route.length - 1]!;
+    expect(result.targetMovedMm).toBe(Math.hypot(end.x - selected.at.x, end.y - selected.at.y));
+    expect(result.route.every((p) => p.x <= 2600 + 1e-9)).toBe(true);
+    return result;
+  };
+  const near = reached(point("O", 0), [point("T", 2950)]);
+  const reverse = reached(point("O", 2950), [point("T", 0)]);
+  const blocked = solve(point("O", 0), [point("T", 2950, 0)]);
+  const exact = reached(point("O", 0), [point("T", 2450, 0)]);
+  const both = reached(point("O", 2950), [point("T", 2949)]);
+  const selected = reached(point("O", 0), [point("blocked", 2950, 0), point("vicinity", 2900)]);
+  const coincident = reached(point("O", 2450, 0), [point("T", 2450, 0)]);
+  expect(near.startMovedMm).toBe(0);
+  expect(near.targetMovedMm).toBeGreaterThan(350);
+  expect(reverse.startMovedMm).toBe(near.targetMovedMm);
+  expect(reverse.targetMovedMm).toBe(0);
+  expect(blocked.status).toBe("not_found");
+  expect("targetMovedMm" in blocked).toBe(false);
+  expect(exact).toMatchObject({ startMovedMm: 0, targetMovedMm: 0 });
+  expect(both.route).toHaveLength(1);
+  expect(both.lengthMm).toBe(0);
+  expect(both.startMovedMm).toBeGreaterThan(0);
+  expect(both.targetMovedMm).toBeGreaterThan(0);
+  expect(selected.target).toBe("vicinity");
+  expect(coincident).toMatchObject({ startMovedMm: 0, targetMovedMm: 0, lengthMm: 0 });
 });
