@@ -267,7 +267,9 @@ export interface MassingComparison {
   readonly rows: readonly MassingComparisonRow[];
 }
 
-const COMPARE_OPTIONS = knownOptionKeys<CompareMassingSpec>({ options: true, controls: true, buildableZone: true, display: true, target: true, proForma: true });
+const COMPARISON_INPUT = { options: true, controls: true, buildableZone: true, display: true, target: true } as const;
+const COMPARISON_INPUT_KEYS = knownOptionKeys<Omit<CompareMassingSpec, "proForma">>(COMPARISON_INPUT);
+const COMPARE_OPTIONS = knownOptionKeys<CompareMassingSpec>({ ...COMPARISON_INPUT, proForma: true });
 const MAX_MASSING_OPTIONS = 6;
 const UNITS_NOT_GIVEN = "No units are read: a massing option is floor slabs, not dwellings. Pass proForma, and model units (development.unit_type) in the option, to count them.";
 const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
@@ -288,6 +290,7 @@ interface MassingCompareRaw {
 /** The `civil.massing_compare` read's input, as `civil.compareMassing` sends it and a comparison block stores it. */
 export function massingCompareReadInput(ctx: ScriptContext, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, fn: string) {
   if (!spec || typeof spec !== "object") throw new ScriptRunError(`${fn} takes the parcel id, then { options: [group ids], controls, … }.`);
+  assertKnownOptions(spec, COMPARISON_INPUT_KEYS, fn);
   if (!isReadonlyArray(spec.options) || spec.options.length === 0 || spec.options.length > MAX_MASSING_OPTIONS) {
     throw new ScriptRunError(`${fn}: options is a list of one to ${MAX_MASSING_OPTIONS} group ids, one per massing option.`);
   }
@@ -344,7 +347,26 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
         else units = modelled.reduce((sum, s) => sum + (s.count ?? 0), 0);
         // Area measured is not area priced: a use with floor area here and no hardCost would cost nothing.
         const unpriced = report.total.byUse.filter((l) => measureIn(l.gsf, "mm2") > 0 && proForma?.uses[l.use]?.hardCost === undefined).map((l) => l.use);
-        if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
+        // Floors without a matching use never reach byUse. A missing unit or stall count only
+        // affects this cost column if the hard cost itself is priced by that count.
+        const omitted = report.warnings.find((w) => {
+          if (w.code !== "unassigned_count" && w.code !== "negative_count") {
+            return w.code === "unmapped_occupancy" || w.code === "missing_occupancy" || w.code === "zero_area";
+          }
+          const per = UNASSIGNED_DWELLINGS.test(w.message) ? "unit" : "stall";
+          return report.total.byUse.some(({ use }) => {
+            const rate = proForma?.uses[use]?.hardCost;
+            return rate?.per === per && rate.amount.minor !== 0;
+          });
+        });
+        const missing = report.sources.find((s) => {
+          if (s.source !== "none" || !s.use) return false;
+          const rate = proForma?.uses[s.use]?.hardCost;
+          return rate && rate.amount.minor !== 0 && ((s.quantity === "units" && rate.per === "unit") || (s.quantity === "stalls" && rate.per === "stall"));
+        });
+        if (omitted) notAvailable.push({ column: "cost", reason: omitted.message });
+        else if (missing) notAvailable.push({ column: "cost", reason: `The hard cost for ${missing.use} needs a count of ${missing.quantity}.` });
+        else if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
         else if (unpriced.length > 0) notAvailable.push({ column: "cost", reason: costUnpriced(unpriced) });
         else cost = { currency: report.currency, hardCost: report.total.hardCost, totalDevelopmentCost: report.total.totalDevelopmentCost };
       }

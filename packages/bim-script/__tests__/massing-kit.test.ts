@@ -205,6 +205,12 @@ describe("massing options in the kit (#2290)", () => {
     expect(fit!.breaches[0]!.regions).toHaveLength(1);
   });
 
+  it("refuses a misspelled comparison option before placing a live table", async () => {
+    const spec = { options: ["homes"], targte: units.of("area", 12_000, "ft2") };
+    const message = await refusal((ctx) => civil.placeMassingComparison(ctx, "sheet", xy(1, 1), "lot", spec));
+    expect(message).toMatch(/Unknown civil.placeMassingComparison option "targte".*"target"/);
+  });
+
   describe("civil.compareMassing with proForma", () => {
     const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
     const priced = (uses: Record<string, unknown>) => ({ currency: "USD", columns: "none" as const, capRate: 0.05, vacancy: 0.05, opex: { shareOfIncome: 0.3 }, softCostShare: 0.2, uses: uses as never });
@@ -240,6 +246,27 @@ describe("massing options in the kit (#2290)", () => {
       expect(zeroRate!.rows[0]!.notAvailable.filter((n) => n.column === "cost")).toEqual([]);
     });
 
+    it("withholds a partial cost for an unmapped floor or a per-unit rate without a count", async () => {
+      await run((ctx) => {
+        twoOptions(ctx);
+        const [mixed, homes] = civil.compareMassing(ctx, "lot", { options: ["mixed", "homes"], controls, proForma: priced({
+          residential: { hardCost: { amount: usd(200), per: "ft2" } },
+        }) }).rows;
+        expect(mixed!.cost).toBeNull();
+        expect(mixed!.notAvailable).toContainEqual({ column: "cost", reason: expect.stringContaining("retail") });
+        expect(homes!.cost!.hardCost.minor).toBe(2 * 6_000 * 200 * 100);
+        const [missing] = civil.compareMassing(ctx, "lot", { options: ["homes"], controls, proForma: priced({
+          residential: { hardCost: { amount: usd(200000), per: "unit" } },
+        }) }).rows;
+        expect(missing!.cost).toBeNull();
+        expect(missing!.notAvailable).toContainEqual({ column: "cost", reason: expect.stringMatching(/residential.*units/) });
+        const [rentOnly] = civil.compareMassing(ctx, "lot", { options: ["homes"], controls, proForma: priced({
+          residential: { hardCost: { amount: usd(200), per: "ft2" }, rent: { amount: usd(1000), per: "unit", period: "month" } },
+        }) }).rows;
+        expect(rentOnly!.cost!.hardCost.minor).toBe(2 * 6_000 * 200 * 100);
+      });
+    });
+
     it("leaves the units out, saying why, when some modelled dwellings could not be given a use", async () => {
       let cmp: ReturnType<typeof civil.compareMassing> | undefined;
       await run((ctx) => {
@@ -247,6 +274,14 @@ describe("massing options in the kit (#2290)", () => {
         // One dwelling on the residential floor, one on the roof, which carries no priced use.
         ctx.edit({ type: "set_element_values", elementIds: [mixed.bands[1]!.slabIds[0]!], values: { "development.unit_type": "2BR" } });
         ctx.edit({ type: "set_element_values", elementIds: [mixed.roofId!], values: { "development.unit_type": "2BR" } });
+        // Two possible unit rates leave the roof unit unassigned. Its cost cannot be inferred.
+        const [perUnit] = civil.compareMassing(ctx, "lot", { options: ["mixed"], controls, proForma: priced({
+          retail: { hardCost: { amount: usd(210), per: "ft2" } },
+          residential: { hardCost: { amount: usd(200000), per: "unit" } },
+          studio: { hardCost: { amount: usd(150000), per: "unit" } },
+        }) }).rows;
+        expect(perUnit!.cost).toBeNull();
+        expect(perUnit!.notAvailable).toContainEqual({ column: "cost", reason: expect.stringContaining("1 dwelling unit could not be given a use") });
         cmp = civil.compareMassing(ctx, "lot", { options: ["mixed"], controls, proForma: priced({
           retail: { hardCost: { amount: usd(210), per: "ft2" } },
           residential: { hardCost: { amount: usd(200), per: "ft2" } },
