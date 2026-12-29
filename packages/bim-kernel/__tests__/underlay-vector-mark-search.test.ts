@@ -61,6 +61,18 @@ describe("findVectorMarks", () => {
     expect(find({ region: { minX: Number.NaN, minY: 0, maxX: 5, maxY: 10 } })).toMatchObject({ status: "unavailable" });
   });
 
+  it("leaves out a copy whose outline is touched part way along a segment, or that lands on another line", () => {
+    const touched = findVectorMarks({ ...page, segments: [
+      ...PAGE.slice(0, 3), // 0-2 exemplar
+      ...chain(at(100, 0)), [110, 0, 110, -15, 0], // 3-5 moved, 6 a leader ending half way along its first edge
+      ...chain(at(200, 50)), [180, 50, 260, 50, 0], // 7-9 moved, 10 a line its first corner lands on
+      ...chain(at(300, 0)), [300, 60, 330, 60, 0], // 11-13 moved, 14 a line nearby that touches nothing
+    ] }, { exemplar: [0, 1, 2] });
+    // Other shapes: the two touched copies and the three single lines.
+    expect(touched).toMatchObject({ status: "searched", checked: 1, otherShapes: 5 });
+    if (touched.status === "searched") expect(touched.copies.map((c) => c.segments)).toEqual([[11, 12, 13]]);
+  });
+
   it("stops listing at the cap and says so", () => {
     const many = Array.from({ length: MAX_VECTOR_MARK_COPIES + 1 }, (_, i) => chain(at((i % 100) * 40, 40 + Math.floor(i / 100) * 40))).flat();
     const r = findVectorMarks({ ...page, segments: [...PAGE.slice(0, 3), ...many] }, { exemplar: [0, 1, 2] });
@@ -94,6 +106,22 @@ describe("findUnderlayVectorMarks", () => {
     expect(loose.status === "searched" && loose.copies[0]?.modelAt).toBeUndefined();
     const noLevel = findUnderlayVectorMarks(model(cal, "pdf", false), { underlayId: "u", exemplar: [0, 1, 2] });
     expect(noLevel).toMatchObject({ status: "searched", modelNote: expect.stringMatching(/reads\.levels/) });
+  });
+
+  it("needs the reference plane's level for a position unless the placement gives its own base elevation", () => {
+    const plane = { id: "RP", kind: "reference_plane", levelId: "L1", start: { x: 0, y: 0 }, end: { x: 10000, y: 0 } };
+    const onPlane = (base?: number, withLevel = true) => {
+      const m = model({ ...cal, placement: { kind: "reference_plane", referencePlaneId: "RP", ...(base === undefined ? {} : { baseElevationMm: base }) } }, "pdf", withLevel);
+      return findUnderlayVectorMarks({ elements: { ...m.elements, RP: plane } } as unknown as Pick<ModelState, "elements">, { underlayId: "u", exemplar: [0, 1, 2] });
+    };
+    const unread = onPlane(undefined, false);
+    expect(unread).toMatchObject({ status: "searched", modelNote: expect.stringMatching(/reads\.levels/) });
+    expect(unread.status === "searched" && unread.copies[0]?.modelAt).toBeUndefined();
+    const read = onPlane();
+    expect(read.status === "searched" && read.copies[1]?.modelAt?.z).toBeCloseTo(3000 + 2105);
+    const own = onPlane(500, false);
+    expect(own).not.toHaveProperty("modelNote");
+    expect(own.status === "searched" && own.copies[1]?.modelAt?.z).toBeCloseTo(500 + 2105);
   });
 
   it("reports a raster or non-PDF drawing, or one with no vectors, as unavailable", () => {

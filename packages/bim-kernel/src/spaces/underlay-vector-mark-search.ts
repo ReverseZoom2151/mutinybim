@@ -12,7 +12,8 @@ import { readVectorMarkChain, reviewVectorMarks, type VectorMarkFit, type Vector
  * them, and with as many segments as the exemplar. Each one is compared with `reviewVectorMarks`, so the search
  * is exactly as strict as the single review: stored coordinates, no snapping, and a turned, scaled or mirrored
  * copy counts only when the script allows that transform. A copy whose outline touches other linework (a
- * symbol drawn onto a wall line) is not a separate run, so it is counted under `otherShapes`, never guessed.
+ * symbol drawn onto a wall line, a leader ending at a corner or part way along an edge) is not a separate
+ * mark, so it is counted under `otherShapes`, never guessed.
  */
 
 export interface VectorMarkRegion {
@@ -112,6 +113,43 @@ function runsOnLayer(vectors: UnderlayVectorData, layer: number): number[][] {
   return [...groups.values()].map((g) => g.sort((a, b) => a - b));
 }
 
+/** How close, in page points, an endpoint must sit to a segment to touch it part way along. */
+const TOUCH_PT = 1e-3;
+
+/** Does point (px, py) lie on segment s strictly between its ends? */
+function onInterior(px: number, py: number, s: readonly number[]): boolean {
+  const [x1, y1, x2, y2] = s as [number, number, number, number];
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (!(len2 > 0)) return false;
+  const t = ((px - x1) * dx + (py - y1) * dy) / len2;
+  const len = Math.sqrt(len2);
+  if (t * len <= TOUCH_PT || (1 - t) * len <= TOUCH_PT) return false;
+  return Math.abs((px - x1) * dy - (py - y1) * dx) / len <= TOUCH_PT;
+}
+
+/**
+ * True when another segment on the layer touches the run part way along one of its segments, or the run lands
+ * part way along another segment: a leader ending mid edge, or a corner drawn onto a wall line. Shared
+ * endpoints already join runs, so only these contacts are left to find.
+ */
+function touchedMidway(vectors: UnderlayVectorData, layer: number, run: readonly number[], b: VectorMarkRegion): boolean {
+  const own = new Set(run);
+  const near = (x: number, y: number) => x >= b.minX - TOUCH_PT && x <= b.maxX + TOUCH_PT && y >= b.minY - TOUCH_PT && y <= b.maxY + TOUCH_PT;
+  return vectors.segments.some((o, j) => {
+    if (o[4] !== layer || own.has(j)) return false;
+    if (Math.max(o[0], o[2]) < b.minX - TOUCH_PT || Math.min(o[0], o[2]) > b.maxX + TOUCH_PT
+      || Math.max(o[1], o[3]) < b.minY - TOUCH_PT || Math.min(o[1], o[3]) > b.maxY + TOUCH_PT) return false;
+    for (const i of run) {
+      const s = vectors.segments[i];
+      if (!s) continue;
+      if ((near(o[0], o[1]) && onInterior(o[0], o[1], s)) || (near(o[2], o[3]) && onInterior(o[2], o[3], s))) return true;
+      if (onInterior(s[0], s[1], o) || onInterior(s[2], s[3], o)) return true;
+    }
+    return false;
+  });
+}
+
 function boundsOf(vectors: UnderlayVectorData, run: readonly number[]): VectorMarkRegion {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const i of run) {
@@ -154,7 +192,7 @@ export function findVectorMarks(
       if (overlaps(bounds, region)) crossingRegion++;
       continue;
     }
-    if (run.length !== n) { otherShapes++; continue; }
+    if (run.length !== n || touchedMidway(vectors, layer, run, bounds)) { otherShapes++; continue; }
     checked++;
     const r = reviewVectorMarks(vectors, { exemplar: spec.exemplar, candidate: run, ...(spec.allow ? { allow: spec.allow } : {}) });
     if (r.status !== "match" && r.status !== "needs_opt_in") { notCopies++; continue; }
@@ -188,8 +226,13 @@ export function findUnderlayVectorMarks(model: Pick<ModelState, "elements">, spe
   const cal = el.calibration;
   // resolveUnderlayFrame falls back to elevation 0 for a level it can't see; a position must fail closed instead.
   const placement = el.placement ?? { kind: "level" as const, levelId: el.levelId };
+  const levelSeen = (id: string | undefined) => !id || model.elements[id]?.kind === "level";
+  const plane = placement.kind === "reference_plane" ? model.elements[placement.referencePlaneId] : undefined;
+  // A plane without its own base elevation takes its level's, so that level must be read too.
   const hostSeen = placement.kind === "level" ? model.elements[placement.levelId]?.kind === "level"
-    : placement.kind === "reference_plane" ? model.elements[placement.referencePlaneId]?.kind === "reference_plane" : true;
+    : placement.kind === "reference_plane"
+      ? plane?.kind === "reference_plane" && (placement.baseElevationMm !== undefined || levelSeen(plane.levelId))
+      : true;
   const frame = cal && hostSeen ? resolveUnderlayFrame(model.elements, el) : null;
   const toModel: Position | undefined = cal && frame ? (p) => underlayPointToModel3d(frame, cal, p) : undefined;
   const found = findVectorMarks(el.vectors, spec, toModel);
