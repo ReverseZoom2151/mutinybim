@@ -1901,12 +1901,13 @@ export class ModelSession {
         // Retry a missing file only on a new branch or a new session.
         if (!current() || !port || !asking.has(digest)) return null
         const answer = await port({ digest })
-        const bytes = answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+        if (!current() || !answer.ok) return null
+        const bytes = new Uint8Array(await answer.arrayBuffer())
         // The page may have switched away and back while this file was on its way.
         return current() ? bytes : null
       },
     }
-    void kernel.loadMeshFiles(model, store).then(
+    void kernel.loadMeshFiles(model, store, kernel.meshFileBodies, { wanted: current }).then(
       ({ loaded, missing: all }) => {
         if (!current()) return
         const missing = all.filter((m) => asking.has(m.digest))
