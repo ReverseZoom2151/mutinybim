@@ -48,6 +48,7 @@ export * from "./connections/equipment-connection";
 export * from "./connections/estimates";
 export * from "./connections/fed-from";
 export * from "./connections/outage";
+export * from "./connections/supply-path";
 export * from "./connections/standby";
 export * from "./connections/inventory";
 export * from "./connections/loads";
@@ -92,6 +93,7 @@ export { ADDON_UI } from "./ui";
 export * from "./agent-copy";
 // Round 12: circuit planning (what Add to circuit, Edit circuit, Feed and the "+" grip send), moved out of the host screens.
 export * from "./circuiting/plan";
+export * from "./circuiting/branch-wire";
 export * from "./circuiting/drop";
 export * from "./circuiting/link-load";
 export * from "./circuiting/connect";
@@ -99,3 +101,5 @@ export * from "./circuiting/continue";
 export * from "./photometrics";
 export { ELECTRICAL_MATERIAL, ELECTRICAL_MATERIALS } from "./materials";
 export { ELECTRICAL_EFFECTS } from "./connections/effects";
+// #2348: a read-only electrical load basis for a handoff (what the parts say, what a pinned source says, what is missing).
+export * from "./load-basis";

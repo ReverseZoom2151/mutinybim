@@ -14,7 +14,7 @@ import type { RunSize } from "../routing/types";
 import { elementsOfKind } from "../store";
 import type { BimElement, Component, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
 import { growBox } from "./part-outline";
-import { elementSolid, hull2, type ElementSolid } from "./solids";
+import { elementSolid, hull2, planPointsOf, type ElementSolid } from "./solids";
 
 /**
  * Where an element is in plan, for the test every drawing makes before it
@@ -235,6 +235,17 @@ function componentBox(model: ModelState, el: Component): PlanBox | null {
   return measuredBody(model, el, (box) => {
     growBox(box, { x: el.position.x - reach, y: el.position.y - reach });
     growBox(box, { x: el.position.x + reach, y: el.position.y + reach });
+    // One placed along a path (a stationed centreline) draws the whole path, not only its start.
+    if (el.placement?.kind !== "path") return;
+    let from = el.placement.start;
+    for (const segment of el.placement.segments) {
+      const sagitta = segment.kind === "arc" ? (Math.abs(segment.bulge) * Math.hypot(segment.to.x - from.x, segment.to.y - from.y)) / 2 : 0;
+      for (const end of [from, segment.to]) {
+        growBox(box, { x: end.x - sagitta, y: end.y - sagitta });
+        growBox(box, { x: end.x + sagitta, y: end.y + sagitta });
+      }
+      from = segment.to;
+    }
   });
 }
 
@@ -294,6 +305,24 @@ function partReaches(model: ModelState, part: PartInstance, box: PlanBox): boole
   const placed = nothing();
   for (const x of [local.minX, local.maxX]) for (const y of [local.minY, local.maxY]) growBox(placed, partToWorld(part, { x, y }));
   return planBoxesMeet(placed, box);
+}
+
+/** The box an element fills in plan: its body's where it is placed by a point, else round the points it was drawn by. Null for one with no place in plan. */
+export function elementPlanBox(model: ModelState, el: BimElement): PlanBox | null {
+  const box = nothing();
+  if (el.kind === "part") {
+    const type = model.elements[el.typeId];
+    if (type?.kind !== "part_type") return null;
+    const { box: local } = withModelInForce(model.modelId, () => partSize(type, el));
+    for (const x of [local.minX, local.maxX]) for (const y of [local.minY, local.maxY]) growBox(box, partToWorld(el, { x, y }));
+  } else if (el.kind === "component") {
+    const solid = elementSolid(model, el, 0);
+    const body = (solid ? solidBox(solid) : null) ?? componentBox(model, el);
+    if (body) return body;
+  }
+  for (const q of planPointsOf(el)) growBox(box, q);
+  if (box.minX <= box.maxX) return box;
+  return kindRowOf(el.kind)?.solid ? derivedBody(model, el) : null;
 }
 
 /** The body's feature bounds and the plan symbol at model size. Paper-size symbols are left to the drawing's margin. */

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  drawingCaps,
   asElementId, oneLineItemsExtent, type DiagramGraphDef, type DiagramLayoutRow,
 } from "@permitzip/bim-kernel";
 import { exhaustPathOf, traceAirflow } from "./airflow";
@@ -38,7 +39,8 @@ export const RTU_GRAPHS: DiagramGraphDef[] = RTU_DRAWING_KINDS.map(kind => ({
     const ctx = id && controlContext(elements,id);
     if (!ctx) return { roots: [], warnings: [], reads: [] };
     const part = ctx.unit.part;
-    const { reads } = traceAirflow(elements, part, ctx.unit.def);
+    const { reads, returnAir } = traceAirflow(elements, part, ctx.unit.def);
+    for (const id of returnAir.placementReads ?? []) reads.add(id);
     for (const n of hints.sheetNumbers ?? []) {
       const sheet = elements[sheetKey(n)];
       if (sheet?.kind === "sheet") reads.add(sheet.id);
@@ -81,7 +83,7 @@ export const RTU_LAYOUTS: DiagramLayoutRow[] = RTU_DRAWING_KINDS.map((kind, i) =
       const r: DrawingReview = { ...report, pages, def: ctx.unit.def, unit, values: ctx.unit.part.values, energy: () => unitEnergyReport(elements, ctx.unit.part, ctx.unit.def), program: sequenceProgramOf(elements, id), controls: unitControlsOf(elements, id), nameOf: (at) => controlName(elements, at) };
       const p = new Drawing(id);
       p.line(0,0,770,0,"heavy");
-      p.text(0,12,r.mark + "    /    " + plate.label.toUpperCase(),7,"left",425,true);
+      p.text(0,12,r.mark + "    /    " + drawingCaps(plate.label),7,"left",425,true);
       p.text(435,12,"BUILDING AUTOMATION    /    DESIGN REVIEW",4.1,"left",268,true);
       p.text(770,12,pages[i] || String(i+1),6.2,"right",60,true);
       p.line(0,24,770,24,"heavy");

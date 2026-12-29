@@ -10,11 +10,12 @@
  */
 import {
   asElementId, evaluateDiagram, evaluateScheduleV2, fieldProviderRegistry, type Command, type DiagramEvaluation, type DiagramHints, type LibraryEntry, type ModelState,
-  type PartSection, type PartTypeDefinition, type ScheduleDefinitionV2,
+  type PartConnector, type PartSection, type PartTypeDefinition, type ScheduleDefinitionV2,
 } from "@permitzip/bim-kernel";
 import { buildRowSet, openSchedule, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { FT, K15Model, lib } from "../../bim-kernel/__tests__/k15-fixtures";
+import { reviewRtu } from "../src/automation/review";
 import { controlPointRules } from "../src/controls/lint";
 import { CONTROL_POINT_KIND, CREATE_CONTROL_POINTS, POINT, POINT_REF, type ControlPointInput } from "../src/controls/points";
 import { controlsIndexOf } from "../src/controls/resolve";
@@ -339,6 +340,59 @@ it("reads the controller from a sensor's own link, which runs the other way", ()
   expect(findings(m.head).filter(([, , message]) => /ZT9|TS-9/.test(message ?? ""))).toEqual([]);
 });
 
+it.each(["assignment", "control point", "both"])("requires a placed room sensor to confirm an RTU by %s", source => {
+  const m = new K15Model();
+  const signal: PartConnector = { id: "signal", label: "Signal", domain: "electrical", systemKind: "electrical.controls",
+    shape: "none", position: [0, 0, 0], direction: [1, 0, 0] };
+  const unit = type("test-rtu", "Rooftop unit", [section("controller", "Unit controller", "controls", 0)], [
+    { ...signal, role: "load", flowDirection: "in" },
+    { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", flowDirection: "out", shape: "round", diameter: 300, position: [0, 0, 0], direction: [0, 0, -1] },
+  ]);
+  const sensor = type("test-sensor", "Temperature", [{ id: "room", name: "Room", role: "sensor", order: 0, params: { zone_temperature: true } }],
+    [{ ...signal, role: "source", flowDirection: "out" }]);
+  m.place("unit", unit, 6000, 0, 4000, "RTU");
+  m.place("sensor", sensor, 500, 500, 1400, "TS");
+  // The room contains the origin, where unplace_part leaves placeholder coordinates.
+  const outline = [{ x: -2000, y: -2000 }, { x: 2000, y: -2000 }, { x: 2000, y: 2000 }, { x: -2000, y: 2000 }];
+  m.ok({ type: "create_space", spaces: [
+    { spaceId: "room", levelId: "lvl-1", number: "1", name: "Office", outline, ceilingHeightMm: 2700 },
+    { spaceId: "second", levelId: "lvl-1", number: "2", name: "Lab", outline: outline.map(({ x, y }) => ({ x: x + 5000, y })), ceilingHeightMm: 2700 },
+  ] });
+  m.ok({ type: "create_zone", zoneId: "zone", name: "Zone", purpose: "thermal", spaceIds: ["room", "second"], servedBy: "unit" });
+  m.ok({ type: "create_service_link", linkId: "wire", adapter: "mechanical", sourceId: "sensor", sourcePort: "signal",
+    members: [{ elementId: "unit", connector: "signal" }], design: { mechanical: { kind: "signal", service: "electrical.controls" } } });
+  const confirm = { type: "mechanical.configure_rtu", equipmentId: "unit", controllerId: "unit", changes: { sensorId: "sensor", spaceId: "room" } } as const;
+  if (source !== "control point") m.ok(confirm);
+  if (source !== "assignment") m.ok(create({ id: "zt", hostId: "sensor", sectionId: "room", servesId: "unit", purpose: "space.temperature", name: "Temperature", tag: "ZT", type: "AI", terminal: "AI1" }));
+  const check = (located: string | null, confirmed: string | null, label: string) => {
+    const review = reviewRtu(m.head.elements, "unit");
+    expect(review).toMatchObject({
+      confirmed: confirmed !== null, sensorId: confirmed ? "sensor" : null, spaceId: confirmed,
+      sensors: [{ id: "sensor", eligible: located !== null, spaceId: located }],
+    });
+    if (source === "assignment") return;
+    const row = review?.csv.split("\r\n").find(line => line.includes('"AI1","sensor"'));
+    expect(row).toBeDefined();
+    expect(row?.split('","')[9]).toBe(label);
+  };
+  const place = (x: number) => m.ok({ type: "place_planned_part", partId: "sensor", levelId: "lvl-1", position: { x, y: 500 }, offsetMm: 1400 });
+  const unplace = () => m.ok({ type: "unplace_part", partId: "sensor" });
+  check("room", "room", "1 Office");
+  unplace();
+  check(null, null, "");
+  expect(m.refused(confirm)).toMatch(/Confirm a linked room sensor/);
+  place(5500);
+  check("second", source === "assignment" ? null : "second", "2 Lab");
+  expect(m.refused(confirm)).toMatch(/Confirm a linked room sensor/);
+  unplace();
+  place(12000);
+  check(null, null, "");
+  unplace();
+  place(500);
+  check("room", "room", "1 Office");
+  m.ok(confirm);
+});
+
 describe("starter points", () => {
   it("come from the sections the unit has, counted from its own data, and claim no setpoint or terminal", () => {
     const m = plant();
@@ -420,6 +474,7 @@ describe("the drawn tags", () => {
 
   it.each([
     ["as laid out", {}],
+    ["with compact spacing", { compact: true }],
     ["with the units' internals hidden", { showInternalSections: false }],
   ] as [string, DiagramHints][])("%s: overlap no other tag and no cabinet, and no signal line runs through one or along another", (_, hints) => {
     const { items, nodes } = laidOut(plant().head, hints);
@@ -452,6 +507,20 @@ describe("the drawn tags", () => {
         expect(sameLine).toBe(false);
       }
     }
+  });
+
+  it("compact spacing recovers room around the control points without removing a label", () => {
+    const m = plant();
+    m.ok(create({ id: "p-proof", hostId: "ef2", sectionId: "fan", name: "Fan proof", tag: "EF2-P", type: "BI", terminal: "IN-99" }));
+    const full = laidOut(m.head, {});
+    const small = laidOut(m.head, { compact: true });
+    const labels = (d: typeof full) => d.items.flatMap(i => i.shape === "text" ? i.lines.map(l => l.text) : []).sort();
+    expect(labels(small)).toEqual(labels(full));
+    const pair = small.items.flatMap(i => i.shape === "polyline" && i.closed && /^piece:point:p-(proof|ef2)$/.test(i.nodeId) ? [boxOf(i.points)] : []);
+    expect(pair).toHaveLength(2);
+    expect(pair[0]!.y0).toBe(pair[1]!.y0);
+    expect(overlap(pair[0]!, pair[1]!)).toBe(false);
+    expect(small.extent.max.y - small.extent.min.y).toBeLessThan(full.extent.max.y - full.extent.min.y);
   });
 
   it("go with a unit the engineer drags, still joined to their controller", () => {

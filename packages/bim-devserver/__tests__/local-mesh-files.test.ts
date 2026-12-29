@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MeshFileBodies, checkMesh, loadMeshFiles, meshFileBodies, meshFileOf, meshFileRecord, type BimElement } from "@permitzip/bim-kernel";
-import { MESH_FILES_ROUTE, localMeshFiles } from "../src/mesh-files";
+import { MESH_FILES_ROUTE, devMeshFiles, localMeshFiles, type LocalMeshFiles } from "../src/mesh-files";
 
 function tetra(size = 1000): { bytes: Uint8Array; digest: string; record: BimElement } {
   const m = checkMesh([0, 0, 0, size, 0, 0, 0, size, 0, 0, 0, size], [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]);
@@ -31,7 +31,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function serve(files: ReturnType<typeof localMeshFiles>): Promise<void> {
+async function serve(files: LocalMeshFiles): Promise<void> {
   server = createServer((req, res) => {
     void files.handle(req, res, new URL(req.url ?? "/", "http://localhost")).then((done) => {
       if (!done) res.writeHead(418).end();
@@ -102,5 +102,32 @@ describe("localMeshFiles", () => {
     expect((await fetch(`${base}${MESH_FILES_ROUTE}%E0%A4%A`)).status).toBe(400);
     expect((await fetch(`${base}${MESH_FILES_ROUTE}sha384:${"0".repeat(96)}`, { method: "PUT", body: "x" })).status).toBe(405);
     expect((await fetch(`${base}/api/other`)).status).toBe(418);
+  });
+});
+
+describe("devMeshFiles", () => {
+  it("in a disposable Showcase serves the Showcase's own files from memory, refuses a write, and touches no folder", async () => {
+    const shipped = tetra(1000);
+    const brought = tetra(2000);
+    expect(meshFileBodies.share(shipped.digest, shipped.bytes)).toBeNull();
+    const folder = path.join(dir, "never-made");
+    const files = devMeshFiles({ editor: true, disposable: true, externalAuthority: false }, folder);
+    if (!files) throw new Error("a disposable Showcase with the editor serves its mesh files");
+    expect(files.keepsFiles).toBe(false);
+    await serve(files);
+    const res = await fetch(`${base}${MESH_FILES_ROUTE}${encodeURIComponent(shipped.digest)}`);
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(shipped.bytes);
+    await expect(files.put(brought.digest, brought.bytes, "local")).rejects.toThrow(/keeps no files/);
+    expect(meshFileBodies.has("local", brought.digest)).toBe(false);
+    expect((await fetch(`${base}${MESH_FILES_ROUTE}${encodeURIComponent(brought.digest)}`)).status).toBe(404);
+    expect((await fetch(`${base}${MESH_FILES_ROUTE}${encodeURIComponent(brought.digest)}`, { method: "PUT", body: "x" })).status).toBe(405);
+    await expect(readdir(folder)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps files in the folder otherwise, and has none without the editor or with a remote model server", () => {
+    expect(devMeshFiles({ editor: true, disposable: false, externalAuthority: false }, dir)?.keepsFiles).toBe(true);
+    expect(devMeshFiles({ editor: false, disposable: true, externalAuthority: false }, dir)).toBeNull();
+    expect(devMeshFiles({ editor: true, disposable: true, externalAuthority: true }, dir)).toBeNull();
   });
 });

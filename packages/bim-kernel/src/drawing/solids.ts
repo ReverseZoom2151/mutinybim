@@ -37,6 +37,8 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
+import { outlineEdges, type OutlineEdge } from "./outline-edges";
+import { OUTLINE_SAME_BACK_MM, wallCutsOf } from "../hosting/wall-cuts";
 import { modelInForce, withModelInForce } from "../packs/scope";
 import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
@@ -81,6 +83,8 @@ export interface ElementSolid {
   readonly mesh?: WorldMesh;
   /** Its pieces are separate things (`ObjectClass.drawsJoints`): keep the lines where two of them meet flush. */
   readonly joints?: boolean;
+  /** Its own lines, drawn instead of the pieces' edges: pieces that also meet in depth, as a wall with a recess is. */
+  readonly outline?: readonly OutlineEdge[];
   /** What the body says of its surface, for shaded drawings. Absent: its element's kind says. */
   readonly surface?: SurfacePiece;
   /**
@@ -399,7 +403,11 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       // A wall whose top or base follows a surface (or stands off its level) is drawn from its body profile: sloped under a pitched roof, stepped under two floors.
       const profile = wallBodyProfile(el);
       const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
-      return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces: blocks?.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1)) ?? [prism(outline, floorMm, floorMm + height)] };
+      const piecesOf = (from: NonNullable<typeof blocks>) => from.map((b) => prism(b.outline, floorMm + b.z0, floorMm + b.z1, b.tilt0, b.tilt1));
+      const pieces = blocks ? piecesOf(blocks) : [prism(outline, floorMm, floorMm + height)];
+      if (wallCutsOf(model.elements, el).recesses.length === 0) return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces };
+      const lines = outlineEdges(piecesOf(hostSolidBlocks(model.elements, el, height, profile, standing, OUTLINE_SAME_BACK_MM) ?? []));
+      return { owner: el.id, category: "walls", role: BUILDING_ROLE, pieces, outline: lines };
     }
     case "column": {
       // A column with its own section (an imported I or H) is that outline, upright over its span.
@@ -538,6 +546,11 @@ export function drawnSolid(solid: ElementSolid): ElementSolid {
   return { owner: solid.owner, ...(solid.surface ? { surface: solid.surface } : {}), category: solid.category, role: solid.role, pieces, ...(indices.length ? { mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } } : {}) };
 }
 
+/** Whether a solid has anything to draw. A wall a door fills, or a part whose mesh file isn't loaded, has a solid with nothing in it. */
+export function hasSolidBody(solid: ElementSolid | null | undefined): boolean {
+  return !!solid && (solid.pieces.length > 0 || (solid.mesh?.indices.length ?? 0) > 0);
+}
+
 /** A class body's parts as one solid: every part's pieces, cut alike in sections; category and role from the first part. */
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];
@@ -626,10 +639,10 @@ export function layerSolid(owner: string, body: LayerBody): ElementSolid | null 
   if (outline.length < 3 || !(body.z1 > body.z0)) return null;
   const holes = body.holes.map((h) => cleanRing2(h)).filter((h) => h.length >= 3);
   const base = { owner, category: "structure" as const, role: BUILDING_ROLE };
-  if (holes.length === 0 && isConvexRing(outline)) return { ...base, pieces: [prism(outline, body.z0, body.z1, body.tilt, body.tilt)] };
+  if (holes.length === 0 && isConvexRing(outline)) return { ...base, pieces: [prism(outline, body.z0, body.z1, body.tilt, body.topTilt ?? body.tilt)] };
   const mesh = layerMesh(outline, holes, body);
   if (mesh) return { ...base, pieces: [], mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } };
-  return { ...base, pieces: areaConvexPieces(outline, holes).map((piece) => prism(piece, body.z0, body.z1, body.tilt, body.tilt)) };
+  return { ...base, pieces: areaConvexPieces(outline, holes).map((piece) => prism(piece, body.z0, body.z1, body.tilt, body.topTilt ?? body.tilt)) };
 }
 
 /** A layer body as a closed mesh (one vertex per corner and face height), or null when its caps can't be triangulated exactly. */
@@ -669,7 +682,7 @@ function layerMesh(outlineRaw: readonly Vec2[], holesRaw: readonly (readonly Vec
   const positions = new Float64Array(n * 6);
   corners.forEach((q, i) => {
     positions.set([q.x, q.y, tiltedZ(body.z0, body.tilt, q)], i * 3);
-    positions.set([q.x, q.y, tiltedZ(body.z1, body.tilt, q)], (n + i) * 3);
+    positions.set([q.x, q.y, tiltedZ(body.z1, body.topTilt ?? body.tilt, q)], (n + i) * 3);
   });
   const indices: number[] = [];
   // Top counter-clockwise seen from above, the underside the other way round.

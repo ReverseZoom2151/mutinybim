@@ -229,20 +229,22 @@ describe("profile selection across direct and script callers", () => {
   });
 
   it("runs a profile given with the read: derived from a registered one, with the reason on the line", () => {
-    const standard = read("electrical.loads", { panel: "H1", nec_edition: "2023" }) as { demand: { demandVa: number; lines: { key: string; demandVa: number; connectedVa: number; cite: string[] }[] }; rules: { id: string } };
-    const derived = { id: "project.h1", label: "H1 lab demand", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "factor", factor: 0.5 }, reason: "Metered diversity on the bench circuits", by: "A. Engineer, PE" }] };
-    const out = read("electrical.loads", { panel: "H1", nec_edition: "2023", profile: derived }) as typeof standard;
-    expect(out.rules.id).toBe("project.h1");
-    const before = standard.demand.lines.find((l) => l.key === "receptacle");
-    const after = out.demand.lines.find((l) => l.key === "receptacle");
-    if (before && after) {
-      expect(after.demandVa).toBeCloseTo(after.connectedVa * 0.5, 6);
-      expect(after.cite[0]).toContain("Metered diversity on the bench circuits (A. Engineer, PE)");
-    }
-    // Every other line is the standard method's.
-    for (const line of standard.demand.lines.filter((l) => l.key !== "receptacle")) expect(out.demand.lines.find((l) => l.key === line.key)?.demandVa).toBeCloseTo(line.demandVa, 6);
-    expect(read("electrical.check", { nec_edition: "2023", profile: derived })).toMatchObject({ rules: { id: "project.h1" } });
-    expect(read("electrical.feeder_proposal", { panel: "H1", nec_edition: "2023", profile: derived })).toMatchObject({ rules: { id: "project.h1" } });
+    const derived = { id: "project.lab", label: "Lab demand", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "factor", factor: 0.5 }, reason: "Metered diversity on the bench circuits", by: "A. Engineer, PE" }] };
+    const loads = (panel: string, profile?: typeof derived) => read("electrical.loads", { panel, nec_edition: "2023", ...(profile ? { profile } : {}) }) as { demand: { lines: { key: string; demandVa: number; connectedVa: number; cite: string[] }[] }; rules: { id: string } };
+    const values = (r: ReturnType<typeof loads>) => r.demand.lines.map((l) => [l.key, l.connectedVa, l.demandVa]);
+    // MDP feeds receptacles among other loads. The override halves that line's demand and changes no other line's VA.
+    const standard = values(loads("MDP"));
+    const out = loads("MDP", derived);
+    expect(out.rules.id).toBe("project.lab");
+    expect(standard).toContainEqual(["receptacle", 2520, 2520]);
+    expect(values(out)).toEqual(standard.map((line) => (line[0] === "receptacle" ? ["receptacle", 2520, 1260] : line)));
+    expect(out.demand.lines.find((l) => l.key === "receptacle")?.cite[0]).toContain("Metered diversity on the bench circuits (A. Engineer, PE)");
+    // H1 has no receptacles, so the same profile changes no line's VA there.
+    const h1 = loads("H1", derived);
+    expect(h1.rules.id).toBe("project.lab");
+    expect(values(h1)).toEqual(values(loads("H1")));
+    expect(read("electrical.check", { nec_edition: "2023", profile: derived })).toMatchObject({ rules: { id: "project.lab" } });
+    expect(read("electrical.feeder_proposal", { panel: "H1", nec_edition: "2023", profile: derived })).toMatchObject({ rules: { id: "project.lab" } });
   });
 
   it("runs a whole profile written for the project, formula rule and fact included", () => {
@@ -1230,7 +1232,7 @@ describe("load evidence in printed demand schedules", () => {
     expect(inventory()).toMatchObject({ complete: true, recordedVa: 0, links: [{ connected_load_va: 0 }] });
     b.place("unknown", "receptacle", { voltage: 120 });
     b.ok({ type: "add_link_members", linkId: "spare", members: [{ elementId: "unknown" }] });
-    expect(inventory()).toEqual({ nodeId: "l1", complete: false, recordedVa: 0, links: [{ linkId: "spare", connected_load_complete: false, unquantified_loads: 1, connected_load: expect.any(String) }] });
+    expect(inventory()).toEqual({ nodeId: "l1", complete: false, recordedVa: 0, links: [{ linkId: "spare", connected_load_complete: false, unquantified_loads: 1, connected_load: expect.any(String) }], missing: [{ linkId: "spare", elementIds: ["unknown"], message: "L1-17: unknown has no load to count" }, { linkId: "f-h1", elementIds: ["h1"], message: "MDP-1,3,5: H1 has no circuits and no assigned load" }] });
     expect(ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.loads")!.run(b.head, { panel: "L1" })).toHaveProperty("refused");
     b.ok({ type: "set_parameters", id: "unknown", scope: "instance", values: { load_va: 0 } });
     expect(inventory()).toMatchObject({ complete: true, recordedVa: 0, links: [{ connected_load_va: 0 }] });

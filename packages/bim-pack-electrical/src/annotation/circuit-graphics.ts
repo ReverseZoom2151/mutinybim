@@ -1,4 +1,10 @@
 import {
+  drawingCaps,
+  peerReads,
+  VIEW_LINK_SWEEP_FEATURE,
+  rotatePlanVector,
+  siteOf,
+  viewRotationDeg,
   isWallFaceMountable,
   clipSegment,
   copyPoint,
@@ -28,10 +34,11 @@ import {
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
 import { roundWireCorners } from "./wire-corners";
+import { crossesThrough, drawControlLine, wireHalfGap, type WireSegment } from "./wire-strokes";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
-import { isLowVoltageControl, switchGroups } from "../controls/switch-groups";
+import { isLightingController, isLowVoltageControl, switchGroups } from "../controls/switch-groups";
 import { readControlEmergencyMode, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
@@ -89,6 +96,7 @@ export interface ResolvedCircuitGraphics {
   readonly showCircuits: boolean;
   readonly showSwitchedFixturePower: boolean;
   readonly homeRuns: boolean;
+  readonly curvedHomeRuns: boolean;
   readonly switchLegs: boolean;
   readonly switchLegLabels: boolean;
   readonly allCopies: boolean;
@@ -117,6 +125,7 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
     showCircuits: p.showCircuits ?? true,
     showSwitchedFixturePower: p.showSwitchedFixturePower === true,
     homeRuns: p.homeRuns ?? p.showCircuits ?? true,
+    curvedHomeRuns: p.curvedHomeRuns === true,
     switchLegs: p.switchLegs ?? true,
     switchLegLabels: p.switchLegLabels ?? true,
     allCopies: p.allCopies ?? false,
@@ -343,6 +352,7 @@ export function withCircuitHomeRun(view: ViewElement, linkId: string, homeRun: H
   const nextHr: HomeRunHint | undefined = homeRun
     ? {
         ...(homeRun.memberId !== undefined ? { memberId: homeRun.memberId } : {}),
+        ...(homeRun.note !== undefined ? { note: homeRun.note } : {}),
         ...(homeRun.tipOffset !== undefined ? { tipOffset: roundPt(homeRun.tipOffset) } : {}),
         ...(homeRun.bendOffset !== undefined ? { bendOffset: roundPt(homeRun.bendOffset) } : {}),
         ...(homeRun.labelOffset !== undefined ? { labelOffset: roundPt(homeRun.labelOffset) } : {}),
@@ -407,6 +417,8 @@ export interface CircuitGraphic {
     readonly memberId: string;
     readonly from: Vec2;
     readonly tip: Vec2;
+    /** Automatic sweep with a centered label beyond its arrowhead. */
+    readonly sweep?: boolean;
     /** Curved home-run shaft polyline in model mm (omitted when straight `[from, tip]`). */
     readonly path?: readonly Vec2[];
     readonly label: string;
@@ -882,12 +894,19 @@ function squareCandidates(a: Node, b: Node, step: number, chamfer = false): Vec2
   return out;
 }
 
+interface FixtureBox extends PartLabelBox {
+  readonly partId: string;
+}
+
 /**
  * Lines already drawn on a plan, bucketed on a model grid so a new line only
  * compares against its neighbours: what keeps square runs from stacking.
  */
 export class DrawnRuns {
   private readonly cells = new Map<string, Array<readonly [Vec2, Vec2]>>();
+  private readonly fixtures = new Map<string, FixtureBox[]>();
+  private readonly wideFixtures: FixtureBox[] = [];
+
   /** `tolerance`: runs closer than this (model mm) side by side count as on top of each other. */
   constructor(
     private readonly cell: number,
@@ -904,6 +923,34 @@ export class DrawnRuns {
     return out;
   }
 
+  /** Use the printed symbol, including its rotation and view scale. Only
+   * visible fixtures are obstacles, regardless of their branch membership. */
+  addFixture(partId: string, bounds: PartLabelBox): void {
+    const { min, max } = bounds;
+    const pad = this.tolerance;
+    const box = { partId, min: { x: min.x - pad, y: min.y - pad }, max: { x: max.x + pad, y: max.y + pad } };
+    if (box.max.x - box.min.x > 8 * this.cell || box.max.y - box.min.y > 8 * this.cell) {
+      this.wideFixtures.push(box);
+      return;
+    }
+    for (const k of this.keys(box.min, box.max, 0)) pushTo(this.fixtures, k, box);
+  }
+
+  /** One hit per unrelated fixture, even around a rounded corner. */
+  blocked(path: readonly Vec2[], from: string, to: string): readonly FixtureBox[] {
+    if (!this.fixtures.size && !this.wideFixtures.length) return [];
+    const hits = new Set<FixtureBox>();
+    for (let i = 1; i < path.length; i++) {
+      const a = pointAt(path, i - 1), b = pointAt(path, i);
+      const visit = (box: FixtureBox) => {
+        if (box.partId !== from && box.partId !== to && !hits.has(box) && clipSegment(a, b, box.min, box.max)) hits.add(box);
+      };
+      for (const box of this.wideFixtures) visit(box);
+      for (const k of this.keys(a, b, 0)) this.fixtures.get(k)?.forEach(visit);
+    }
+    return [...hits];
+  }
+
   add(path: readonly Vec2[]): void {
     for (let i = 0; i + 1 < path.length; i++) {
       const s = [pointAt(path, i), pointAt(path, i + 1)] as const;
@@ -913,7 +960,13 @@ export class DrawnRuns {
 
   /** Length of `path` (model mm) lying along a drawn run, within the tolerance. */
   overlap(path: readonly Vec2[]): number {
-    let total = 0;
+    return this.interference(path).overlap;
+  }
+
+  /** Prefer the other elbow when the first crosses a run. Shared
+   * terminals and lines that only touch at a bend are not crossings. */
+  interference(path: readonly Vec2[]): { overlap: number; crossings: number } {
+    let total = 0, crossings = 0;
     for (let i = 0; i + 1 < path.length; i++) {
       const a = pointAt(path, i);
       const b = pointAt(path, i + 1);
@@ -922,11 +975,13 @@ export class DrawnRuns {
         for (const s of this.cells.get(k) ?? []) {
           if (seen.has(s)) continue;
           seen.add(s);
+          const cut = cross({ a, b }, { a: s[0], b: s[1] });
+          if (cut && cut.t > 0 && cut.t < 1 && cut.u > 0 && cut.u < 1) crossings++;
           total += collinearOverlap(a, b, s[0], s[1], this.tolerance);
         }
       }
     }
-    return total;
+    return { overlap: total, crossings };
   }
 }
 
@@ -1003,7 +1058,32 @@ function chamferOrthogonalPath(pts: readonly Vec2[], radiusMm: number, minRadius
   return out;
 }
 
-/** The orthogonal (or filleted) line a..b that stacks on the fewest drawn runs (then the shortest, then the first L). */
+/** A wide fixture can occupy every normal parallel lane. Try the near
+ * edges of those fixtures too, staying on the room side of aligned walls.
+ * A bounded local bend is preferable to a detour across the building. */
+function fixtureBypasses(a: Node, b: Node, blocked: readonly FixtureBox[], step: number): Vec2[][] {
+  const paths: Vec2[][] = [];
+  const na = wallRoomNormal(a), nb = wallRoomNormal(b);
+  for (const axis of ["x", "y"] as const) {
+    const along = axis === "x" ? "y" : "x";
+    if (Math.abs(a.point[along] - b.point[along]) < 1) continue;
+    let min = Infinity, max = -Infinity;
+    for (const box of blocked) {
+      min = Math.min(min, box.min[axis]);
+      max = Math.max(max, box.max[axis]);
+    }
+    for (const at of [min - step, max + step]) {
+      const da = at - a.point[axis], db = at - b.point[axis];
+      if (Math.min(Math.abs(da), Math.abs(db)) > Math.max(1000, step * 8)) continue;
+      if ((na && Math.abs(na[axis]) > 0.7 && da * na[axis] < 0) ||
+          (nb && Math.abs(nb[axis]) > 0.7 && db * nb[axis] < 0)) continue;
+      paths.push([{ ...a.point, [axis]: at }, { ...b.point, [axis]: at }]);
+    }
+  }
+  return paths;
+}
+
+/** Pinned paths win. For automatic runs prefer clear fixtures, unstacked wires and simple bends. */
 function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, drawn: DrawnRuns, step: number, chamfer: boolean, radiusMm?: number): Vec2[] {
   const finish = (pts: Vec2[]) => {
     if (!chamfer) return pts;
@@ -1035,7 +1115,12 @@ function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, dr
   let best: Vec2[] | null = null;
   let bestOverlap = Infinity;
   let bestLength = Infinity;
-  for (const corners of squareCandidates(a, b, step, chamfer)) {
+  let bestHits = Infinity;
+  let bestCrossings = Infinity;
+  let bestCorners = Infinity;
+  const candidates = squareCandidates(a, b, step, chamfer);
+  let triedBypass = false;
+  for (const corners of candidates) {
     const path = squarePath(a, b, corners);
     // An L between wall stubs can double back over either stub. Try the other
     // turn before scoring against other wires, even when the plan is empty.
@@ -1044,17 +1129,31 @@ function squareJoin(a: Node, b: Node, waypoints: readonly Vec2[] | undefined, dr
       const next = path[i + 1];
       return prev && next && collinearOverlap(prev, p, p, next, 1e-6) > 0;
     })) continue;
-    const over = drawn.overlap(path);
+    const finished = finish(path);
+    const hits = drawn.blocked(finished, a.id, b.id);
+    if (hits.length && !triedBypass) {
+      candidates.push(...fixtureBypasses(a, b, hits, step));
+      triedBypass = true;
+    }
+    if (hits.length > bestHits) continue;
+    const { overlap: over, crossings } = drawn.interference(path);
     const length = pathLength(path);
-    if (over < bestOverlap - 1e-6 || (Math.abs(over - bestOverlap) <= 1e-6 && length < bestLength - 1e-6)) {
-      best = path;
+    // Prefer a clear alternate elbow. Do not introduce extra jogs just
+    // to dodge a crossing when a simple elbow can use the paper gap.
+    const fewerCrossings = crossings < bestCrossings || (crossings === bestCrossings && length < bestLength - 1e-6);
+    const simpler = corners.length < bestCorners || (corners.length === bestCorners && fewerCrossings);
+    if (hits.length < bestHits || over < bestOverlap - 1e-6 || (Math.abs(over - bestOverlap) <= 1e-6 && simpler)) {
+      best = finished;
+      bestHits = hits.length;
+      bestCrossings = crossings;
+      bestCorners = corners.length;
       bestOverlap = over;
       bestLength = length;
     }
     // Candidates come shortest first, so the first clear one is the answer.
-    if (over === 0) break;
+    if (!hits.length && over === 0 && !crossings) break;
   }
-  return finish(best ?? squarePath(a, b, []));
+  return best ?? finish(squarePath(a, b, []));
 }
 
 /** The joining line between two members in the view's style, trimmed cleanly at each symbol's rendered boundary. */
@@ -1220,8 +1319,35 @@ export function upstreamLinkOfPart(model: Pick<ModelState, "elements">, partId: 
   return info ? distributionSupplyLink(model.elements, part, info) : null;
 }
 
+/** A paper-sized sweep starting at the actual symbol boundary. Mirror near a crop edge. */
+function sweptHomeRun(home: Node, scale: number, view: ViewElement, turn: number) {
+  const step = (origin: Vec2, x: number, y: number) => {
+    const d = rotatePlanVector({ x: x * scale, y: y * scale }, -turn);
+    return { x: origin.x + d.x, y: origin.y + d.y };
+  };
+  const sweep = (x: number, y: number) => {
+    const from = exitPoint(home.outline, home.point, step(home.point, x * 1e4, 0));
+    const tip = step(from, x * 2.35, y * 6.72);
+    const hrPath = [from, ...cubicPoints(from, step(from, x * 2.9, y * 0.65), step(from, x * 3.86, y * 4.1), tip, 16)];
+    return { from, tip, hrPath };
+  };
+  const fits = (p: Vec2) => p.x >= view.cropMin.x && p.x <= view.cropMax.x && p.y >= view.cropMin.y && p.y <= view.cropMax.y;
+  const first = sweep(-1, 1);
+  let visible: typeof first | undefined;
+  for (const y of [1, -1]) {
+    for (const x of [-1, 1]) {
+      const candidate = x === -1 && y === 1 ? first : sweep(x, y);
+      if (!fits(candidate.tip)) continue;
+      visible ??= candidate;
+      if (fits(step(candidate.tip, x * 5, y * 3.5))) return candidate;
+    }
+  }
+  // A narrow crop may fit the arrow but need an alternate label position.
+  return visible ?? first;
+}
+
 /** The circuit drawing for one link in model mm, or null when none of its members is shown. */
-function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
+function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, shown: ReadonlyMap<string, PartInstance>, settings: ResolvedCircuitGraphics, scale: number, typ: boolean, drawn: DrawnRuns, detail: DetailLevel = "medium", symbolScale = 1): CircuitGraphic | null {
   const hint = settings.hints[link.id];
   const hrHint = hint?.homeRun;
   // A control on another branch (or outside the view) cannot replace a visible feed.
@@ -1230,9 +1356,9 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
   if (settings.switchLegs && !settings.showSwitchedFixturePower && settings.style !== "numbers") {
     for (const m of link.members) {
       const part = shown.get(m.elementId);
-      if (!part || !legOf(part) || !isControlDevice(model, part)) continue;
+      if (!part || !legOf(part)) continue;
       const type = model.elements[part.typeId];
-      if (type?.kind === "part_type" && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
+      if (type?.kind === "part_type" && isLightingController(part, type) && isWallFaceMountable(type.definition)) stations.set(part.id, legOf(part));
     }
   }
   const legs = new Set(stations.values());
@@ -1290,7 +1416,10 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     let tip: Vec2;
     let hrPath: Vec2[];
     let from: Vec2;
-    if (hrHint?.tipOffset && dist({ x: 0, y: 0 }, hrHint.tipOffset) > 1) {
+    const autoCurve = settings.curvedHomeRuns && !hrHint?.tipOffset && !hrHint?.bendOffset;
+    if (autoCurve) {
+      ({ from, tip, hrPath } = sweptHomeRun(home, scale, view, viewRotationDeg(siteOf(model), view)));
+    } else if (hrHint?.tipOffset && dist({ x: 0, y: 0 }, hrHint.tipOffset) > 1) {
       tip = { x: home.point.x + hrHint.tipOffset.x, y: home.point.y + hrHint.tipOffset.y };
       if (hrHint.bendOffset) {
         const bend = { x: home.point.x + hrHint.bendOffset.x, y: home.point.y + hrHint.bendOffset.y };
@@ -1317,7 +1446,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
       const parts: string[] = [isTyp ? `${baseName} TYP.` : baseName];
       const note = explicitNote?.trim();
       if (note) {
-        parts.push(note.toUpperCase());
+        parts.push(drawingCaps(note));
       } else {
         const desc = (l.description ?? "").toUpperCase();
         const designRec = (l.design?.electrical ?? l.electrical) as Record<string, unknown> | undefined;
@@ -1349,6 +1478,7 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
     const labelAt = hrHint?.labelOffset ? { x: tip.x + hrHint.labelOffset.x, y: tip.y + hrHint.labelOffset.y } : undefined;
     homeRun = {
       memberId: home.id,
+      ...(autoCurve ? { sweep: true } : {}),
       from,
       tip,
       ...(hrPath.length > 2 ? { path: hrPath } : {}),
@@ -1375,15 +1505,6 @@ function linkGraphic(model: ModelState, link: ServiceLink, shown: ReadonlyMap<st
         })
       : [];
   return { key: link.id, linkId: link.id, kind: "circuit", priority: hint?.priority ?? (link.role === "feeder" ? 3 : 2), dashed: false, paths, joins, homeRun, numbers };
-}
-
-function isControlDevice(model: ModelState, part: PartInstance): boolean {
-  const type = model.elements[part.typeId];
-  return (
-    type?.kind === "part_type" &&
-    type.definition.category === "electrical_device" &&
-    /(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(type.definition.familyName)
-  );
 }
 
 function legOf(part: PartInstance): string {
@@ -1436,13 +1557,12 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
   for (const part of shown.values()) {
     const leg = legOf(part);
     if (!leg) continue;
-    if (isControlDevice(model, part)) {
+    const type = model.elements[part.typeId];
+    if (type?.kind !== "part_type") continue;
+    if (isLightingController(part, type)) {
       pushTo(controllersByLeg, leg, part);
-    } else {
-      const type = model.elements[part.typeId];
-      if (type?.kind === "part_type" && (type.definition.category === "lighting_fixture" || type.definition.category === "electrical_device")) {
-        pushTo(loadsByLeg, leg, part);
-      }
+    } else if (type.definition.category === "lighting_fixture" || type.definition.category === "electrical_device") {
+      pushTo(loadsByLeg, leg, part);
     }
   }
   const out: CircuitGraphic[] = [];
@@ -1526,7 +1646,7 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       prevCtrl = ctrl;
     }
     for (const [a, b] of joinPairs(style, chainStart, loadNodes, laterCtrls, pinned)) join(a, b);
-    const lowVolt = ctrls.some(isLowVoltageControl);
+    const lowVolt = ctrls.some(part => isLowVoltageControl(model.elements, part));
     const numbers = settings.switchLegLabels
       ? [...orderedCtrls, ...loadNodes].map((n) => ({
           memberId: n.id,
@@ -1587,14 +1707,15 @@ export function typLabel(g: CircuitGraphic, spec: TypicalSpec, template: string 
  * the links serving the parts shown (`shown`, what the plan drew), switch
  * legs, and the copies of typicals.
  */
-export function deriveCircuitGraphics(model: ModelState, view: ViewElement, shown: ReadonlyMap<string, PartInstance>, scale: number, detail: DetailLevel = "medium"): CircuitGraphic[] {
+export function deriveCircuitGraphics(model: ModelState, view: ViewElement, shown: ReadonlyMap<string, PartInstance>, scale: number, detail: DetailLevel = view.props?.detailLevel ?? "medium"): CircuitGraphic[] {
   const settings = resolveCircuitGraphics(view);
   if (settings.style === "off") return [];
   const links = new Map<string, ServiceLink>();
   for (const part of shown.values()) {
     for (const id of Object.values(part.served ?? {})) {
       const link = model.elements[id];
-      if (link?.kind === "service_link" && link.role === "branch") links.set(id, link);
+      if (link?.kind !== "service_link") continue;
+      if (link.role === "branch" || (link.role === "feeder" && link.trade === "electrical" && settings.hints[id])) links.set(id, link);
     }
   }
   const typicals = new Map<string, TypicalSpec>();
@@ -1606,13 +1727,46 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   const symbolScale = view.props?.symbolScale ?? 1;
   // Every circuit on the plan shares one index, so a second circuit's square run steps beside the first's.
   const drawn = new DrawnRuns(RUN_CELL_MM * scale, (SQUARE_RUN_OFFSET_MM / 2) * scale);
+  if ((settings.style === "orthogonal" || settings.style === "chamfered") && (settings.showCircuits || settings.switchLegs)) {
+    for (const part of shown.values()) {
+      const type = model.elements[part.typeId];
+      if (type?.kind !== "part_type" || type.definition.category !== "lighting_fixture") continue;
+      const { bounds } = symbolOutline(model, part, scale, detail, symbolScale);
+      if (bounds) drawn.addFixture(part.id, bounds);
+    }
+  }
   if (settings.showCircuits || settings.homeRuns) {
     for (const link of [...links.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      // A feeder has a real source and destination. Only draw explicitly routed spans
+      // between visible endpoints. Never infer a tree, a home run or typical copies.
+      if (link.role === "feeder") {
+        if (!settings.showCircuits || settings.style === "numbers") continue;
+        const source = shown.get(link.source.elementId);
+        const hint = settings.hints[link.id];
+        if (!source || !hint) continue;
+        const paths: Vec2[][] = [];
+        const joins: Array<[string, string]> = [];
+        for (const member of link.members) {
+          const load = shown.get(member.elementId);
+          if (!load || load.id === source.id) continue;
+          const pins = spanWaypoints(hint, source.id, load.id);
+          if (!pins) continue;
+          const a = nodeOf(model, source, link.source.port, scale, detail, symbolScale);
+          const b = nodeOf(model, load, member.connector, scale, detail, symbolScale);
+          const radius = spanRadiusOverride(settings, hint, bendKey(a.id, b.id)) ?? settings.chamferRadiusMm;
+          const path = joinPath(settings.style, a, b, pins, false, drawn, scale, radius);
+          if (settings.style !== "arcs") drawn.add(path);
+          paths.push(path);
+          joins.push([a.id, b.id]);
+        }
+        if (paths.length) out.push({ key: link.id, linkId: link.id, kind: "circuit", priority: hint.priority ?? 3, dashed: false, paths, joins, homeRun: null, numbers: [] });
+        continue;
+      }
       // A circuit wholly inside one typical repeats with it.
       const groups = new Set(link.members.map((m) => model.elements[m.elementId]?.groupId));
       const only = groups.size === 1 ? [...groups][0] : undefined;
       const spec = only ? typicals.get(only) : undefined;
-      const g = linkGraphic(model, link, shown, settings, scale, spec !== undefined && !settings.allCopies, drawn, detail, symbolScale);
+      const g = linkGraphic(model, view, link, shown, settings, scale, spec !== undefined && !settings.allCopies, drawn, detail, symbolScale);
       if (!g) continue;
       if (!spec || !settings.allCopies) {
         out.push(g);
@@ -1665,19 +1819,12 @@ export interface PaperGraphic {
   readonly lines: readonly (readonly Vec2[])[];
 }
 
-interface Seg {
-  /** Its place in the list of every segment drawn. */
-  readonly i: number;
-  readonly g: number;
-  /** Which of the graphic's polylines (paths then the home run). */
-  readonly path: number;
-  readonly a: Vec2;
-  readonly b: Vec2;
+interface Seg extends WireSegment {
   /** Arc length along that polyline where the segment starts. */
   readonly s0: number;
 }
 
-function cross(p: Seg, q: Seg): { t: number; u: number } | null {
+function cross(p: Pick<Seg, "a" | "b">, q: Pick<Seg, "a" | "b">): { t: number; u: number } | null {
   const d = { x: p.b.x - p.a.x, y: p.b.y - p.a.y };
   const e = { x: q.b.x - q.a.x, y: q.b.y - q.a.y };
   const den = d.x * e.y - d.y * e.x;
@@ -1728,9 +1875,9 @@ function missingLine(index: number, count: number): Error {
 }
 
 /**
- * Graphics on paper with gaps at crossings: where two different graphics
+ * Graphics on paper with gaps at crossings: where two spans
  * cross (not where they meet at a device), the lower-priority one breaks
- * `CROSSING_GAP_MM` either side; equal priorities break the one whose key
+ * at least `CROSSING_GAP_MM` either side. Equal priorities break the one whose key
  * sorts later, so the result is the same every time. Pieces are bucketed on
  * a paper grid so a busy plan doesn't compare every pair.
  */
@@ -1742,7 +1889,7 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
       let s0 = 0;
       let a: Vec2 | undefined;
       for (const b of line) {
-        if (a) {
+        if (a && (a.x !== b.x || a.y !== b.y)) {
           segs.push({ i: segs.length, g, path, a, b, s0 });
           s0 += dist(a, b);
         }
@@ -1759,12 +1906,6 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
     const y1 = Math.floor(Math.max(sg.a.y, sg.b.y) / CELL);
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) pushTo(grid, `${x},${y}`, sg);
   });
-  const ends = polylines.map((lines) => lines.flatMap((l) => {
-    const first = l[0];
-    const last = l[l.length - 1];
-    return first && last ? [first, last] : [];
-  }));
-  const nearEnd = (g: number, p: Vec2) => (ends[g] ?? []).some((q) => dist(p, q) < 0.5);
   const cuts = new Map<string, Array<[number, number]>>();
   const seen = new Set<string>();
   for (const bucket of grid.values()) {
@@ -1774,21 +1915,26 @@ export function layoutCircuitGraphics(graphics: readonly CircuitGraphic[], toPap
       for (let y = x + 1; y < bucket.length; y++) {
         const q = bucket[y];
         if (q === undefined) throw missingLine(y, bucket.length);
-        if (p.g === q.g) continue;
+        if (p.g === q.g && p.path === q.path && Math.abs(p.i - q.i) <= 1) continue;
         const pair = p.i < q.i ? `${p.i}:${q.i}` : `${q.i}:${p.i}`;
         if (seen.has(pair)) continue;
         seen.add(pair);
         const hit = cross(p, q);
         if (!hit) continue;
         const at = lerp(p.a, p.b, hit.t);
-        if (nearEnd(p.g, at) || nearEnd(q.g, at)) continue;
+        if (!crossesThrough(segs, p, q, hit.t, hit.u, at)) continue;
         const gp = geometryAt(graphics, p.g);
         const gq = geometryAt(graphics, q.g);
-        const pLoses = gp.priority < gq.priority || (gp.priority === gq.priority && gp.key > gq.key);
+        // On the same link keep its arrow shaft continuous across other
+        // spans. Otherwise break the later path in drawing order.
+        const pLoses = p.g === q.g
+          ? q.path === gp.paths.length && p.path !== q.path
+          : gp.priority < gq.priority || (gp.priority === gq.priority && gp.key > gq.key);
         const loser = pLoses ? p : q;
         const s = loser.s0 + dist(loser.a, at);
         const key = `${loser.g}:${loser.path}`;
-        pushTo(cuts, key, [s - gapMm, s + gapMm]);
+        const halfGap = wireHalfGap(p, q, gapMm);
+        pushTo(cuts, key, [s - halfGap, s + halfGap]);
       }
     }
   }
@@ -1871,6 +2017,8 @@ export interface CircuitHomeRunOnPaper {
   readonly fromPaper: Vec2;
   readonly tipPaper: Vec2;
   readonly tipModel: Vec2;
+  /** Dragging the shaft takes over the automatic sweep, including its tip. */
+  readonly sweep?: boolean;
   /** Current mid-shaft point on paper (for curving the home run). */
   readonly midPaper: Vec2;
   readonly pathPaper: readonly Vec2[];
@@ -1900,9 +2048,9 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
     const segLen = Math.max(1e-6, dist(lastSegFrom, tipPaper));
     const u = { x: (tipPaper.x - lastSegFrom.x) / segLen, y: (tipPaper.y - lastSegFrom.y) / segLen };
     const n = { x: -u.y, y: u.x };
-    const text = textLook?.uppercase ? hr.label.toUpperCase() : hr.label;
+    const text = textLook?.uppercase ? drawingCaps(hr.label) : hr.label;
     const w = Math.max(labelSize, text.length * labelSize * 0.62);
-    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize)[0];
+    const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize, hr.sweep)[0];
     const rawLabelAt = hr.labelAt ? toPaper(hr.labelAt) : defaultPos.at;
     const anchor: TextAnchor = hr.labelAt ? "middle" : defaultPos.anchor;
     const labelBoxPaper = textBox(rawLabelAt, w + 0.8, labelSize + 0.6, anchor);
@@ -1922,6 +2070,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
       fromPaper,
       tipPaper,
       tipModel: hr.tip,
+      ...(hr.sweep ? { sweep: true } : {}),
       midPaper: mid,
       pathPaper,
       label: text,
@@ -2083,13 +2232,15 @@ interface LabelSpot {
  * The first one clear of other text wins, so "L1-1" never prints over the
  * panel's own "P1".
  */
-function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM): readonly [LabelSpot, ...LabelSpot[]] {
+function homeRunLabel(from: Vec2, tip: Vec2, u: Vec2, n: Vec2, w: number, labelSize = LABEL_MM, sweep = false): readonly [LabelSpot, ...LabelSpot[]] {
   const anchor: TextAnchor = u.x >= -1e-9 ? "start" : "end";
   const mid = lerp(from, tip, 0.5);
   const side = labelSize * 0.9;
   const beside = (p: Vec2, s: number) => ({ x: p.x + n.x * s * (side + Math.abs(n.x) * w * 0.5), y: p.y + n.y * s * side + labelSize * 0.35 });
   return [
-    { at: { x: tip.x + u.x * 1.2 + (anchor === "start" ? 0.6 : -0.6), y: tip.y + u.y * 1.2 + labelSize * 0.35 }, anchor },
+    sweep
+      ? { at: { x: tip.x, y: tip.y + (tip.y < from.y ? -0.95 : labelSize + 0.95) }, anchor: "middle" }
+      : { at: { x: tip.x + u.x * 1.2 + (anchor === "start" ? 0.6 : -0.6), y: tip.y + u.y * 1.2 + labelSize * 0.35 }, anchor },
     { at: beside(mid, -1), anchor: "middle" },
     { at: beside(mid, 1), anchor: "middle" },
     { at: beside(tip, -1), anchor: "middle" },
@@ -2132,6 +2283,8 @@ export function drawCircuitGraphics(ctx: CircuitDrawContext, model: ModelState, 
  * symbol masks and avoids every placed part mark.
  */
 export const CIRCUIT_GRAPHICS_ROW: ViewGraphicsRow = {
+  newViewHints: ({ viewType, discipline }) =>
+    (viewType === "floor_plan" || viewType === "ceiling_plan") && discipline === "electrical" && peerReads(VIEW_LINK_SWEEP_FEATURE) ? { curvedHomeRuns: true } : null,
   id: "circuit_lines",
   label: "Circuit lines",
   hintsKey: "circuitGraphics",
@@ -2161,7 +2314,7 @@ function drawCircuitGraphicsInk(
   shown: ReadonlyMap<string, PartInstance>,
   pass: "all" | "lines" | "labels" = "all",
 ): PaperGraphic[] {
-  const detail: DetailLevel = ctx.detail ?? "medium";
+  const detail: DetailLevel = ctx.detail ?? view.props?.detailLevel ?? "medium";
   // Only reuse the cached layout on the paired "labels" pass so every "lines" or standalone "all" render recomputes with its own `ctx.toPaper`.
   const cached = pass === "labels" ? LAST_LAID.get(shown) : undefined;
   const hit = cached && cached.model === model && cached.view === view && cached.scale === ctx.scale && cached.detail === detail;
@@ -2215,9 +2368,13 @@ function drawCircuitGraphicsInk(
       drawLines && marks !== "off" && source.kind === "circuit" ? circuitConductorMarks(model, source.linkId, marks) : conductorMarks;
     if (drawLines) {
       for (const line of lines) {
+        if (dash) {
+          drawControlLine(ctx.prims, line, dash, min, max);
+          continue;
+        }
         for (let i = 0; i + 1 < line.length; i++) {
           const c = clipSegment(pointAt(line, i), pointAt(line, i + 1), min, max);
-          if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen, ...(dash ? { dash } : {}) });
+          if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen });
         }
       }
       const drawSpanHashes =
@@ -2260,7 +2417,7 @@ function drawCircuitGraphicsInk(
         }
         if (drawLabels) {
           const rawText = source.homeRun.label;
-          const text = textLook?.uppercase ? rawText.toUpperCase() : rawText;
+          const text = textLook?.uppercase ? drawingCaps(rawText) : rawText;
           const w = text.length * labelSize * 0.6;
           if (text !== "") {
             if (source.homeRun.labelAt) {
@@ -2270,7 +2427,7 @@ function drawCircuitGraphicsInk(
                 taken.push(textBox(at, w, labelSize, "middle"));
               }
             } else {
-              const candidates = homeRunLabel(from, tip, u, n, w, labelSize);
+              const candidates = homeRunLabel(from, tip, u, n, w, labelSize, source.homeRun.sweep);
               const label = candidates.find((c) => fits(c.at, w, c.anchor, labelSize) && !taken.some((t) => boxesMeet(t, textBox(c.at, w, labelSize, c.anchor))));
               const [fallback] = candidates;
               const place = label ?? (fits(fallback.at, w, fallback.anchor, labelSize) ? fallback : null);
