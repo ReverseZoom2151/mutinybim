@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { advanceSession, assessStep, chordLabel, controlLabel, DEFAULT_SESSION_OPTIONS, freezeStep, frozenStepIntact, mayUseScreen, POLICY_ANSWERS, providerFlag, readProviderFlag, startSession, viewIsCurrent, type Assessment, type FrozenStep, type PolicyAnswer, type ProviderFlag, type SessionEvent, type SessionState } from "./person-answer";
