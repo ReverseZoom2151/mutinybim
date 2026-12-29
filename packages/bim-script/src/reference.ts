@@ -11545,6 +11545,48 @@ export interface VectorMarkFit {
 export type VectorMarkReview =
   | ({ readonly status: "match" | "needs_opt_in"; readonly reason: string } & VectorMarkFit)
   | { readonly status: "no_match" | "unavailable"; readonly reason: string };
+/** Page points, PDF y up. */
+export interface VectorMarkRegion { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
+export interface VectorMarkSearchSpec {
+  readonly underlayId: string;
+  /** The exemplar's segment indexes, 2 to 16, joined end to end on one layer. Only that layer is searched. */
+  readonly exemplar: readonly number[];
+  readonly allow?: readonly VectorMarkTransform[];
+  /** Search only marks lying wholly inside this box. Default the whole page. */
+  readonly region?: VectorMarkRegion;
+}
+export interface VectorMarkCopy extends VectorMarkFit {
+  readonly segments: readonly number[];
+  /** Centre of the copy's bounding box, in page points. */
+  readonly at: { readonly x: number; readonly y: number };
+  readonly bounds: VectorMarkRegion;
+  /** The same centre in model millimetres, when the drawing is calibrated and its level was read. */
+  readonly modelAt?: { readonly x: number; readonly y: number; readonly z: number };
+  readonly reason: string;
+}
+/**
+ * A candidate is a run of segments on the exemplar's layer joined end to end with nothing else touching it.
+ * A copy drawn onto other linework is counted in otherShapes, never guessed.
+ */
+export type VectorMarkSearch =
+  | {
+    readonly status: "searched";
+    readonly reason: string;
+    readonly layer: string;
+    readonly corners: number;
+    readonly closed: boolean;
+    /** Copies that count, top of the page first, then left to right. */
+    readonly copies: readonly VectorMarkCopy[];
+    /** Copies through a transform the script did not allow. */
+    readonly needsOptIn: readonly VectorMarkCopy[];
+    readonly checked: number;
+    readonly notCopies: number;
+    readonly otherShapes: number;
+    readonly crossingRegion: number;
+    readonly truncated: boolean;
+    readonly modelNote?: string;
+  }
+  | { readonly status: "unavailable"; readonly reason: string };
 export interface ReadDrawingScheduleSpec {
   /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
   readonly edges: readonly number[];
