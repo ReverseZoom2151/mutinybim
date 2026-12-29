@@ -17,7 +17,7 @@
 import type { Receipt } from "@permitzip/bim-ai";
 import type { AgentScript } from "./approval";
 import { READ_BACK_TOOL, type AgentOutcome } from "./outcome";
-import { redactSecrets } from "./problems";
+import { isSecretProperty, redactSecrets } from "./problems";
 import type { AgentRun } from "./provenance";
 import { isObject } from "./record";
 import { AGENT_TOOLS, type ToolAnswer } from "./tools";
@@ -135,6 +135,14 @@ export function cleanForRecord(text: string, max = MAX_TEXT): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** Take a detached copy before streaming. Values may contain paths or credentials even when the script does not. */
+function recordedValues(values: NonNullable<AgentScript["values"]>): NonNullable<RecordedScript["values"]> {
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => [
+    cleanForRecord(name),
+    isSecretProperty(name) ? "[redacted]" : typeof value === "string" ? cleanForRecord(value) : value,
+  ]));
+}
+
 const SAFE_ID = /^[\w.:#-]{1,128}$/;
 const idOf = (v: unknown) => (typeof v === "string" && SAFE_ID.test(v) ? v : null);
 const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
@@ -209,7 +217,7 @@ export class RunRecorder {
     }
     this.bytes += size;
     this.entries.push(kept);
-    this.options.onEntry?.(kept);
+    this.options.onEntry?.(structuredClone(kept));
   }
 
   private seeRevision(v: unknown): void {
@@ -226,7 +234,7 @@ export class RunRecorder {
 
   /** A call that never reached a tool (cut off, or skipped after a repeated failure). */
   noteSkipped(step: number, tool: string, status: string): void {
-    this.add({ type: "call", step, tool: cleanForRecord(tool, 128), ok: false, status });
+    this.add({ type: "call", step, tool: cleanForRecord(tool, 128), ok: false, status: cleanForRecord(status, MAX_SHORT) });
   }
 
   /** One answered tool call; `script` is the script it sent, when the loop knows it. */
@@ -235,7 +243,7 @@ export class RunRecorder {
     const status = typeof b.status === "string" ? cleanForRecord(b.status, MAX_SHORT) : null;
     const extra: { -readonly [K in "script" | "findings" | "preview" | "queried" | "lookup"]?: Extract<AgentRecordEntry, { type: "call" }>[K] } = {};
     if (script && (tool === AGENT_TOOLS.check || tool === AGENT_TOOLS.run)) {
-      extra.script = { source: cleanForRecord(script.source, Number.MAX_SAFE_INTEGER), ...(script.values ? { values: script.values } : {}), digest: await sha384Of(script.source) };
+      extra.script = { source: cleanForRecord(script.source, Number.MAX_SAFE_INTEGER), ...(script.values ? { values: recordedValues(script.values) } : {}), digest: await sha384Of(script.source) };
     }
     if (tool === AGENT_TOOLS.check && Array.isArray(b.findings)) extra.findings = b.findings.length;
     if (tool === AGENT_TOOLS.run && !answer.isError) {
@@ -283,7 +291,7 @@ export class RunRecorder {
     readonly outcome: AgentOutcome | null;
     readonly applies: readonly { readonly step: number; readonly status: string; readonly landed: boolean; readonly revision: number | null; readonly approvedBy: string | null; readonly verdict: string | null; readonly evidence: { readonly changedIds: readonly string[] } | null }[];
   }): AgentRunRecord {
-    this.add({ type: "end", step: end.steps, status: end.status, reason: end.reason });
+    this.add({ type: "end", step: end.steps, status: cleanForRecord(end.status, MAX_SHORT), reason: cleanForRecord(end.reason) });
     return {
       format: AGENT_RECORD_FORMAT,
       runId: this.who.runId,
@@ -301,9 +309,17 @@ export class RunRecorder {
       })),
       receipts: [...end.receipts],
       agentRun: end.agentRun,
-      outcome: end.outcome,
-      status: end.status,
-      reason: end.reason,
+      outcome: end.outcome && {
+        applied: end.outcome.applied.map(text => cleanForRecord(text)),
+        verified: end.outcome.verified.map(text => cleanForRecord(text)),
+        unverified: end.outcome.unverified.map(text => cleanForRecord(text)),
+        readBack: end.outcome.readBack && {
+          ...end.outcome.readBack,
+          note: end.outcome.readBack.note && cleanForRecord(end.outcome.readBack.note),
+        },
+      },
+      status: cleanForRecord(end.status, MAX_SHORT),
+      reason: cleanForRecord(end.reason),
       cut: { ...this.cut },
     };
   }
