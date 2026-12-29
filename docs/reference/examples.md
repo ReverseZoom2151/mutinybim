@@ -14777,8 +14777,8 @@ export default defineScript({
       clearToMm: forklift.clearBeforeMm, firstContactMm: forklift.firstContactMm, unresolvedCount: forklift.unresolved.length,
     });
 
-    // The leaf hangs on its own insertion point, so it needs no pivot.
-    const door = await checks.move(ctx, { kind: "turn", partId: doorA.id, localAxis: [0, 0, 1], from: angle(0), to: angle(90) });
+    // The pivot shoe touches the slab. Name that support so the column still stops the swing.
+    const door = await checks.move(ctx, { kind: "turn", partId: doorA.id, localAxis: [0, 0, 1], from: angle(0), to: angle(90), restsOn: ["showcase-moves-floor"] });
     ctx.report("DOOR-A swings 90 degrees open", {
       state: door.state, meets: named(door.contacts[0]?.obstacleId),
       contactFromDeg: door.contacts[0]?.loDeg ?? null, touchingByDeg: door.contacts[0]?.hiDeg ?? null,
@@ -29432,6 +29432,35 @@ export default defineScript({
 });
 ```
 
+## Check metal wireway fill and splice space
+
+Screen a wire trough and a narrower sheet metal auxiliary gutter under NEC 2020. Report the fill percentages, minimum area and current-carrying conductor review flag without changing the model.
+
+Run it: `npm run example -- wireway-fill`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wireway-fill.ts`](../../packages/bim-script/examples/wireway-fill.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run with npm run example -- wireway-fill. Repeat at each section with its own inventory. */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    for (const enclosure of ["metal_wireway", "sheet_metal_auxiliary_gutter"] as const) {
+      const answer = electrical.wirewayFill(ctx, {
+        necEdition: "2020", enclosure, clearHeight: units.in(4), clearDepth: units.in(enclosure === "metal_wireway" ? 5 : 3),
+        conductors: [{ size: "1", count: 16, insulation: "THHN" }], currentCarrying: 12,
+        additionalSpliceArea: units.of("area", 5, "in2"),
+      });
+      if (!answer.ok) throw new Error(answer.reason);
+      ctx.report(enclosure, Object.fromEntries(answer.run.values.map(v => [v.key, v.value])));
+    }
+  },
+});
+```
+
 ## Check wires and devices against a box's volume
 
 Checks three electrical boxes under NEC 2023 314.16: a receptacle and a switch that each count by their own wire size, a junction box that is over its limit, and one that can't be verified because its clamps and terminal blocks weren't stated. Volumes and wires are example inputs. Makes no edits.
@@ -30259,6 +30288,30 @@ export default defineScript({
       status: result.run.values.find((v) => v.key === "status")?.value,
       issues: result.run.issues.map((issue) => issue.message),
     });
+  },
+});
+```
+
+## Office building receptacle minimum
+
+Compares 1,000 ft² with four and eight ordinary duplex yokes. The NEC 2020 screening values are 1,000 and 1,440 VA before demand.
+
+Run it: `npm run example -- office-receptacles`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/office-receptacles.ts`](../../packages/bim-script/examples/office-receptacles.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Separate office building screen before demand, NEC 2020 220.14(I) and (K).
+// Count each ordinary duplex yoke once. Verify applicability and adopted rates.
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const area = units.of("area", 1000, "ft2");
+    ctx.report("Four duplex yokes", electrical.officeReceptacleMinimum2020(area, 4));
+    ctx.report("Eight duplex yokes", electrical.officeReceptacleMinimum2020(area, 8));
   },
 });
 ```
@@ -33770,6 +33823,58 @@ export default defineScript({
     documents.place(ctx, sheet, wall, { x: inch(20), y: inch(15) });
     documents.place(ctx, sheet, slab, { x: inch(14), y: inch(6) });
     ctx.label("Structural details S-501 under graphic styles");
+  },
+});
+```
+
+## A structural detail on the graphics profile
+
+A pad footing with a pedestal and bars, drawn from native regions and paths whose graphic styles name line roles (cut outline, reinforcement, finished grade), with a dimension and notes, on a detail view that selects the structural graphics profile struct.usgs-1: bars 0.50, cut outlines 0.35, leaders and dimensions 0.13, hatch 0.09 mm on paper. Placed on sheet S-590. Widths only; the values drawn are illustrations, not a design.
+
+Run it: `npm run example -- structural-graphics-profile`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structural-graphics-profile.ts`](../../packages/bim-script/examples/structural-graphics-profile.ts).
+
+```ts
+/**
+ * A pad footing drawn with the structural graphics profile: a new structural detail view takes `struct.usgs-1`, and each graphic
+ * style says what its items are with `lineRole`, so the paper widths come from the profile.
+ *
+ * With the profile, bars print 0.50, cut concrete 0.35, finished grade 0.35, the dimension and leaders 0.13 and the
+ * earth hatch 0.09 mm. Without it (`drafting.graphicsProfile(ctx, { view, profile: null })`) the same items print at
+ * their styles' pens. The profile changes widths only. The sizes drawn are illustrations, not a design.
+ * Run with `npm run example -- structural-graphics-profile`.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const inch = units.in;
+const pt = (x: number, y: number) => ({ x: inch(x), y: inch(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const concrete = drafting.graphicStyle(ctx, { name: "Cut concrete", fill: "opaque", cutPen: "medium", lineRole: "cut_outline" });
+    const earth = drafting.graphicStyle(ctx, { name: "Earth under footing", fill: "hatch", hatch: "earth", cutPen: "thin", tone: "halftone", lineRole: "secondary" });
+    const bar = drafting.graphicStyle(ctx, { name: "Footing bar", projectionPen: "wide", lineRole: "reinforcement" });
+    const grade = drafting.graphicStyle(ctx, { name: "Grade", projectionPen: "medium", lineRole: "finished_grade" });
+
+    const view = drafting.view(ctx, { name: "PAD FOOTING ON PROFILE", scale: 24, discipline: "structure" });
+    drafting.region(ctx, { view, rect: { at: pt(-48, -30), width: inch(96), height: inch(30) }, style: earth });
+    drafting.region(ctx, { view, rect: { at: pt(-36, -18), width: inch(72), height: inch(18) }, style: concrete });
+    drafting.region(ctx, { view, rect: { at: pt(-12, 0), width: inch(24), height: inch(30) }, style: concrete });
+    drafting.line(ctx, { view, from: pt(-60, 0), to: pt(-12, 0), style: grade });
+    drafting.line(ctx, { view, from: pt(12, 0), to: pt(60, 0), style: grade });
+    drafting.path(ctx, { view, points: [pt(-33, -15), pt(33, -15)], style: bar });
+    for (const x of [-9, 9]) drafting.path(ctx, { view, points: [pt(x, 27), pt(x, -13), pt(x < 0 ? -24 : 24, -13)], bendRadius: inch(3), style: bar });
+    drafting.dimension(ctx, { view, from: pt(-36, -30), to: pt(36, -30), offset: inch(0.4), kind: "linear" });
+    drafting.note(ctx, { view, at: pt(84, 24), width: inch(1.6), text: "CAST-IN-PLACE CONCRETE PEDESTAL", leaders: [{ to: pt(12, 21), arrow: "filled_arrow" }] });
+    drafting.note(ctx, { view, at: pt(84, -6), width: inch(1.6), text: "BOTTOM BARS, SEE SCHEDULE", leaders: [{ to: pt(27, -15), arrow: "filled_arrow" }] });
+    drafting.fitCrop(ctx, view, { margin: inch(0.35) });
+
+    const sheet = documents.sheet(ctx, { number: "S-590", name: "STRUCTURAL GRAPHICS", discipline: "structure" });
+    documents.place(ctx, sheet, view, { x: inch(12), y: inch(9) });
+    ctx.note({ publicNote: "A detail on the structural graphics profile, to show its paper line widths." });
+    ctx.label("Pad footing on the structural graphics profile");
   },
 });
 ```
@@ -56764,6 +56869,47 @@ export default defineScript({
     ctx.report("Exact drawing and cell evidence", ctx.decisions.storybook({ key: common.key, includeEvidence: true, limit: 6 }).entries);
     ctx.report("OCR awaiting review", ctx.decisions.storybook({ key: common.key, pendingEvidenceOnly: true, limit: 6 }).entries);
     ctx.label("Pin synthetic drawing evidence and queue the unchecked OCR reading");
+  },
+});
+```
+
+## Review a PDF cut sheet beside the element it describes
+
+Pin a region of an exact PDF to a door, revise the review note and read back the markup on this branch. Uses a synthetic drawing from the example fixtures.
+
+Run it: `npm run example -- pdf-markup`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/pdf-markup.ts`](../../packages/bim-script/examples/pdf-markup.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run npm run example -- pdf-markup. The original is fixtures/g19-synthetic-drawing.pdf.
+// Page 2 is 200 by 200 points. The text "Clearance 950 mm" occupies x 28–147, y 42–55
+// from the top left. The box below leaves a small margin. No file is opened or shared.
+import { building, defineScript, markups, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "question", "question_reply", "question_answer"] },
+  parameters: {},
+  notes: { publicNote: "Compare a modeled opening with the clearance on a synthetic PDF." },
+  run(ctx) {
+    const assetRef = "g19-synthetic-drawing.pdf";
+    const digest = "sha384:0f46f38a5173ecd7f46285d90ba16a3b2affc864af18eceeadf0f9a670e6c49d72a585ee077f83d0cc727d550851cb6f";
+    const filter = { assetRef, digest, page: 2 };
+    const prior = markups.listPdf(ctx, filter);
+    if (!prior.length) {
+      const level = building.level(ctx, { name: "PDF review", elevation: units.mm(0) });
+      const xy = (x: number) => ({ x: units.mm(x), y: units.mm(0) });
+      const wall = building.wall(ctx, { level, from: xy(0), to: xy(5000), thickness: units.mm(200), height: units.mm(3000) });
+      const door = building.door(ctx, { wall, along: units.mm(1900), width: units.mm(1067), height: units.mm(2100), mark: "PDF-1" });
+      const id = markups.addPdf(ctx, {
+        elementIds: [door], style: "highlight", note: "Compare the clearance with the door opening.",
+        evidence: { assetRef, digest, reading: "direct", locator: { kind: "pdf_page", page: 2,
+          region: { left: 0.12, top: 0.18, right: 0.76, bottom: 0.30 } } },
+      });
+      markups.updatePdf(ctx, id, { style: "rect", note: "Does the open leaf leave 950 mm clear?" });
+    }
+    ctx.report("PDF review on this branch", markups.listPdf(ctx, filter));
+    // To remove a mark after reviewing it: markups.removePdf(ctx, row.id, row.version).
   },
 });
 ```

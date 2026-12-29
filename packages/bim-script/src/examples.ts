@@ -1616,6 +1616,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical.setBranchWire", "voltage drop", "equipment ground", "EGC", "branch circuit", "panel schedule", "NEC 250.122(B)"],
   },
   {
+    name: "wireway-fill",
+    title: "Check metal wireway fill and splice space",
+    builds: "Screen a wire trough and a narrower sheet metal auxiliary gutter under NEC 2020. Report the fill percentages, minimum area and current-carrying conductor review flag without changing the model.",
+    topics: ["wireway fill", "wire trough", "metal auxiliary gutter", "NEC 376", "NEC 366", "electrical.wirewayFill"],
+  },
+  {
     name: "box-fill",
     title: "Check wires and devices against a box's volume",
     builds: "Checks three electrical boxes under NEC 2023 314.16: a receptacle and a switch that each count by their own wire size, a junction box that is over its limit, and one that can't be verified because its clamps and terminal blocks weren't stated. Volumes and wires are example inputs. Makes no edits.",
@@ -1723,6 +1729,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exterior site lighting status",
     builds: "Reads the site lighting status and issues on a 6 ft grid. Expect NOT CHECKED on an empty site. Showcase C-105 supplies the sampled zones and parcel for a passing control.",
     topics: ["site photometrics", "exterior lighting", "property line spill", "missing samples"],
+  },
+  {
+    name: "office-receptacles",
+    title: "Office building receptacle minimum",
+    builds: "Compares 1,000 ft² with four and eight ordinary duplex yokes. The NEC 2020 screening values are 1,000 and 1,440 VA before demand.",
+    topics: ["office receptacles", "duplex yokes", "receptacle load", "NEC 220.14(K)"],
   },
   {
     name: "school-lighting",
@@ -2006,6 +2018,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Structural details under graphic styles",
     builds: "A pad footing, a wall on a strip footing and a slab on grade drawn as native regions and lines that name stored graphic styles: cast-in-place concrete (opaque white under a heavy cut outline), earth (a hatch), a grade line and a centerline. Each element keeps its own outline; an item's own weight overrides the style. Placed on sheet S-501.",
     topics: ["graphic style", "drafting.graphicStyle", "style", "structural details", "cast-in-place concrete", "opaque white", "cut outline", "poche", "footing detail", "wall footing", "slab on grade", "hatch", "stem wall"],
+  },
+  {
+    name: "structural-graphics-profile",
+    title: "A structural detail on the graphics profile",
+    builds: "A pad footing with a pedestal and bars, drawn from native regions and paths whose graphic styles name line roles (cut outline, reinforcement, finished grade), with a dimension and notes, on a detail view that selects the structural graphics profile struct.usgs-1: bars 0.50, cut outlines 0.35, leaders and dimensions 0.13, hatch 0.09 mm on paper. Placed on sheet S-590. Widths only; the values drawn are illustrations, not a design.",
+    topics: ["graphics profile", "drafting.graphicsProfile", "line weight", "line role", "USGS", "structural details", "reinforcement", "footing detail"],
   },
   {
     name: "precast-connection-details",
@@ -3676,6 +3694,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",
     topics: ["page evidence", "worksheet cell", "pdf region", "ocr review", "decision provenance", "storybook"],
+  },
+  {
+    name: "pdf-markup",
+    title: "Review a PDF cut sheet beside the element it describes",
+    builds: "Pin a region of an exact PDF to a door, revise the review note and read back the markup on this branch. Uses a synthetic drawing from the example fixtures.",
+    topics: ["PDF annotation", "cut sheet", "cutsheet", "PDF redline", "page region", "element review", "question"],
   },
   {
     name: "record-evidence",

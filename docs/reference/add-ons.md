@@ -22,7 +22,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Block hops | 1 |
 | Built-in part types | 151 |
 | Calculation sheets | 2 |
-| Calculations | 12 |
+| Calculations | 13 |
 | Catalog record types | 5 |
 | Commands | 2 |
 | Connection fields | 3 |
@@ -248,6 +248,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Element kinds | 3 |
 | Field providers | 4 |
 | Field resolvers | 4 |
+| Graphics profiles | 1 |
 | IFC relationships | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
