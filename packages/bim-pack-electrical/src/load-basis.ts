@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  builtinPartType, handoffSourceReceipt, handoffValue, isLiveElement, paramUnitBinding, paramValue, resolveConnectors,
+  builtinPartType, FormulaError, handoffSourceReceipt, handoffValue, isLiveElement, paramUnitBinding, paramValue, resolveConnectors,
   type HandoffSourcePin, type HandoffSourceReceipt, type HandoffValue, type ModelState, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { recordedConnectorVa } from "./connections/panel";
@@ -51,8 +51,8 @@ export interface LoadBasisValues {
 export interface LoadBasisNative {
   readonly partId: string;
   readonly connectorId: string;
-  /** `read`, or why not: the part (or its type) isn't in the model, or it has no electrical connector by that id. */
-  readonly state: "read" | "not_in_model" | "not_electrical";
+  /** `read`, or why not: the part (or its type) isn't in the model, the connector is absent, or a formula cannot be evaluated. */
+  readonly state: "read" | "not_in_model" | "not_electrical" | "formula_error";
   readonly voltage?: HandoffValue<"voltage">;
   readonly poles?: number;
 }
@@ -171,6 +171,16 @@ function nativeOf(model: ModelState, target: NonNullable<LoadBasisConsumerInput[
   return { native: { ...ids, state: "read", ...(voltage ? { voltage } : {}), ...(port.poles === undefined ? {} : { poles: port.poles }) }, modeled };
 }
 
+/** A formula can depend on an optional value that has not been filled in. Keep the other rows readable. */
+function readNative(model: ModelState, target: NonNullable<LoadBasisConsumerInput["native"]>): ReturnType<typeof nativeOf> {
+  try {
+    return nativeOf(model, target);
+  } catch (error) {
+    if (!(error instanceof FormulaError)) throw error;
+    return { native: { partId: target.partId, connectorId: target.connectorId, state: "formula_error" }, modeled: {} };
+  }
+}
+
 /** A problem with the rows themselves, in words; null when they can be read. */
 export function loadBasisInputProblem(rows: readonly LoadBasisConsumerInput[]): string | null {
   if (rows.length === 0 || rows.length > LOAD_BASIS_MAX_ROWS) return `Give one to ${LOAD_BASIS_MAX_ROWS} consumers for a load basis.`;
@@ -196,7 +206,7 @@ export function loadBasisInputProblem(rows: readonly LoadBasisConsumerInput[]): 
 export function loadBasisReport(model: ModelState, rows: readonly LoadBasisConsumerInput[]): LoadBasisReport {
   let watts = 0, va = 0, realRows = 0, apparentRows = 0, includedRows = 0;
   const out = rows.map((row): LoadBasisRow => {
-    const { native, modeled }: { native: LoadBasisNative | null; modeled: LoadBasisValues } = row.native ? nativeOf(model, row.native) : { native: null, modeled: {} };
+    const { native, modeled }: { native: LoadBasisNative | null; modeled: LoadBasisValues } = row.native ? readNative(model, row.native) : { native: null, modeled: {} };
     const source = row.declared ? handoffSourceReceipt(model, row.declared.source) : null;
     const declared = row.declared ? valuesOf(row.declared.facts) : {};
     const pinned = source?.status === "pinned";
@@ -204,6 +214,7 @@ export function loadBasisReport(model: ModelState, rows: readonly LoadBasisConsu
     const part = native?.state === "read" ? model.elements[native.partId] : undefined;
     if (part?.kind === "part" && part.planned !== undefined) missing.push(`${part.id} is planned but not yet placed.`);
     if (native && native.state === "not_in_model") missing.push(`${native.partId} isn't in the model.`);
+    if (native?.state === "formula_error") missing.push(`${native.partId} has a formula that could not be evaluated for connector ${native.connectorId}.`);
     if (native && native.state === "not_electrical") missing.push(`${native.partId} has no electrical connector ${native.connectorId}.`);
     if (source && !pinned) missing.push(`The declared source is ${source.status}, so its values aren't counted.`);
     if (!row.native && !row.declared && row.exclusion === undefined) missing.push("No part or declared source was given.");

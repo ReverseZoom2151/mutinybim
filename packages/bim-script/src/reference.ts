@@ -5853,7 +5853,7 @@ interface LoadBasisValues {
 }
 export interface LoadBasisRow {
   readonly id: string; readonly label: string; readonly state: "excluded" | "unverified" | "ready_for_review"; readonly excluded: string | null;
-  readonly native: { readonly partId: string; readonly connectorId: string; readonly state: "read" | "not_in_model" | "not_electrical";
+  readonly native: { readonly partId: string; readonly connectorId: string; readonly state: "read" | "not_in_model" | "not_electrical" | "formula_error";
     readonly voltage?: HandoffValue<"voltage">; readonly poles?: number } | null;
   readonly source: HandoffSourceReceipt | null; readonly modeled: LoadBasisValues; readonly declared: LoadBasisValues;
   readonly counted: { readonly connectedW?: HandoffValue<"power_real">; readonly connectedVa?: HandoffValue<"power_apparent"> };

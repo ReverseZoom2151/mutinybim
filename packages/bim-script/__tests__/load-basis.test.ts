@@ -191,6 +191,19 @@ it("resolves just the named electrical connector on a mixed-service part", async
   expect(result.connectedSubtotals.apparent?.value).toBe(425);
 });
 
+it("isolates an unset connector formula without losing the other consumers", async () => {
+  const head = await fixture();
+  const port = { ...RECEPTACLE.definition.connectors[0]!, flow: { formula: "load_va" } };
+  const report = await reportOf(withPorts(head, [port]), { consumers: [
+    consumer,
+    { id: "P-1", label: "Pump", declared: { source: schedule, facts: PUMP } },
+  ] });
+  expect(report.rows[0]).toMatchObject({ state: "unverified", native: { state: "formula_error" }, counted: {} });
+  expect(report.rows[0]?.missing.join(" ")).toMatch(/formula/);
+  expect(report.rows[1]?.state).toBe("ready_for_review");
+  expect(report.connectedSubtotals).toMatchObject({ includedRows: 2, apparentRows: 1, apparent: { value: 2500 } });
+});
+
 it("does not present physically inconsistent declarations as ready for review", async () => {
   const head = await fixture();
   for (const facts of [
