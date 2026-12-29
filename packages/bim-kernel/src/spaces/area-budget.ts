@@ -1,4 +1,5 @@
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { z } from "zod";
 
 /** Within this many mm² a sum of targets fits the floor: float sums of stored edges. */
 const AREA_TOLERANCE_MM2 = 1;
@@ -41,10 +42,15 @@ export interface FloorAreaBudget {
   readonly reasons: readonly string[];
 }
 
+/** An area measure from a script or stored JSON. The value must be a real number: arithmetic would read null as 0 and "40" as 40. */
+const areaMeasureSchema: z.ZodType<Measure> = z.looseObject({ kind: z.literal("area"), value: z.number().nonnegative() });
+
 const isArea = (m: unknown): m is Measure => {
-  if (typeof m !== "object" || m === null || Reflect.get(m, "kind") !== "area") return false;
+  const parsed = areaMeasureSchema.safeParse(m);
+  if (!parsed.success) return false;
   try {
-    const mm2 = measureIn(m as Measure, "mm2");
+    // Still converted, so a stray unit field is refused as it is everywhere else.
+    const mm2 = measureIn(parsed.data, "mm2");
     return Number.isFinite(mm2) && mm2 >= 0;
   } catch {
     return false;

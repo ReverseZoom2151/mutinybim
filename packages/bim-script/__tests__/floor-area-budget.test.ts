@@ -126,6 +126,11 @@ it.each([
   [{ targets: [{ roomId: "office", area: m2(-1) }] }, "must be an area of zero or more"],
   [{ targets: [{ roomId: "office", area: { kind: "area", value: NaN } }] }, "must be an area"],
   [{ targets: [], reserve: 4 }, "reserve must be an area"],
+  // Arithmetic would turn null into 0 and "40" into 40, so these must be refused before conversion.
+  [{ targets: [], reserve: { kind: "area", value: null } }, "reserve must be an area"],
+  [{ targets: [{ roomId: "office", area: { kind: "area", value: "40" } }] }, "must be an area"],
+  [{ targets: [{ roomId: "office", area: { kind: "area", value: true } }] }, "must be an area"],
+  [{ targets: [{ roomId: "office", area: { kind: "area", value: Infinity } }] }, "must be an area"],
   [null, "Give the budget"],
 ])("stops the script on a malformed budget %p", async (budget, message) => {
   await expect(run(model, ["office"], { budget: budget as never })).rejects.toThrow(message);
@@ -137,4 +142,7 @@ it("the kernel read takes the budget directly and refuses a malformed one rather
     .toMatchObject({ status: "checked", budget: { status: "within" } });
   expect(floorRoomCoverage(model.elements, "floor", ["office"], levels, "plan", undefined, { targets: [{ roomId: "office", area: units.mm(1) }] } as never))
     .toMatchObject({ status: "not_checked", reason: expect.stringContaining("must be an area") });
+  // A null reserve once read as zero and reported "within".
+  expect(floorRoomCoverage(model.elements, "floor", ["office"], levels, "plan", undefined, { targets: [{ roomId: "office", area: m2(48) }], reserve: { kind: "area", value: null } } as never))
+    .toMatchObject({ status: "not_checked", reason: expect.stringContaining("reserve must be an area") });
 });
