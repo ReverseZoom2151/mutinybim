@@ -30,6 +30,10 @@ export const REFUSAL_CODES = [
   "blob_missing",
   "digest_mismatch",
   "launch_flag_forbidden",
+  "app_unresponsive",
+  "identity_unproven",
+  "capture_unavailable",
+  "target_occluded",
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

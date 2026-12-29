@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { checkHitTest, checkResponsive, chooseCapture, mayReadSelectedText, mayReadValue, onScreen, pickAppWindow, planLook, refind, sameElement, type ElementIdentity, type ScreenRect, type WindowRead } from "./windows-rules";

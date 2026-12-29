@@ -77,6 +77,28 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Windows driver rules (#3525)
+
+`src/windows-rules.ts` holds the rules the Windows driver (slice 6) must pass
+before it exists. They are pure functions over the helper's reads, with no
+native code. Each read that could not be made counts as the unsafe answer.
+
+- A window that does not answer within 500 ms is not walked: `app_unresponsive`.
+- Two controls are the same only when CompareElements says so, or two
+  non-empty RuntimeIds match. An empty RuntimeId or an AutomationId alone is
+  `identity_unproven`, and a fresh read never substitutes a look-alike.
+- A normal window beats tiny and tool windows, and a disabled window hands over
+  to the dialog it owns.
+- A value is read only from a control proven not to be a password. Selected
+  text is never read from the browser-engine classes known to crash.
+- Hidden, minimized, cloaked, tiny or offscreen windows, or one whose scale is
+  unknown, get no picture and no pixel actions. Negative coordinates are a
+  second monitor, not off screen.
+- The picture comes from PrintWindow with full content on the tree's handle.
+  Screen pixels are copied only when the window is wholly on screen and nothing
+  above it may cover it. Otherwise `capture_unavailable`.
+- A hit test passes only on the target or its child: `target_occluded`.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
