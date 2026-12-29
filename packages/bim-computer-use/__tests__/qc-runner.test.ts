@@ -24,13 +24,14 @@ function synthetic() {
   const exists = fs.existsSync;
   const marker = path.join(fs.realpathSync(tmpdir()), ".git");
   jest.spyOn(fs, "existsSync").mockImplementation(file => file !== marker && exists(file));
-  let scheme = "light", width = 1600, count = 0;
+  let scheme = "light", width = 1600, count = 0, navigated = false;
   const receipt = jest.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ...proof, connections: 1 }));
   receipt.mockResolvedValueOnce(Response.json({ ...proof, connections: 0 }));
   const driver = {
     product: "Chromium", errors: [{ source: "console", text: "PRIVATE_CONSOLE" }],
-    async navigate() {}, async close() {}, async setViewport(w: number) { width = w; }, async setColorScheme(s: string) { scheme = s; },
-    pageHost: jest.fn(async () => ({ state: "known", value: "127.0.0.1:3095" })),
+    async navigate() { navigated = true; }, async close() {}, async setViewport(w: number) { width = w; }, async setColorScheme(s: string) { scheme = s; },
+    // The fresh tab is about:blank, which has no http origin, until the sheet opens.
+    pageHost: jest.fn(async () => navigated ? { state: "known", value: "127.0.0.1:3095" } : { state: "absent" }),
     ready: jest.fn(async () => ({ saved: true, idle: true, open: "sheet:c104", scheme, paper: true })),
     settle: jest.fn(async () => true),
     snapshot: jest.fn(async () => ({ controls, controlsCapped: false, inline: [], styledCapped: false, paper, toolbar: rect, toolbarId: "ribbon-commands", viewport: { width, height: 1000 } })),
@@ -87,6 +88,41 @@ test.each(["timeout", "moved", "restarted", "wrong sheet", "wrong theme", "unset
   expect(result.outcome).not.toBe("pass");
   expect(result.report?.captures).toHaveLength(0);
   expect(result.report?.notChecked.some(n => n.what.includes("dark") && n.what.includes("1024"))).toBe(true);
+  expect(driver.look).not.toHaveBeenCalled();
+});
+
+test("the sheet's readiness is judged against a baseline read before it opens (#3515)", async () => {
+  const { driver } = synthetic();
+  const order: string[] = [];
+  driver.pageHost.mockImplementation(async () => { order.push("baseline"); return { state: "absent" }; });
+  const navigate = driver.navigate;
+  driver.navigate = async () => { order.push("navigate"); await navigate(); driver.pageHost.mockResolvedValue({ state: "known", value: "127.0.0.1:3095" }); };
+  driver.ready.mockResolvedValueOnce({ saved: false, idle: true, open: "", scheme: "light", paper: false });
+  const result = await runQc(input());
+  expect(result.outcome).toBe("pass");
+  expect(order).toEqual(["baseline", "navigate"]);
+  const waits = readFileSync(path.join(result.dir!, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(line => line.kind === "wait");
+  expect(waits).toEqual([expect.objectContaining({ baseline: "known", outcome: "verified", status: "confirmed", met: true, polls: 2 })]);
+});
+
+test("a page already open before the sheet proves nothing, so the run stops (#3515)", async () => {
+  const { driver } = synthetic();
+  driver.pageHost.mockResolvedValue({ state: "known", value: "127.0.0.1:3095" });
+  const result = await runQc(input());
+  expect(result.outcome).toBe("error");
+  expect(result.report?.refusals).toContainEqual(expect.objectContaining({ code: "evidence_unknown" }));
+  expect(result.report?.captures).toHaveLength(0);
+  expect(driver.look).not.toHaveBeenCalled();
+  const waits = readFileSync(path.join(result.dir!, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(line => line.kind === "wait");
+  expect(waits).toEqual([expect.objectContaining({ baseline: "unknown", outcome: "unknown", status: "unverifiable" })]);
+});
+
+test("a sheet that never settles times out as a refusal, not a retry (#3515)", async () => {
+  const { driver } = synthetic();
+  driver.ready.mockResolvedValue({ saved: true, idle: true, open: "sheet:c104", scheme: "light", paper: false });
+  const result = await runQc({ ...input(), readyTimeoutMs: 300 });
+  expect(result.outcome).toBe("error");
+  expect(result.report?.refusals).toContainEqual(expect.objectContaining({ code: "time_limit" }));
   expect(driver.look).not.toHaveBeenCalled();
 });
 

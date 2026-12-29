@@ -11,6 +11,8 @@ import path from "node:path";
 import { z } from "zod";
 import { insideSourceTree } from "../paths";
 import { BrowserDriver, findBrowser, type DriverEvent, type Observation } from "../cdp/browser";
+import { known, saidYes, unknown, type Evidence } from "../evidence";
+import { MAX_TIMEOUT_MS, waitFor } from "../expect";
 import { checkPageUrl, normalizeAllowedHost } from "../guards";
 import { checkAction, createPolicy, DEFAULT_LIMITS, type Policy } from "../policy";
 import { RefusedError, refuse, type Refusal } from "../refusal";
@@ -64,8 +66,6 @@ async function verifyDemo(page: URL, previous?: Demo): Promise<Demo> {
   } catch { /* No receipt is a refusal, without echoing a response or transport error. */ }
   throw new RefusedError(refuse("evidence_unknown", "Start an unused BIM_DEV_DISPOSABLE_QC=1 Showcase with the requested sheet on loopback."));
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The page the run opens, or a refusal. Only an editor model page on loopback http. */
 export function qcTarget(url: string, sheet: string): { ok: true; page: URL; policy: Policy } | Refusal {
@@ -155,6 +155,11 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
       log(`browser: ${browserProduct}`);
       await browser.setViewport(widths[0] ?? 1600, height);
       await browser.setColorScheme("light");
+      // The readiness baseline is read at navigation start (#3515). The fresh tab must still be on a page that is not
+      // the editor, so "ready" is known to be false before the sheet opens. A page that was already there could
+      // have shown "All changes saved" from an earlier load, which would prove nothing.
+      const start = await browser.pageHost();
+      const baseline: Evidence<boolean> = start.state === "absent" ? known(false) : unknown("a page was open before the sheet");
       await browser.navigate(page.href);
 
       let steps = 0;
@@ -166,19 +171,23 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
         if (!decision.ok) throw new RefusedError(decision);
         steps++;
       };
-      const ready = async (scheme: "light" | "dark") => {
+      const readReady = async (scheme: "light" | "dark"): Promise<Evidence<boolean>> => {
         await allow("read");
         const result = readyState.safeParse(await browser.ready());
-        return result.success && result.data.saved && result.data.paper && result.data.idle &&
-          result.data.scheme === scheme && result.data.open === "sheet:" + demo.sheetId;
+        if (!result.success) return unknown("the ready state could not be read");
+        return known(result.data.saved && result.data.paper && result.data.idle &&
+          result.data.scheme === scheme && result.data.open === "sheet:" + demo.sheetId);
       };
-      const timeout = Math.min(options.readyTimeoutMs ?? 120_000, policy.limits.maxMillis);
-      const deadline = Date.now() + timeout;
-      while (true) {
-        if (Date.now() >= deadline) throw new RefusedError(refuse("time_limit", "the requested sheet did not settle"));
-        if (await ready("light")) break;
-        await sleep(Math.min(Math.max(100, Math.ceil(timeout / 10)), Math.max(0, deadline - Date.now())));
-      }
+      const ready = async (scheme: "light" | "dark") => saidYes(await readReady(scheme));
+      const timeout = Math.max(0, Math.min(Math.trunc(options.readyTimeoutMs ?? MAX_TIMEOUT_MS), MAX_TIMEOUT_MS));
+      const settled = await waitFor(baseline, () => readReady("light"), {
+        timeoutMs: timeout, intervalMs: Math.max(100, Math.ceil(timeout / 10)), remainingMs: policy.limits.maxMillis - (Date.now() - sessionStart),
+      });
+      trace.record({ kind: "wait", action: "wait", condition: "sheet ready", baseline: settled.baseline, outcome: settled.outcome,
+        status: settled.status, met: settled.met, elapsedMs: settled.elapsedMs, polls: settled.polls });
+      if (settled.outcome === "failed") throw new RefusedError(refuse("time_limit", "the requested sheet did not settle"));
+      if (settled.outcome !== "verified") throw new RefusedError(refuse("evidence_unknown", settled.outcome === "already_true"
+        ? "the sheet looked ready before it opened, which proves nothing" : "whether the sheet opened could not be read"));
       for (const scheme of SCHEMES) {
         await browser.setColorScheme(scheme);
         for (const width of widths) {

@@ -46,6 +46,30 @@ could not be read in its own section. Exit codes: 0 all pass, 1 a check failed,
 It never downloads a browser. Set `MUTINY_CU_BROWSER` to a Chrome or Edge
 executable if it is not in the usual place.
 
+## Expected changes (#3515)
+
+`src/expect.ts` checks the change a step expects, against a baseline read
+before the step. Conditions are a closed set, checked by a schema: `text` or
+`element {role?, name?}` on the screen, `gone {text | element}`, and
+`dialog: opened | closed`, each optionally scoped `within` one control or
+region. A wait lasts 1 to 120,000 ms and never runs past the session's time.
+
+- `verified`: false before, true after. The only result that confirms a step.
+- `already_true`: true before and after. The step proved nothing, so it stays
+  unverifiable.
+- `failed`: still false when the wait ran out, returned as `met: false` with
+  the time spent. It is not an error and nothing is retried.
+- `unknown`: the baseline or the last read could not be trusted.
+
+`gone`, and any "not there", needs a complete look: a cut tree or an
+unreadable field is `unknown`, never false. The module only reads the trees it
+is given. It sends no input and takes no look of its own.
+
+The QC run uses it for its readiness wait. The baseline is read at navigation
+start, when the fresh tab must still be on a page that is not the editor, and
+the wait and its outcome go into the trace. Input verbs and the `wait` verb
+come with interact mode.
+
 ## Safety
 
 - **Loopback only.** The policy is built around one loopback `host:port`. A
