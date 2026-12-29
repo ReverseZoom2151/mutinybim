@@ -1299,6 +1299,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["reference measurement", "PDF takeoff", "area deductions", "net area", "shaft", "outlines"],
   },
   {
+    name: "reference-region-scale",
+    title: "A detail at its own scale on a PDF page (G-956)",
+    builds: "Reads the named regions of the Showcase's synthetic plan-and-detail page and records shaft S1's width inside Detail 3 at the detail's own scale, not the page's. A measurement across the detail's edge would be refused. The measurement stays pending and the model's quantities are unchanged.",
+    fixture: "showcase",
+    topics: ["reference measurement", "PDF takeoff", "mixed scale", "detail scale", "region scale", "page region"],
+  },
+  {
     name: "fire-evidence",
     title: "Fire evidence for a handoff",
     builds: "Lists the Showcase east parapet wall and its roof join for a fire engineer: ratings written in the model, the stated requirement and its pin, the declared assembly and its evidence. Nothing is edited; rows with gaps stay unverified.",

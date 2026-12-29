@@ -1910,6 +1910,7 @@ describe("createShowcaseDemoModel", () => {
       "G-952",
       "G-954",
       "G-955",
+      "G-956",
       "G-957",
       "G-958",
       "G-959",
@@ -3299,6 +3300,12 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(60);
         for (const text of ["REFERENCE AREA FROM THE PAGE", "200.00 m²", "6.00 m²", "194.00 m²", "SHAFT"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g929-reference-area")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-956") {
+        // One linked page with a plan and a detail at its own scale, each measured at its scale (showcase-reference-regions.test.ts).
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["ROOM 101", "150.00 m²", "SHAFT S1", "1.68 m²", "DETAIL 3 (1:57)"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g956-reference-regions")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-942") {
         // The linked fire basis page and the fire evidence table, read on the saved model (showcase-fire-evidence.test.ts).

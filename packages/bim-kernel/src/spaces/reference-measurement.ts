@@ -1,11 +1,13 @@
 import { measure, type Measure } from "@permitzip/bim-units";
 import { geometryAt } from "../math/geometry-index";
 import type { Vec2 } from "../types";
-import type { DrawingUnderlay, ReferenceMeasurement, ReferenceMeasurementKind } from "./types";
+import type { DrawingUnderlay, PageRect, ReferenceMeasurement, ReferenceMeasurementKind, ReferenceRegion } from "./types";
 
 export const REFERENCE_MEASUREMENTS_FEATURE = "spaces:reference-measurements";
 /** An area measurement in several outlines, or with deductions, and its stored gross and deducted parts. */
 export const REFERENCE_AREA_DEDUCTIONS_FEATURE = "spaces:reference-area-deductions";
+/** Named regions of a reference page, each at its own scale, and measurements taken inside one. */
+export const REFERENCE_REGIONS_FEATURE = "spaces:reference-regions";
 export const REFERENCE_MEASUREMENT_MAX_POINTS = 200;
 export const REFERENCE_MEASUREMENT_MAX_ROWS = 200;
 export const REFERENCE_SOURCE_DIGEST = /^(sha256|preview-sha256):[a-f0-9]{64}$/;
@@ -19,6 +21,11 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
   if (source.format !== "pdf" || source.provider !== row.source.provider || source.ref !== row.source.ref ||
       source.page !== row.source.page || source.sourceDigest !== row.source.sourceDigest ||
       calibration?.mmPerUnit !== row.calibration.mmPerUnit || (observedDigest !== undefined && observedDigest !== row.source.sourceDigest)) return "stale";
+  if (row.region) {
+    // The region was moved, rescaled or removed since: the figure no longer matches the page.
+    const now = underlay.referenceRegions?.find((r) => r.id === row.region?.id);
+    if (!now || now.mmPerUnit !== row.region.mmPerUnit || !sameRect(now.rect, row.region.rect)) return "stale";
+  }
   return row.review === "accepted" && observedDigest === undefined ? "unverified" : row.review;
 }
 
@@ -142,4 +149,67 @@ export function measureReferenceArea(outlines: readonly (readonly Vec2[])[], ded
   const net = gross - deducted;
   if (!(net > 0)) return "The deductions leave no area.";
   return { quantity: measure("area", net, "m2"), gross: measure("area", gross, "m2"), deducted: measure("area", deducted, "m2") };
+}
+
+export const REFERENCE_REGION_MAX = 20;
+/** A PDF point in millimetres on paper. Reference pages are measured in points. */
+const PDF_POINT_MM = 25.4 / 72;
+/** The drawing scales a region may claim, as 1:n. Outside them the picked distance cannot be right. */
+export const REFERENCE_REGION_MIN_SCALE = 1;
+export const REFERENCE_REGION_MAX_SCALE = 10_000;
+
+export function sameRect(a: PageRect, b: PageRect): boolean {
+  return a.min.x === b.min.x && a.min.y === b.min.y && a.max.x === b.max.x && a.max.y === b.max.y;
+}
+
+/** Inside or on the edge. */
+function inRect(p: Vec2, r: PageRect): boolean {
+  return p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y;
+}
+
+/** Overlapping or touching: shared edges would leave a point on both. */
+function rectsMeet(a: PageRect, b: PageRect): boolean {
+  return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y;
+}
+
+/** The scale one region states, as 1:n on paper, rounded for messages. */
+export function referenceRegionScaleText(mmPerUnit: number): string {
+  const n = mmPerUnit / PDF_POINT_MM;
+  return `1:${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10}`;
+}
+
+/**
+ * Checks a region about to be calibrated against the page and the page's other regions, and works out its scale.
+ * Returns the model mm per page unit, or why the region is refused.
+ */
+export function calibrateReferenceRegionScale(
+  region: Pick<ReferenceRegion, "id" | "name" | "rect" | "a" | "b" | "distanceMm">, pageSize: Vec2, others: readonly ReferenceRegion[],
+): number | string {
+  const { rect, a, b } = region;
+  if (![rect.min.x, rect.min.y, rect.max.x, rect.max.y].every(Number.isFinite) || rect.min.x < 0 || rect.min.y < 0 || rect.max.x > pageSize.x || rect.max.y > pageSize.y)
+    return `${region.name} must lie on the page.`;
+  if (!(rect.max.x > rect.min.x && rect.max.y > rect.min.y)) return `${region.name} must be a rectangle with some width and height.`;
+  if (!inRect(a, rect) || !inRect(b, rect)) return `Pick both points of ${region.name}'s known distance inside it.`;
+  const units = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!(units > 0)) return `Pick two different points for ${region.name}'s known distance.`;
+  const mmPerUnit = region.distanceMm / units;
+  const scale = mmPerUnit / PDF_POINT_MM;
+  if (!Number.isFinite(scale) || scale < REFERENCE_REGION_MIN_SCALE || scale > REFERENCE_REGION_MAX_SCALE)
+    return `${region.name} would be drawn at ${referenceRegionScaleText(mmPerUnit)}, which no drawing uses. Check the distance and the two points.`;
+  const clash = others.find((o) => o.id !== region.id && rectsMeet(o.rect, rect));
+  if (clash) return `${region.name} overlaps or touches ${clash.name}. Keep regions apart so each point has one scale.`;
+  return mmPerUnit;
+}
+
+/**
+ * The region a measurement sits in. Null when no point is inside any region (the page's scale applies). A string
+ * when the points are split: some inside a region and some outside it, which would mix two scales in one figure.
+ */
+export function referenceRegionFor(regions: readonly ReferenceRegion[], points: readonly Vec2[]): ReferenceRegion | null | string {
+  for (const region of regions) {
+    const inside = points.filter((p) => inRect(p, region.rect)).length;
+    if (inside === points.length && inside > 0) return region;
+    if (inside > 0) return `This measurement crosses the edge of ${region.name}, which is drawn at its own scale. Measure inside ${region.name} and outside it separately.`;
+  }
+  return null;
 }

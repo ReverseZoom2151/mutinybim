@@ -167,6 +167,7 @@ spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
 spacesReferenceAreaDeductions = spaces:reference-area-deductions
 spacesReferenceMeasurements = spaces:reference-measurements
+spacesReferenceRegions = spaces:reference-regions
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
 submittalsRecords = submittals:records
@@ -388,6 +389,7 @@ spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
+spaces:reference-regions
 spaces:separators
 submittals:divergence
 submittals:records
@@ -595,6 +597,7 @@ spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
+spaces:reference-regions
 spaces:separators
 submittals:divergence
 submittals:records

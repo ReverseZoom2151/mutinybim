@@ -356,6 +356,7 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { referenceRegionScaleText } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, tagAudit as kernelTagAudit, type TagAuditResult, setProof as kernelSetProof, type SetProofFinding, type SetProofKind, type SetProofSheet, sheetIndexCheck as kernelSheetIndexCheck, type SheetIndexCheckResult, type SheetIndexEntry, titleBlocksInUse as kernelTitleBlocksInUse, type TitleBlockUse, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
@@ -463,6 +464,20 @@ export type {
   TitleBlockSlot,
 };
 
+/** One named region of a linked PDF page at its own scale (`documents.referenceRegions`). */
+export interface ReferenceRegionReading {
+  readonly id: string;
+  readonly name: string;
+  /** The region on the page, in page units with y up. */
+  readonly rect: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** Model mm per page unit inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
+  readonly mmPerUnit: number;
+  /** The drawing scale on paper it works out to, such as "1:20". */
+  readonly scale: string;
+  /** The known distance it was calibrated from, in millimetres. */
+  readonly distanceMm: number;
+}
+
 /** One reference measurement as stored on its linked PDF page (`documents.referenceMeasurement`). */
 export interface ReferenceMeasurementReading {
   readonly id: string;
@@ -480,6 +495,8 @@ export interface ReferenceMeasurementReading {
   readonly deductions: number;
   readonly review: "pending" | "accepted" | "omitted";
   readonly reviewNote: string | null;
+  /** The named region of the page it was measured in, at that region's own scale. Null when the page's scale applied. */
+  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number } | null;
 }
 
 /** A schedule of one v1 category (the older list format). */
@@ -3993,6 +4010,28 @@ export const documents = {
   designMetricsChange: designMetricsChangeOf,
   /** Creates a live design metrics schedule (area by use and level, floors left out, counts; never cost). Returns its view id. */
   designMetricsSchedule,
+  /**
+   * Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale (a 1:20 detail on a 1:100 plan),
+   * from two points inside it and the real distance between them. A measurement wholly inside the region then uses its
+   * scale (pass the region's `mmPerUnit` as `expectedMmPerUnit`); one that crosses its edge is refused. The same
+   * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
+   */
+  calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
+    const regionId = input.regionId ?? ctx.id("region");
+    ctx.edit({ ...input, type: "calibrate_reference_region", regionId });
+    return regionId;
+  },
+  /** The named regions of a linked PDF page, each with its own scale in model mm per page unit. Empty when it has none. */
+  referenceRegions(ctx: ScriptContext, underlayId: string): readonly ReferenceRegionReading[] {
+    return onWorking(ctx, "documents.referenceRegions", (model) => {
+      const page = model.elements[underlayId];
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceRegions: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      return (page.referenceRegions ?? []).map((r) => ({
+        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } }, mmPerUnit: r.mmPerUnit,
+        scale: referenceRegionScaleText(r.mmPerUnit), distanceMm: r.distanceMm,
+      }));
+    });
+  },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
@@ -4012,6 +4051,7 @@ export const documents = {
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,
+        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit } : null,
       };
     });
   },
