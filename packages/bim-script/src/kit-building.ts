@@ -87,6 +87,7 @@ import {
   occupancyOf,
   executeCommand,
   extractModelAnalyticalBoundaries,
+  openingFaceElevations,
   unfilledExteriorOpenings,
   extractSpaceAnalyticalBoundaries,
   floorRoomCoverage,
@@ -1309,6 +1310,10 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
     return {};
   }
   const { door, elements } = made;
+  const operation = resolveDoorOperation(door, elements);
+  if (spec.glazedLeaf !== undefined && !operation.includes("SWING")) {
+    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
+  }
   const units = unitSystemOf(model);
   const own: Partial<Record<LeafSize, number>> = {
     ...(spec.stile === undefined ? {} : { stileMm: mm(spec.stile, LEAF_SIZE_OPTIONS.stileMm.what) }),
@@ -1328,7 +1333,6 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
   }
   const leaf = doorLeafSizes(door, elements, own);
   const glazed = elementTypeValue(elements, door, GLAZED_LEAF_KEY);
-  const operation = resolveDoorOperation(door, elements);
   const inherited = elementTypeValue(elements, door, GLAZING_DIVIDERS_KEY);
   if (spec.glazingDividers !== undefined) {
     requireGlazedSwing(glazed, operation);
@@ -1398,14 +1402,11 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
   }
   if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
-  if (spec.glazedLeaf !== undefined && op && !op.includes("SWING")) {
-    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
-  }
   if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
   if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
   if (spec.values?.[BOTTOM_RAIL_KEY] !== undefined) throw new Error("Set bottomRail directly on the door so it can be checked.");
   if (spec.values?.[STILE_KEY] !== undefined) throw new Error("Set stile directly on the door so it can be checked.");
-  if (spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
+  if (spec.glazedLeaf !== undefined || spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
     Object.assign(extra, onWorking(ctx, "building.door", (model) => newLeafValues(model, spec, extra)));
   }
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
@@ -2293,8 +2294,9 @@ export const building = {
   compareMaterialFlowAlternatives,
   /**
    * Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit.
-   * Optional `envelopes` outline floors and flat or shed covers by grid-station corners; each section
-   * then lists where it crosses them (`envelopeCuts`). A concave cover or a provisional entry stays reference only.
+   * Optional `envelopes` outline floors and flat, shed or multi-plane covers by grid-station corners; each section
+   * then lists where it crosses them (`envelopeCuts`, one run per plane of a multi-plane cover). A concave cover,
+   * a notched plane, planes that meet at a step, or a provisional entry stays reference only.
    */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
@@ -2305,7 +2307,8 @@ export const building = {
   },
   /**
    * Author fresh native datum lines, specified 3D member candidates, and a native slab or flat or shed roof
-   * for each placeable envelope (heights from model zero, stored as offsets from `level`); no approval of engineering.
+   * for each placeable envelope, one roof per plane of a multi-plane cover such as a gable or hip
+   * (heights from model zero, stored as offsets from `level`); no approval of engineering.
    * Roofs need the Architecture pack. Reference-only envelopes come back in `envelopeReferenceOnly` with the reason.
    * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
    * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.
@@ -5510,6 +5513,7 @@ export const building = {
                 elementId: sub.elementId,
                 hostSurfaceId: sub.hostSurfaceId,
                 withinHostBounds: sub.withinHostBounds,
+                elevations: openingFaceElevations(surf, sub),
                 overlapsSiblingIds: sub.overlapsSiblingIds,
               });
             }
@@ -5971,6 +5975,7 @@ export interface EnvelopeAuditReport {
     readonly elementId: string;
     readonly hostSurfaceId: string;
     readonly withinHostBounds: boolean;
+    readonly elevations: ReturnType<typeof openingFaceElevations>;
     readonly overlapsSiblingIds: readonly string[];
   }[];
   /** Openings to outdoors with nothing in all or part of them, and that part's area. It is not glass: the loads count it as the wall around it. */
