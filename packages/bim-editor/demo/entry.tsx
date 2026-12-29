@@ -35,7 +35,7 @@ const userName = new URLSearchParams(location.search).get('name') ?? 'You'
 
 function isDemoConfig(value: unknown): value is DemoConfig {
   if (typeof value !== 'object' || value === null || !('authority' in value)) return false
-  if (value.authority === 'in-process') return (!('firmPartsId' in value) || typeof value.firmPartsId === 'string') && (!('drawingSets' in value) || typeof value.drawingSets === 'boolean') && (!('linkedModels' in value) || typeof value.linkedModels === 'boolean')
+  if (value.authority === 'in-process') return (!('firmPartsId' in value) || typeof value.firmPartsId === 'string') && (!('drawingSets' in value) || typeof value.drawingSets === 'boolean') && (!('linkedModels' in value) || typeof value.linkedModels === 'boolean') && (!('meshFiles' in value) || typeof value.meshFiles === 'boolean')
   if (value.authority === 'native') return 'authorityUrl' in value && typeof value.authorityUrl === 'string'
   return value.authority === 'external' && 'authorityUrl' in value && typeof value.authorityUrl === 'string' && 'token' in value && typeof value.token === 'string' && 'userId' in value && typeof value.userId === 'string' && 'displayName' in value && typeof value.displayName === 'string'
 }
@@ -95,6 +95,8 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
     underlays: config.authority === 'in-process' && projectId === 'showcase-demo' ? createDemoReferenceUnderlays() : undefined,
     linked: config.authority === 'in-process' && config.linkedModels
       ? { ...createDemoLinkedModels(displayName), ifcImport: createDemoProposals({ userId, displayName }) } : undefined,
+    // A disposable Showcase links no files but still serves its own mesh files, read-only.
+    references: config.authority === 'in-process' && !config.linkedModels && config.meshFiles ? createDemoLinkedModels(displayName).references : undefined,
     // One named person per browser here, so their private "reviewed up to here" marker can stay in it.
     ...(external ? {} : { browserReviewProgress: () => window.localStorage }),
     ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),

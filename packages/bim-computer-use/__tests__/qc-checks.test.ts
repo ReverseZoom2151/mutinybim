@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type AxNode, type AxTree } from "../src/cdp/browser";
-import { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio } from "../src/qc/checks";
+import { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, isDataSwatch } from "../src/qc/checks";
 import { type ControlSnapshot } from "../src/qc/page-scripts";
 import { overallOutcome, qcReport } from "../src/qc/report";
 import { qcTarget } from "../src/qc/runner";
@@ -76,6 +76,43 @@ describe("colour source and paper", () => {
     expect(checkColourSource([], false).status).toBe("pass");
     expect(checkColourSource([{ testid: "chip", tag: "span", prop: "background-color" }], false).status).toBe("fail");
     expect(checkColourSource([], true).status).toBe("unknown");
+  });
+
+  it("lists a decorative data swatch as not checked, neither a pass nor a fail for it", () => {
+    // OrganizationStatusBar's dot: aria-hidden, no text, 10 px, its background the work group's own colour.
+    const dot = { testid: "active-group", tag: "span", prop: "background-color", element: { ariaHidden: true, hasText: false, width: 10, height: 10, props: ["background-color"] } };
+    const result = checkColourSource([dot], false);
+    expect(result.status).toBe("pass");
+    expect(result.findings).toEqual([]);
+    expect(result.notRead).toBe("data colour (not checked): active-group span background-color");
+    expect(result.summary).toMatch(/1 data colour swatch\(es\) were not checked/);
+    // A real finding beside it still fails, and the swatch is still named.
+    const chip = { testid: "chip", tag: "span", prop: "color" };
+    const both = checkColourSource([dot, chip], false);
+    expect(both.status).toBe("fail");
+    expect(both.findings.map((f) => f.testid)).toEqual(["chip"]);
+    expect(both.notRead).toMatch(/data colour \(not checked\): active-group/);
+    expect(checkColourSource([dot], true)).toMatchObject({ status: "unknown", notRead: expect.stringMatching(/styled-element cap; data colour/) });
+  });
+
+  it("still fails a literal colour on text, a larger box, a visible element or a foreground colour", () => {
+    const swatch = { ariaHidden: true, hasText: false, width: 10, height: 10, props: ["background-color"] };
+    const cases = [
+      { prop: "background-color", element: { ...swatch, hasText: true } },
+      { prop: "background-color", element: { ...swatch, width: 25 } },
+      { prop: "background", element: { ...swatch, height: 40 } },
+      { prop: "background-color", element: { ...swatch, ariaHidden: false } },
+      { prop: "color", element: { ...swatch, props: ["color"] } },
+      { prop: "background-color", element: { ...swatch, props: ["background-color", "border-color"] } },
+      { prop: "fill", element: { ...swatch, props: ["fill"] } },
+      { prop: "background-color" },
+    ];
+    for (const item of cases) {
+      const result = checkColourSource([{ testid: "box", tag: "span", ...item }], false);
+      expect(result.status).toBe("fail");
+      expect(result.notRead).toBeUndefined();
+    }
+    expect(isDataSwatch({ testid: "dot", tag: "span", prop: "background", element: { ...swatch, width: 24, height: 24, props: ["background"] } })).toBe(true);
   });
 
   it("wants white paper with no near-white text, in both themes", () => {

@@ -92,18 +92,26 @@ export const SNAPSHOT_SCRIPT = `(() => {
     if (!outsidePaper(el)) continue;
     if (styledSeen++ >= MAX_STYLED) break;
     const style = el.getAttribute("style") || "";
+    const props = [];
     for (const decl of style.split(";")) {
       const at = decl.indexOf(":");
       if (at < 0) continue;
       const prop = decl.slice(0, at).trim().toLowerCase();
       const value = decl.slice(at + 1).replace(/var\\(--mutiny-[^)]*\\)/g, "");
       if (prop.startsWith("--") || !colourProps.test(prop)) continue;
-      if (literal.test(value)) inline.push({ testid: idOf(el), tag: el.tagName.toLowerCase(), prop });
+      if (literal.test(value)) props.push(prop);
     }
     for (const attr of ["fill", "stroke"]) {
       const v = el.getAttribute(attr);
-      if (v && literal.test(v)) inline.push({ testid: idOf(el), tag: el.tagName.toLowerCase(), prop: attr });
+      if (v && literal.test(v)) props.push(attr);
     }
+    if (!props.length) continue;
+    // What decides whether this is a decorative data swatch (checks.ts): hidden from assistive tech, no text, its size,
+    // and every literal colour on it. The rule itself lives in checkColourSource, not here.
+    const r = el.getBoundingClientRect();
+    const element = { ariaHidden: el.getAttribute("aria-hidden") === "true", hasText: (el.textContent || "").trim().length > 0,
+      width: Math.round(r.width), height: Math.round(r.height), props };
+    for (const prop of props) inline.push({ testid: idOf(el), tag: el.tagName.toLowerCase(), prop, element });
   }
   let paperState = { state: "absent" };
   if (paper) {
@@ -148,7 +156,9 @@ const control = z.looseObject({
 });
 export type ControlSnapshot = z.infer<typeof control>;
 
-const inlineColour = z.looseObject({ testid: z.string().nullable(), tag: z.string(), prop: z.string() });
+/** The element an inline colour is on. Absent, it is never taken for a data swatch. */
+const styledElement = z.looseObject({ ariaHidden: z.boolean(), hasText: z.boolean(), width: z.number(), height: z.number(), props: z.array(z.string()) });
+const inlineColour = z.looseObject({ testid: z.string().nullable(), tag: z.string(), prop: z.string(), element: styledElement.optional() });
 export type InlineColour = z.infer<typeof inlineColour>;
 
 const paper = z.union([
