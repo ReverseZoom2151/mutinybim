@@ -51,6 +51,45 @@ describe("ElementTints (#2291 colour by installed status)", () => {
     expect([...((await tints.drawn()).get("#3e8a3a") ?? [])].sort()).toEqual(["a", "b"]);
   });
 
+  it("retains unchanged layers across redraws, colour changes and unrelated edits", async () => {
+    const { parent, tints, changed, solidsOf, hide } = tinting();
+    tints.set([{ color: "#123", ids: ["b", "a"] }, { color: "#456", ids: ["c"] }], solidsOf);
+    await tints.drawn();
+    const [first, second] = parent.children.map((layer) => layer.children[0]);
+    expect(first).toBeInstanceOf(THREE.Mesh);
+    changed.mockClear();
+    tints.redraw(solidsOf);
+    expect(changed).not.toHaveBeenCalled();
+    tints.set([{ color: "#789", ids: ["a", "b"] }, { color: "#456", ids: ["c"] }], solidsOf);
+    await tints.drawn();
+    expect(fills(parent)[0]?.color.getHexString()).toBe("778899");
+    expect(parent.children[0]?.children[0]).toBe(first);
+    hide(["b"]);
+    tints.redraw(solidsOf);
+    await tints.drawn();
+    expect(parent.children[0]?.children[0]).not.toBe(first);
+    expect(parent.children[1]?.children[0]).toBe(second);
+    tints.set(null, solidsOf);
+    changed.mockClear();
+    tints.redraw(solidsOf);
+    expect(parent.children).toHaveLength(0);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("keeps the other chunk of a large class, including its pending draw", async () => {
+    const { parent, tints, solidsOf } = tinting();
+    const ids = ["a", ...Array.from({ length: 4095 }, (_, i) => `b-${i}`), "c"];
+    tints.set([{ color: "#123", ids }], solidsOf);
+    expect(parent.children).toHaveLength(2);
+    tints.redraw(solidsOf);
+    expect([...(await tints.drawn()).get("#112233") ?? []]).toEqual(["a", "c"]);
+    const last = parent.children[1]?.children[0];
+    expect(last).toBeInstanceOf(THREE.Mesh);
+    tints.redraw((id) => id === "a" ? [] : solidsOf(id));
+    expect([...(await tints.drawn()).get("#112233") ?? []]).toEqual(["c"]);
+    expect(parent.children[1]?.children[0]).toBe(last);
+  });
+
   it("refuses a colour it can't draw instead of drawing white", () => {
     const { tints, solidsOf } = tinting();
     expect(() => tints.set([{ color: "var(--mutiny-warning)", ids: ["a"] }], solidsOf)).toThrow(/#rrggbb/);

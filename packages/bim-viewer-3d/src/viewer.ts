@@ -73,7 +73,7 @@ import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, solidsAhead, partBodySo
 import { DrawMeshes } from "./draw-meshes";
 import { MeshLines } from "./mesh-lines";
 import { boundsOf, sampleOf, StandIn, trianglesOf, WaitingDraws } from "./waiting-draws";
-import { KeptDraws, settled, type Draw } from "./kept-draws";
+import { KeptDraws, sameDrawSolids, settled, type Draw } from "./kept-draws";
 import { batchOwnerAt, groupMeshSolids, joinMeshSolids, type MeshBatch } from "./mesh-batches";
 import { bySquare, COPIES, drawnAlike, outlineNearest, placeOfHit, SolidBatch, type Outlined, type Piece } from "./solid-batch";
 import { frameShare, within } from "./frame-time";
@@ -826,8 +826,7 @@ export class ModelViewer3D {
   private readonly proposedComesRoot = new THREE.Group();
   private readonly redlineBefore: SeeThrough;
   /** "Colour by" view filters (installed status): colours laid over elements, never picked. */
-  private readonly tintRoot = new THREE.Group();
-  private readonly tints: ElementTints;
+  private tints: ElementTints | null = null;
   private readonly redlineAfter: SeeThrough;
   private readonly proposedGoes: SeeThrough;
   private readonly proposedComes: SeeThrough;
@@ -959,7 +958,6 @@ export class ModelViewer3D {
     this.elevations = options.elevations ?? DEFAULT_ELEVATIONS;
     this.palette = new ViewerPalette(options.colors);
     const redraw = () => this.requestRedraw();
-    this.tints = new ElementTints(this.tintRoot, redraw);
     this.redlineBefore = new SeeThrough(this.redlineBeforeRoot, this.palette.redlineBefore, this.palette.redlineBeforeFill, 20, redraw);
     this.redlineAfter = new SeeThrough(this.redlineAfterRoot, this.palette.redlineAfter, this.palette.redlineAfterFill, 21, redraw);
     this.proposedGoes = new SeeThrough(this.proposedGoesRoot, this.palette.redlineBefore, this.palette.redlineBeforeFill, 20, redraw);
@@ -1116,7 +1114,7 @@ export class ModelViewer3D {
     // The scene and the model's drawings stay where they are put, so a frame doesn't work out thousands of places again.
     this.scene.matrixAutoUpdate = this.nativeRoot.matrixAutoUpdate = false;
     this.visualAssetRoot.name = "visual-asset-root";
-    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.tufts.group, this.nearFiles.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.walkPlay.root, this.avatars.group, this.marks.group, this.travelGhostRoot, this.tintRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.proposedGoesRoot, this.proposedComesRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.referencePickRoot, this.originAxes, this.origin);
+    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.tufts.group, this.nearFiles.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.walkPlay.root, this.avatars.group, this.marks.group, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.proposedGoesRoot, this.proposedComesRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.referencePickRoot, this.originAxes, this.origin);
 
     const { width, height } = this.size();
     this.perspective = new THREE.PerspectiveCamera(45, width / height, CLOSEST_NEAR_M, 3000);
@@ -1994,6 +1992,7 @@ export class ModelViewer3D {
     // Where a plant's leaves are drawn, they lie on its body as it was made. Everywhere else its crown is what shows.
     const leaves = this.visualStyle === "realistic" && getDeviceBudgets().realPictures;
     const solids = settled(leaves ? bodies : withCrowns(bodies, view.elements), this.solidsById);
+    const unchangedTints = this.tints && !this.hiddenElements.size && sameDrawSolids(this.lastSolids, solids);
     this.lastSolids = solids;
     // Keep the ground shadow catcher cleanly below the lowest foundation slab in any model.
     if (this.groundShadowPlane && solids.length > 0) {
@@ -2022,7 +2021,7 @@ export class ModelViewer3D {
     const provisional = new Set<ElementId>();
     for (const [id, el] of elementEntries(view.elements)) if (accepted.elements[id] !== el) provisional.add(el.id);
     const tones = this.resolveDisplay(view);
-    this.tints.redraw(this.tintSolidsOf);
+    if (this.tints && (!unchangedTints || this.hiddenElements.size)) this.tints.redraw((id) => this.tintSolidsOf(id));
     this.lightingController?.coverAgain();
     const skip = (s: Solid) => this.hiddenGroups.has(s.group) || this.hiddenElements.has(s.elementId);
     // All of it, also what the scene gets later: a floor is as dark under a table that isn't made yet.
@@ -2492,16 +2491,25 @@ export class ModelViewer3D {
    * the colours follow edits. Colours are `#rrggbb`, from the host's theme.
    */
   setElementTints(tints: readonly ElementTint[] | null): void {
-    this.tints.set(tints, this.tintSolidsOf);
+    if (!tints?.length) {
+      this.tints?.dispose();
+      this.tints = null;
+      return;
+    }
+    const overlay = this.tints ?? new ElementTints(this.scene, () => this.requestRedraw());
+    this.tints = overlay.set(tints, (id) => this.tintSolidsOf(id)) ? overlay : null;
   }
 
   /** Element ids tinted, per colour, once drawn. */
   tintedElements(): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
-    return this.tints.drawn();
+    return this.tints?.drawn() ?? Promise.resolve(new Map<string, ReadonlySet<string>>());
   }
 
-  private readonly tintSolidsOf = (id: string): readonly Solid[] =>
-    this.hiddenElements.has(id) ? [] : (this.solidsById.get(id) ?? []).filter((s) => !this.hiddenGroups.has(s.group));
+  private tintSolidsOf(id: string): readonly Solid[] {
+    const solids = this.solidsById.get(id);
+    if (!solids || this.hiddenElements.has(id)) return [];
+    return this.hiddenGroups.size === 0 ? solids : solids.filter((s) => !this.hiddenGroups.has(s.group));
+  }
 
   /** Draw historical outlines & translucent ghosts outside live batches, picking, extents and placement previews. */
   setRedlineComparison(sides: { readonly before: readonly Solid[]; readonly after: readonly Solid[] } | null): void {
@@ -2723,8 +2731,10 @@ export class ModelViewer3D {
   }
 
   setGroupVisible(group: RenderGroup, visible: boolean) {
+    const changed = this.tints && this.hiddenGroups.has(group) === visible;
     if (visible) this.hiddenGroups.delete(group);
     else this.hiddenGroups.add(group);
+    if (changed) this.tints?.redraw((id) => this.tintSolidsOf(id));
     const model = this.lastAuthored?.view;
     if (model && this.travelGhostSelection) {
       this.clearTravelGhost();
@@ -6843,7 +6853,7 @@ export class ModelViewer3D {
   }
 
   dispose() {
-    this.tints.dispose();
+    this.tints?.dispose();
     if (this.planFootprintsIdle) {
       if (this.planFootprintsIdle.idle) window.cancelIdleCallback(this.planFootprintsIdle.id);
       else window.clearTimeout(this.planFootprintsIdle.id);
@@ -7058,7 +7068,7 @@ function shownInScene(object: THREE.Object3D): boolean {
 /** What only reads the viewer, or runs inside every frame. A call to anything else draws the picture again. */
 export const READS: ReadonlySet<string> = new Set([
   // The shared walk decides during step whether a received pose changes the picture.
-  "updateWalker", "hearWalker",
+  "updateWalker", "hearWalker", "tintSolidsOf", "tintedElements",
   "requestRedraw", "tick", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
   "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
   "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
