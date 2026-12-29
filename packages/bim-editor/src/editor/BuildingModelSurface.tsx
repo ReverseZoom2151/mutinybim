@@ -78,6 +78,7 @@ import { reloadPage, STALE_CHUNK_RELOAD_ACTION } from './contributions/chunk-err
 import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
+import { PdfCutsheetAction } from './questions/PdfCutsheetAction'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
 import { ask as askBranch, branchParent, type BranchChannel } from './branches/useBranches'
 import { placementHint, catalogTarget, isCatalogPlan } from './parts-list/placement-target'
@@ -273,6 +274,7 @@ import { useTrimAlignChords } from './trim-align-chord'
 import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } from './layout/ResizableSideRail'
 import { isPlaneLockKey, isTurnKey } from './placement-keys'
 import { LivePlanConnectGrip } from './connect-grip/LivePlanConnectGrip'
+import { LivePlanReferencePlanes } from './LivePlanReferencePlanes'
 import { LivePlanRouteTicks, type LivePlanRouteTicksProps } from './LivePlanRouteTicks'
 import { RunGrabHandle } from './RunGrabHandle'
 import type { ModelEditBridge } from './view-input/bridge'
@@ -1109,7 +1111,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
     lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
   }, [pendingMergeApprovals.count])
-  const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'approval' || reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
+  const reviewRailActive = !!publishedReview || !redlineReview && ((reviewDrawer === 'approval' && !!branchReview) || reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const gameWalking = useWalking(viewer)
   const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
@@ -1191,7 +1193,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return () => viewer.setXrayOverlay(null)
   }, [viewer, live3dOpen, witness])
   const pendingInspection = useRef<SampledCameraPose | null>(null)
-  const publicationPreview = publishedReview?.publicationPreview ? publishedReview : null
   const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
   useLayoutEffect(() => {
@@ -1216,10 +1217,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         await openWholeModel(viewer, cameraKey === 'model:plan' ? 'plan' : '3d', levelFilter, { frame: !returning, planCamera })
         // The model's own 3D reopens where this person left it.
         if (cameraKey !== 'model:3d' || placement.cancelled) return
-        // Let the publication overlay frame its own bounds after the mode switch.
+        // Let the comparison frame its own bounds after the mode switch.
         // Restoring a saved camera or fitting the site can hide a proposed addition.
-        if (publicationPreview) {
-          setPreviewCanvas({ review: publicationPreview, viewer })
+        if (publishedReview) {
+          setPreviewCanvas({ review: publishedReview, viewer })
           return
         }
         // A check opened from plan owns the first shot after the mode switch.
@@ -1284,10 +1285,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       toast.error("The view couldn't be shown in the canvas. Its printed drawing is still available.")
     }).finally(placement.finish)
     return placement.cancel
-  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publicationPreview])
+  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publishedReview])
 
   // Remember where this person is in a 3D view each time the camera rests (saved per person, per view, in the database).
-  const cameraRememberKey = redlineReview || publicationPreview ? null : cameraMemoryKey(open, openView, showDrawing)
+  const cameraRememberKey = redlineReview || publishedReview ? null : cameraMemoryKey(open, openView, showDrawing)
   const rememberCamera = cameraMemory.remember
   useEffect(() => {
     if (!viewer || !cameraRememberKey || !cameraMemory.loaded) return
@@ -1692,6 +1693,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const openedReview = useRef<string | null>(null)
   useEffect(() => {
+    // A freshness check can temporarily remove the review. Keep the user's
+    // sheet and drawer choice while the same copy stays connected.
+    if (!branchReview && socketLive && connectedId === openedReview.current) return
     if (!branchReview || connectedId !== branchReview.branchId || !socketLive) {
       if (openedReview.current) {
         openedReview.current = null
@@ -1979,9 +1983,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setVerticalViewTool(kind)
         return
       }
-      const plan = index?.views.find((v) => v.viewType === 'floor_plan')
+      const views = index?.views ?? []
+      const active = resolveActiveInspectedView(openView, openSheet, sheetModelView, views)
+      const plan = planForVerticalView(active, views)
       if (plan) {
-        openItem({ kind: 'view', id: plan.id })
+        // The cut overlay needs a live plan even when this view normally opens on paper.
+        openItem({ kind: 'view', id: plan.id }, 'model')
+        if (openSheet) setReturnSheet(openSheet.id)
         setVerticalViewTool(kind)
         toast(kind === 'elevation' ? `Opened ${plan.name}. Drag across it where the elevation looks.` : `Opened ${plan.name}. Drag across it where the section cuts.`)
       } else {
@@ -1989,7 +1997,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setRequest({ kind: 'new_view', viewType: 'floor_plan' })
       }
     },
-    [planOpen, index, openItem],
+    [planOpen, index, openItem, openView, openSheet, sheetModelView],
   )
   const startSection = useCallback(() => startVerticalView('section'), [startVerticalView])
 
@@ -2486,6 +2494,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const systemRecords = useModelSelector(modelStore, systemsSelector, shallowArrayEqual)
   const [catalogSelector] = useState(createCatalogSelector)
   const catalogRecordsNow = useModelSelector(modelStore, catalogSelector, shallowArrayEqual)
+  const routeCatalog = useMemo(() => tool === 'route' ? Object.fromEntries(catalogRecordsNow.map((el) => [el.id, el])) : undefined, [tool, catalogRecordsNow])
   const pipeTypes = useRoutePipeTypes(tool === 'route', catalogRecordsNow, currentModel)
   const systems = useMemo<ExistingSystem[]>(
     () => (tool === 'route' ? systemRecords.flatMap((el) => (el.kind === 'mep_system' ? [{ id: el.id, name: el.name, kind: el.systemKind, domain: el.domain, ...(el.design ? { design: el.design } : {}) }] : [])) : []),
@@ -4383,6 +4392,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             choices: { ...routeChoices, system: routeSystem },
             onChange: chooseRoute,
             systems,
+            catalog: routeCatalog,
             levels,
             levelId: activeLevel,
             onLevel: setPlaceLevel,
@@ -5242,6 +5252,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   return (
                     <>
                       <ViewProperties
+                        model={shownModel}
                         units={unitSystem}
                         view={view}
                         canEdit={canEdit}
@@ -5283,6 +5294,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   const inspectedLevelId = viewModelLevel(shownModel, inspectedView.props?.level, inspectedView.props?.levelElevationMm)?.id ?? viewLevelId
                   return (
                     <ViewProperties
+                      model={shownModel}
                       units={unitSystem}
                       view={inspectedView}
                       canEdit={canEdit}
@@ -5577,6 +5589,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {boxDrag && <BoxOverlay drag={boxDrag} />}
           {grabHandle && tool === 'select' && !showDrawing && <RunGrabHandle handle={grabHandle} />}
+          {viewer && livePlanOpen && (
+            <ModelFromStore store={modelStore}>{(live) => live && (
+              <LivePlanReferencePlanes
+                viewer={viewer}
+                model={live}
+                levelId={openView ? viewLevelId : level === 'all' ? activeLevel : (viewModelLevel(live, level)?.id ?? null)}
+                display={displayContext}
+                view={openView ?? { viewType: 'floor_plan', props: freeCategoryProps }}
+                crop={openView && openView.props?.cropView !== false ? { min: openView.cropMin, max: openView.cropMax } : undefined}
+              />
+            )}</ModelFromStore>
+          )}
           {viewer && model && livePlanOpen && tool === 'select' && canEdit && (
             // The grip reads what a source already serves and has spare: the newest model, not the chrome's.
             <ModelFromStore store={modelStore}>{(live) => live && <LivePlanConnectGrip viewer={viewer} model={live} elementId={liveGripId} submit={submitWithUndo} hint={setToolHint} />}</ModelFromStore>
@@ -5645,8 +5669,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     branchId={pageBranch}
                     onClose={() => onClosePublishedReview?.()} onDetails={onPublishedReviewDetails} detailsLabel={publishedReviewDetailsLabel}
                     docked overlayHost={sheetDiffHost} rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
-                    viewer={live3dOpen && (!publicationPreview ||
-                      (previewCanvas?.review === publicationPreview && previewCanvas.viewer === viewer)) ? viewer : null}
+                    viewer={live3dOpen && previewCanvas?.review === publishedReview && previewCanvas.viewer === viewer ? viewer : null}
                     selectedIds={selectedIds}
                     onShowInModel={() => {
                       // Free-view display only: show the proposed phase and
@@ -5767,6 +5790,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       {assistantSelectionBlocked ? <p className="text-xs text-muted-foreground">{assistantSelectionBlocked}</p> : null}
                     </>
                   )}
+                  {selectedIds.length > 0 && host.data.drawingFiles && connection !== 'denied' && (
+                    <PdfCutsheetAction key={JSON.stringify([assistantScope, selectedIds])}
+                      files={host.data.drawingFiles} projectId={projectId} ids={selectedIds} store={modelStore}
+                      canEdit={canEdit && connection === 'live' && (onBranch?.branchId ?? null) === pageBranch}
+                      submit={submitWithUndo} />
+                  )}
                   <SelectionScheduleAction
                     store={modelStore}
                     selection={selection}
@@ -5875,6 +5904,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 if (!inspectedView) return null
                 return (
                   <ViewProperties
+                    model={model}
                     units={unitSystem}
                     view={inspectedView}
                     canEdit={canEdit}
@@ -6803,6 +6833,11 @@ export function resolveCreateSimilarRoute(
     levelId: el.levelId,
     elevationMm: sourceElevationMm,
   }
+}
+
+export function planForVerticalView(active: ViewElement | null, views: readonly ViewElement[]): ViewElement | undefined {
+  if (active?.viewType === 'floor_plan' || active?.viewType === 'ceiling_plan') return active
+  return views.find((v) => v.viewType === 'floor_plan')
 }
 
 /**

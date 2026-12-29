@@ -19,6 +19,7 @@ export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./tri
 export { CURTAIN_WALL_PANELS_SHEET, CURTAIN_WALL_PANELS_SHEET_ID, curtainWallPanelSheetSpec } from "./curtain-wall-panel-sheet";
 export { curtainWallPanels, type CurtainWallBars, type CurtainWallPanel, type CurtainWallPanels, type CurtainWallPanelSize, type CurtainWallPanelsProblem } from "./curtain-wall-panels";
 export { GROUPED_FINDINGS_SHEET, GROUPED_FINDINGS_SHEET_ID, groupedFindingsSheetSpec } from "./grouped-findings-sheet";
+export { BCF_CLASH_TOPICS_SHEET, BCF_CLASH_TOPICS_SHEET_ID, bcfClashTopicsSheetSpec } from "./bcf-clash-topics-sheet";
 export { CATALOG_MATCH_SHEET, CATALOG_MATCH_SHEET_ID, catalogMatchSheetSpec } from "./catalog-match-sheet";
 export { LAYER_PACKAGES_SHEET, LAYER_PACKAGES_SHEET_ID, layerPackagesSheetSpec } from "./layer-packages-sheet";
 export { OPTION_VS_BASE_SHEET, OPTION_VS_BASE_SHEET_ID, OPTION_VS_BASE_KEYS, optionVsBaseSheetOptions, optionVsBaseSheetSpec, type OptionVsBaseOption } from "./option-vs-base-sheet";
@@ -33,7 +34,7 @@ export {
   type BuildingCodeCheck, type CodeCheckItem, type CodeMarker, type CodeParams, type CodeStatus, type EdgeScan, type EdgeSpec, type EdgeStation, type TierOpenness,
 } from "./building-code";
 export { LAYER_THICKNESS_RULE, layerThicknessRule } from "./layer-thickness-rule";
-export { fallHazards, FALL_HAZARD_NOTE, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
+export { fallHazards, FALL_HAZARD_NOTE, SLAB_PART_NOT_WALKED, type FallHazardEdge, type FallHazardNearby, type FallHazardOpening, type FallHazardReport, type FallHazardSpec, type FallHazardSurface } from "./fall-hazards";
 export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { checkRoomLayout, type LayoutClash, type LayoutClashKind, type LayoutPiece, type LayoutPieceCheck, type LayoutStatus, type RoomLayoutCheck, type RoomLayoutQuery } from "./room-layout";
@@ -72,7 +73,7 @@ export { ARCHITECTURE_PARAMETER_SET, BOTTOM_RAIL_KEY, GLAZED_LEAF_KEY, GLAZING_D
 export { sectionalDoorCommands } from "./sectional-placement";
 export { SECTIONAL_TRACK, newCasedOpeningValues } from "./opening-dimensions";
 export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, hasGlazedLeaf, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
-export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
+export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, changedComponentFootprints, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
 export { assetCoverSpec } from "./asset-cover";
 export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, STAIR_TREAD_KEY, STAIR_TREAD_FROM_RUN_KEY, stairLandingDepth, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofHolesCommand, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { roofEdgeTakeoff, type RoofEdge, type RoofEdgeKind, type RoofEdgeSet, type RoofEdgeTakeoff, type RoofEdgeUnclassifiedReason, type RoofNotMeasuredReason } from "./roof-edges";
@@ -81,6 +82,10 @@ export { SWEEP_KIND, SWEEP_KIND_ROW, SWEEP_PATH_KEY, SWEEP_SECTION_KEY, SWEEP_SE
 export { roofShapeZones, type RoofShape } from "./roof-shapes";
 export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./roof-zones";
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
+export { egressRoutes, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
+export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
+export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
+export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";
 export { RATED_OPENINGS_SHEET, RATED_OPENINGS_SHEET_ID, ratedOpeningsSheetSpec } from "./rated-openings-sheet";
 export { ratedOpenings, type RatedOpening, type RatedOpeningKind, type RatedOpenings, type RatedOpeningsProblem, type RatedOpeningsRow, type RatedOpeningsRule, type RatedWall } from "./rated-openings";
 export { ROOM_FINISHES_SHEET, ROOM_FINISHES_SHEET_ID, roomFinishesSheetSpec } from "./finish-schedule-sheet";
@@ -99,6 +104,7 @@ export { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 export { ARCHITECTURE_MATERIALS } from "./materials";
 export { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
 export { AVATAR_PART_TYPE_ID, AVATAR_PART_TYPE_ROWS } from "./avatars";
+export { OPEN_SHELF_CABINET_PART_TYPE_ROW, OPEN_SHELF_CABINET_TYPE_ID } from "./open-shelf-cabinet";
 export { playBack, type RecordedOutline, type RecordedPart, type RecordedSolid } from "./recorded-part";
 export { acousticPanel, TREATMENT_GROUP, treatmentTakeoff, type AcousticPanelSpec, type AcousticReport } from "./acoustic-treatment";
 export { TREATMENT_SCHEDULE } from "./schedules";

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { METAL_DECK_GROUP } from "./showcase-metal-deck";
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
@@ -69,6 +70,7 @@ import { EQUIPMENT_AIR_GROUP } from "./showcase-equipment-air";
 import { HUNG_PANELS_GROUP } from "./showcase-hung-panels";
 import { EXCLUDE_PAD_STUDIES } from "./showcase-pad-footing";
 import { CEILING_PLAN_HEADERS_GROUP } from "./showcase-ceiling-plan-headers";
+import { OPEN_SHELF_CABINET_GROUP } from "./showcase-open-shelf-cabinet";
 import { FURNITURE_PLANS_GROUP } from "./showcase-furniture-plans";
 import { STEM_WALLS_GROUP } from "./showcase-stem-walls";
 import { EXCLUDE_RISER_DATUM } from "./showcase-riser-datum";
@@ -114,6 +116,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     WOOD_DESIGN_GROUP,
     FLOOR_FRAMING_GROUP,
     ROOF_FRAMING_GROUP,
+    METAL_DECK_GROUP,
     GRAVITY_TRANSFER_GROUP,
     LATERAL_SHOWCASE_GROUP,
     CONNECTOR_CATALOG_GROUP,
@@ -159,6 +162,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   CSV_FILL_GROUP,
   DEFAULT_CROP_GROUP,
   FURNITURE_PLANS_GROUP,
+  OPEN_SHELF_CABINET_GROUP,
   CEILING_PLAN_HEADERS_GROUP,
   CEILING_CLEARANCE_GROUP,
   CEILING_CROSSINGS_GROUP,
