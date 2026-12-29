@@ -179,6 +179,7 @@ viewChart = views:chart
 viewLinkCornerRadius = graphics:link_corner_radius
 viewLinkLoadLines = graphics:link_load_lines
 viewLinkRouting = graphics:link_routing
+viewLinkSweep = graphics:link_sweep
 viewPlacements = views:placements
 viewProfile = views:profile
 viewSchematicDetail = graphics:view_schematic_detail
@@ -192,6 +193,7 @@ viewsEmbeddedBeyond = views:embedded_beyond
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
+viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
@@ -278,6 +280,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
@@ -386,6 +389,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
@@ -471,6 +475,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
@@ -582,6 +587,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
