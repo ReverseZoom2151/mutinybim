@@ -4948,6 +4948,13 @@ export default defineScript({
     topics: ["load basis", "electrical load list", "consumer list", "connected load", "real power", "apparent power", "VA", "watts", "coincidence", "inrush", "engineering handoff", "source pin", "missing inputs"],
   },
   {
+    name: "electrical.utilityBoundary",
+    summary: "A utility service boundary for an engineering handoff. Names the service point as a part and its electrical connector, with its level, insertion point, base elevation, voltage and poles as modeled (not a surveyed point). Keeps what the utility side and the customer side each provide as stated text, reads the receiving equipment (it can be the service point's own connector), and checks that a named feeder runs from the service point's part to the receiving connector. A feeder never proves a utility connection. The project's estimate and the utility's charge are two separate amounts in minor units with their own currency, reference and pin: never converted, added or compared. An amount is evidenced only while its pin matches the digest saved on a drawing underlay (sha256, sha384 or sha512). Lists up to 20 outstanding inputs, each supplied only by a matching pin. Runs on a saved revision and edits nothing. Anything missing keeps the report unverified and is listed; it is not a service size, an availability answer or a cost. Include the parts, their part types, the feeder and the source underlays in reads.",
+    signature: "utilityBoundary(ctx: ScriptContext, spec: UtilityBoundarySpec): UtilityBoundaryReport",
+    example: kitExampleSource("utility-boundary"),
+    topics: ["utility boundary", "service point", "point of demarcation", "service entrance", "utility side", "customer side", "receiving equipment", "utility charge", "estimate", "engineering handoff", "source pin", "outstanding inputs"],
+  },
+  {
     name: "electrical.officeReceptacleMinimum2020",
     summary: "Compare office building receptacle loads before demand under NEC 2020 220.14(I) and (K). Give the positive area served and the actual count of ordinary single or duplex yokes. Count each duplex once. The higher of 1 VA/ft² and 180 VA per yoke sets minimumVa. Use only where the office building rule applies and all general receptacles use this yoke rate. Verify scope and adopted rates. This check leaves connected loads, schedules and demand unchanged.",
     signature: "officeReceptacleMinimum2020(area: Measure, yokes: number): OfficeReceptacleMinimum",
