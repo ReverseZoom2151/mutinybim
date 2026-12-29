@@ -135,6 +135,15 @@ box** to see the full members again. The crop only changes the view.
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
 </picture>
 
+### Check a soffit under a pitched roof
+
+In **Views and sheets**, open Showcase sheet **A-203**. Zoom in on the
+second bay in the top section. The bottom of the soffit stays level.
+The two ends rise different distances to meet the underside of the roof.
+Open **Shell Crossings, 3D** to check the joint from another angle.
+
+[Section in light mode](images/soffit-section-light.png) · [Dark mode](images/soffit-section-dark.png) · [3D view](images/soffit-roof-3d.png)
+
 ## Opening doors in Walk
 
 In first-person **Walk**, face a door within 2.4 m and press **E** when
@@ -233,6 +242,35 @@ The trade tabs size whole systems:
   are suggested; nothing changes until you accept. On, suggested sizes apply
   as you model.
 
+### Upsize branch wire for voltage drop
+
+Open **Electrical › Panel view**, choose a panel and select a circuit.
+Leave **Breaker (A)** at the required rating. Under **Wire**, choose the
+larger size you need. Check the equipment ground shown below the selector
+before you save. This step uses NEC 250.122(B) for a single set of
+conductors on systems up to 1000 V. Editing the breaker also rechecks a
+manual wire size. If the wire is too small, choose a larger one or return
+to the breaker default.
+
+The starting size is the panel schedule minimum for that breaker. It
+assumes 30°C ambient, three current-carrying conductors, 90°C insulation
+and 60°C terminals through 100 A or 75°C above 100 A. It takes no
+next-size-up allowance or special motor protection exception. The ground
+uses the phase material and increases by the same circular-mil ratio.
+Verify the actual installation, any exceptions and voltage drop separately.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/branch-wire-dark.png">
+  <img alt="Circuit HP-1-7 with a 20 A breaker, #8 copper wire and a proposed #8 equipment ground" src="images/branch-wire-light.png" width="720">
+</picture>
+
+Try circuit 7 on panel HP-1 in the Showcase model. Change the wire from
+`#10` to `#8` and save. The **Wire** column on sheet E-101 reads `2#8, #8 G`.
+A larger existing ground is kept. To clear the manual conductor sizes and
+resume automatic sizing, choose **Default for the breaker** and save.
+
+![Panel HP-1 with #8 wire and ground on circuit 7, #10 on circuit 9 and #12 on circuit 11, each at 20 A](images/branch-wire-schedule.png)
+
 ## Spaces and rooms
 
 Spaces are the rooms and zones you design for. Open them from the **Plan**
@@ -246,6 +284,15 @@ The **Spaces** panel in the sidebar has **Draw space**, **Add drawing** (an
 architect's PDF or picture to trace over; set its scale first),
 **Make from rooms** and a **Rooms from walls** menu. Spaces are drawn on the
 level of the open floor plan.
+
+## Ceiling finishes in plan
+
+Open **A-104** in Showcase and compare the restroom at the upper left
+with the studio on the right. The gypsum board is plain. The acoustic
+tiles show a grid. If you set a grid on the ceiling itself, the plan uses
+that spacing and direction even on a plain finish.
+
+[Ceiling plan in light mode](images/ceiling-plan-light.png) · [Dark mode](images/ceiling-plan-dark.png)
 
 ## Glazed swing doors
 
@@ -330,14 +377,24 @@ coordinates, so record any placement adjustments separately.
 Main is the model everyone shares. A branch is a copy you can try changes in
 without touching Main. A version is a saved point you can come back to.
 
-<!-- screenshot: the Branch: Main button and the Versions dialog -->
+**Find your branch.** Open the **Branch: Main** menu above the model.
+**My branches** lists open branches you or your assistant started, followed
+by **Other branches**. When the host shares a creator’s name, it appears
+beside the branch. Merged and closed branches stay at the bottom.
 
-**Branches.** The **Branch: Main** button above the model lists the
-branches. **New branch…** asks for a **Name** and what to **Start from**
-(now, or a saved version). On a branch, a banner shows it at all times with
-**Back to Main** and **Close branch…**. Closing a branch stops anyone
-editing it; Main is not changed. **Show Main beside** compares the branch
-with Main.
+To see just your open branches in the revision history graph, choose
+**Mine**. You can still search within that list. Choose **Open** to see
+everyone’s open branches again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/branch-picker-dark.png">
+  <img alt="My branches lists the assistant’s study and my lighting branch above Other branches" src="images/branch-picker-light.png" width="336">
+</picture>
+
+**New branch…** asks for a **Name** and what to **Start from** (now, or a
+saved version). On a branch, use **Back to Main** to return. **Close branch…**
+stops further edits to the branch and leaves Main unchanged. **Show Main
+beside** compares the branch with Main.
 
 To bring a branch's changes into Main, use **Propose merge to Main**.
 Main changes only when the approved parts land. If the model server does
