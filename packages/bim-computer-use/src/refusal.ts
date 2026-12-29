@@ -30,6 +30,12 @@ export const REFUSAL_CODES = [
   "blob_missing",
   "digest_mismatch",
   "launch_flag_forbidden",
+  // Desktop mode's fixed refused set (#3509).
+  "refused_target",
+  "screen_locked",
+  "shortcut_refused",
+  "protected_process",
+  "app_not_allowed",
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

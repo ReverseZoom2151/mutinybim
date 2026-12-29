@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { BUILT_IN_RULES, builtInRulesAreValid, checkChord, checkClose, checkDesktopTarget, checkRefusedWindow, imageName, loadDesktopRules, markRootWindows, NEVER_SENDABLE, PLATFORMS, REFUSED_CATEGORIES, type DesktopRules, type Platform, type RefusedCategory, type ScreenState, type TargetDecision, type WindowFacts } from "./desktop";
