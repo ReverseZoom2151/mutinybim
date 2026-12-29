@@ -15,7 +15,7 @@ import type { Level, ModelState } from "./types";
  */
 
 /** Floors closer than this are the same floor (a linked storey's elevation is rounded to the export's unit). */
-const SAME_FLOOR_MM = 5;
+export const SAME_FLOOR_MM = 5;
 
 /** "LEVEL 01", "Level 1" and "level-1" all read "level1". */
 export function normalizeLevelName(name: string): string {
@@ -27,6 +27,21 @@ export function normalizeLevelName(name: string): string {
 }
 
 type LevelSource = Pick<ModelState, "elements"> & Partial<Pick<ModelState, "connections">>;
+
+/**
+ * Without the old copies. An import used to store its levels without a partition, where a sync didn't see them and
+ * added a second level for the same storey. That second level is the one kept in step since, so the older one stays out
+ * of the way: its height may be long out of date. A level without a partition and without such a stand-in stays.
+ */
+export function withoutOldCopies(levels: Level[]): Level[] {
+  const standIns = levels.filter((l) => l.partition);
+  if (standIns.length === 0 || standIns.length === levels.length) return levels;
+  const storeyKey = (l: Level) => l.source && JSON.stringify([l.source.referenceId, l.source.storeyId]);
+  const storeys = new Set(standIns.map(storeyKey));
+  // The name as it may be used once: ignoring case only, so "Level 01" is no stand-in for "Level 1".
+  const names = new Set(standIns.map((l) => l.name.toLowerCase()));
+  return levels.filter((l) => l.partition || !(names.has(l.name.toLowerCase()) || (l.source && storeys.has(storeyKey(l)))));
+}
 
 /** Per elements record (one per revision, as the partition index is keyed): its levels, found once. */
 const levelsByElements = new WeakMap<object, readonly Level[]>();
@@ -44,7 +59,7 @@ export function modelLevels(model: LevelSource): Level[] {
   let levels = levelsByElements.get(elements);
   if (!levels) {
     const all = model.connections ? partitionMembers({ elements, connections: model.connections }, (p) => p.level === GLOBAL_LEVEL) : elementValues(elements);
-    levels = all.filter((el): el is Level => el.kind === "level");
+    levels = withoutOldCopies(all.filter((el): el is Level => el.kind === "level"));
     levelsByElements.set(elements, levels);
   }
   return [...levels];
@@ -61,7 +76,9 @@ export function siteLevelOf(levels: readonly Level[]): Level | undefined {
 
 /** Does a model level name the same floor as a view's level? */
 export function sameFloor(level: Pick<Level, "name" | "elevationMm">, viewLevel: string, viewElevationMm: number | undefined): boolean {
-  if (level.name === viewLevel || normalizeLevelName(level.name) === normalizeLevelName(viewLevel)) return true;
+  if (level.name === viewLevel) return true;
+  const alias = normalizeLevelName(viewLevel);
+  if (alias && normalizeLevelName(level.name) === alias) return true;
   return viewElevationMm !== undefined && Math.abs(level.elevationMm - viewElevationMm) < SAME_FLOOR_MM;
 }
 
@@ -76,11 +93,13 @@ export function viewLevelNames(model: LevelSource, level: string | undefined, el
 
 /** `viewLevelNames` from levels already read, so a loop over many views reads them once. */
 export function viewLevelNamesIn(levels: readonly Level[], level: string, elevationMm?: number): ReadonlySet<string> {
-  const byId = levelById(levels, level);
-  const name = byId?.name ?? level;
-  const floorMm = elevationMm ?? byId?.elevationMm;
-  const names = new Set<string>([name]);
-  for (const l of levels) if (sameFloor(l, name, floorMm)) names.add(l.name);
+  // Once the view names a model level exactly, its height identifies the floor.
+  // Normalizing a sign or a non-Latin name can otherwise bring in an unrelated storey.
+  const own = levels.find((l) => l.name === level) ?? levels.find((l) => l.id === level);
+  const names = new Set<string>([own?.name ?? level]);
+  for (const l of levels) {
+    if (own ? Math.abs(l.elevationMm - own.elevationMm) < SAME_FLOOR_MM : sameFloor(l, level, elevationMm)) names.add(l.name);
+  }
   return names;
 }
 
@@ -102,7 +121,7 @@ export function canonicalViewLevel(model: LevelSource, level: string | undefined
 /** The item named for a view's level: the exact name, else the same name ignoring case, punctuation and leading zeros. */
 export function findLevelByName<T extends { readonly name: string }>(items: readonly T[], level: string): T | undefined {
   const wanted = normalizeLevelName(level);
-  return items.find((l) => l.name === level) ?? items.find((l) => normalizeLevelName(l.name) === wanted);
+  return items.find((l) => l.name === level) ?? (wanted ? items.find((l) => normalizeLevelName(l.name) === wanted) : undefined);
 }
 
 /** A level reference that matched no single level, with the levels it could have meant. */

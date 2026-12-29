@@ -51,7 +51,7 @@ it("prints the treatment marks on A-107 without crowding other plans", () => {
 it("changes one mounted face and the printed schedule, preserving the shell, stock, neighbour and prior packet", () => {
   const before = stock(model);
   const page = sheet(model);
-  expect(page.match(/Assumed/g)).toHaveLength(4);
+  expect(page.match(/Assumed/gi)).toHaveLength(4);
   expect(before.faceArea).toEqual(measure("area", 5.04, "m2"));
   expect(body(model, first)).toMatchObject({ center: [0, 50, 600], size: [600, 50, 1200] });
   const moved = edit({ type: "set_parameters", id: first, scope: "instance", values: { ac_gap: 75 } });
@@ -60,7 +60,7 @@ it("changes one mounted face and the printed schedule, preserving the shell, sto
   expect(stock(moved).cuts).toEqual(before.cuts);
   expect(stock(moved).rows[0]).toMatchObject({ basis: "Not proven / no match", bands: null, mountId: "w-l2-wet" });
   expect(stock(moved).rows.slice(1)).toEqual(before.rows.slice(1));
-  expect(sheet(moved).match(/Assumed/g)).toHaveLength(3);
+  expect(sheet(moved).match(/Assumed/gi)).toHaveLength(3);
   expect(sheet(model)).toBe(page);
   expect(stock(JSON.parse(JSON.stringify(moved)))).toEqual(stock(moved));
   expect(stock(edit({ type: "set_parameters", id: first, scope: "instance", values: { ac_gap: 25 } }, moved))).toEqual(before);
@@ -518,4 +518,21 @@ it("rejects a box edited independently of its declared backing gap, even on a no
   const changed = { ...model, elements };
   expect(stock(changed).rows[1]?.bands).toBeNull();
   expect(roomResponse(changed, study).status).toBe("Not proven");
+});
+
+it("doesn't take a wall with a recess behind the panel as its backing", () => {
+  const panel = model.elements[first];
+  if (panel?.kind !== "part" || panel.host?.kind !== "wall_face") throw new Error(first);
+  const { elementId, stationMm, side } = panel.host;
+  const wall = model.elements[elementId];
+  if (wall?.kind !== "wall") throw new Error(elementId);
+  const at = (face: "left" | "right", up: readonly [number, number]): ModelState => {
+    const cuts = [{ id: "r", kind: "recess", face, fromMm: stationMm - 50, toMm: stationMm + 50, bottomMm: up[0], topMm: up[1], depthMm: 20 }] as const;
+    return { ...model, elements: { ...model.elements, [elementId]: { ...wall, cuts } } };
+  };
+  const [front, behind] = side === 1 ? (["left", "right"] as const) : (["right", "left"] as const);
+  const plain = stock(model);
+  expect(stock(at(front, [panel.offsetMm + 100, panel.offsetMm + 300]))).not.toEqual(plain);
+  expect(stock(at(behind, [panel.offsetMm + 100, panel.offsetMm + 300]))).toEqual(plain);
+  expect(stock(at(front, [0, panel.offsetMm - 50]))).toEqual(plain);
 });

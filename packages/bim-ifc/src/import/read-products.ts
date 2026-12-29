@@ -6,6 +6,7 @@ import { collectSpatialLevels, FACILITY_PART_STEP_TYPES, FACILITY_ROOT_STEP_TYPE
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
 import { SYSTEM_SLOPE_BANDS, readSystemSlopeBands } from "../system-slope-evidence";
+import { SYSTEM_PIPE_PLAN_HEADINGS, readSystemPipePlanHeadings } from "../system-heading-evidence";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, THERMAL_UNIT_TYPE, glassLabel, glassLayerCount, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "../glazing-pset";
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { CONNECTOR_KIND, CONNECTOR_SET, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
@@ -16,6 +17,8 @@ import { GeometryReader, IDENTITY, boundsIn, boundsOf, compose, hostFrame, type 
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
+import { refs, str } from "./step-values";
+import { classificationRefsByObject } from "./classification-refs";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
 import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
@@ -68,6 +71,7 @@ const PLACEMENTS = new Set(["IFCLOCALPLACEMENT", "IFCGRIDPLACEMENT", "IFCLINEARP
 
 /** STEP's upper-case name as the schema spells it; IFC2X3 / IFC4 "standard case" subtypes read as their base entity. */
 export function schemaEntity(upper: string): string {
+  if (upper === "IFCOPENINGSTANDARDCASE") return "IfcOpeningElement";
   const base = upper.replace(/(STANDARDCASE|ELEMENTEDCASE)$/, "");
   const known = ifcEntityName(base);
   if (known) return known;
@@ -75,22 +79,14 @@ export function schemaEntity(upper: string): string {
   return special[base] ?? `Ifc${base.slice(3).charAt(0)}${base.slice(4).toLowerCase()}`;
 }
 
-function str(t: StepToken | undefined): string | null {
-  if (!t) return null;
-  if (t.kind === "string") return t.value;
-  if (t.kind === "typed") return str(t.value);
-  return null;
+/** Recognize a product occurrence by class even when its placement or body is absent. */
+export function isProductClass(written: string): boolean {
+  return written === "IfcSpace" || written === "IfcGrid" || written === "IfcAlignment" ||
+    (!written.endsWith("Type") && isInstantiableEntity(written));
 }
 
 function enumOf(t: StepToken | undefined): string | null {
   return t?.kind === "enum" ? t.value.toUpperCase() : null;
-}
-
-function refs(t: StepToken | undefined): number[] {
-  if (!t) return [];
-  if (t.kind === "ref") return [t.id];
-  if (t.kind === "list") return t.items.flatMap((i) => (i.kind === "ref" ? [i.id] : []));
-  return [];
 }
 
 function globalIdOf(e: ReadEntity): string | null {
@@ -109,7 +105,7 @@ function value(t: StepToken | undefined): ParamValue | null {
   return null;
 }
 
-/** Millimetres per file length unit, from the project's unit assignment (IFC's default: metres). */
+/** Geometry import may assume metres when the file omits its units. A writer must never make that assumption. */
 export function lengthScale(file: StepFile): number {
   const project = [...file.entities.values()].find((e) => e.type === "IFCPROJECT");
   const assignment = project ? file.entities.get(refs(project.args[8])[0] ?? -1) : undefined;
@@ -120,29 +116,32 @@ export function lengthScale(file: StepFile): number {
   return 1000;
 }
 
-/** Millimetres per one of a length unit (SI, or one converted from SI: feet, inches). Null: not a length unit this reads. */
-function lengthUnitScale(file: StepFile, u: ReadEntity | undefined): number | null {
-  if (!u) return null;
-  if (u.type === "IFCSIUNIT" && enumOf(u.args[1]) === "LENGTHUNIT") return siScale(u);
-  if (u.type === "IFCCONVERSIONBASEDUNIT" && enumOf(u.args[1]) === "LENGTHUNIT") {
-    const name = (str(u.args[2]) ?? "").toUpperCase();
-    if (name === "FOOT" || name === "FEET") return 304.8;
-    if (name === "INCH") return 25.4;
-    const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
-    const factor = measure ? value(measure.args[0]) : null;
-    const unit = measure ? file.entities.get(refs(measure.args[1])[0] ?? -1) : undefined;
-    const base = unit?.type === "IFCSIUNIT" ? siScale(unit) : null;
-    if (typeof factor === "number" && base !== null) return factor * base;
-  }
-  return null;
+/** One unambiguous, measured length unit for an edit in the file's own coordinates, or why there is none. */
+export function resolvedLengthScale(file: StepFile): number | string {
+  const projects = [...file.entities.values()].filter(e => e.type === "IFCPROJECT");
+  if (projects.length !== 1) return `it has ${projects.length} projects`;
+  const ref = projects[0]?.args[8];
+  const assignment = ref?.kind === "ref" ? file.entities.get(ref.id) : undefined;
+  const list = assignment?.type === "IFCUNITASSIGNMENT" ? assignment.args[0] : undefined;
+  if (list?.kind !== "list" || list.items.some(t => t.kind !== "ref" || !file.entities.has(t.id))) return "its list of units can't be read";
+  const units = refs(list).map(id => file.entities.get(id)).filter(u => enumOf(u?.args[1]) === "LENGTHUNIT");
+  if (units.length !== 1) return `it has ${units.length === 0 ? "no length unit" : `${units.length} length units`}`;
+  return lengthUnitScale(file, units[0], true) ?? "its length unit doesn't say how long it is";
 }
 
-/** Millimetres per one of an SI length unit, with any of IFC's sixteen prefixes. Null: a prefix IFC doesn't define. */
-function siScale(u: ReadEntity): number | null {
-  const prefix = enumOf(u.args[2]);
-  if (!prefix) return 1000;
-  const scale = SI_PREFIX[prefix];
-  return scale === undefined ? null : scale * 1000;
+/** Millimetres per file length, following conversion factors rather than trusting a display name. */
+function lengthUnitScale(file: StepFile, u: ReadEntity | undefined, requireMeasure = false): number | null {
+  if (!u || enumOf(u.args[1]) !== "LENGTHUNIT") return null;
+  const factor = siFactor(file, u, 0, true);
+  const mm = factor === null ? NaN : factor * 1000;
+  if (Number.isFinite(mm) && mm > 0) return mm;
+  // Older links may have only a conventional name. Preserve that import fallback for viewing, never for writing.
+  if (!requireMeasure && u.type === "IFCCONVERSIONBASEDUNIT") {
+    const name = str(u.args[2])?.toUpperCase();
+    if (name === "FOOT" || name === "FEET") return 304.8;
+    if (name === "INCH") return 25.4;
+  }
+  return null;
 }
 
 /**
@@ -198,11 +197,13 @@ const SI_NAME_POWER: Readonly<Record<string, number>> = { SQUARE_METRE: 2, CUBIC
  * How many SI units one of a file unit is: an SI unit with its prefix, a unit converted from another (a foot, a
  * US gallon, a minute), or one derived from others (cubic feet per minute). Null: not a unit this reads.
  */
-function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0): number | null {
+function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0, lengthOnly = false): number | null {
   if (!u || depth > 4) return null;
+  if (lengthOnly && (enumOf(u.args[1]) !== "LENGTHUNIT" || (u.type !== "IFCSIUNIT" && u.type !== "IFCCONVERSIONBASEDUNIT"))) return null;
   if (u.type === "IFCSIUNIT") {
     const prefix = enumOf(u.args[2]);
     const name = enumOf(u.args[3]) ?? "";
+    if (lengthOnly && (name !== "METRE" || (!prefix && u.args[2]?.kind !== "null"))) return null;
     const scale = prefix ? (SI_PREFIX[prefix] ?? null) : 1;
     if (scale === null) return null;
     // The SI unit of mass is the kilogram, and IFC names the gram.
@@ -211,7 +212,10 @@ function siFactor(file: StepFile, u: ReadEntity | undefined, depth = 0): number 
   if (u.type === "IFCCONVERSIONBASEDUNIT" || u.type === "IFCCONVERSIONBASEDUNITWITHOFFSET") {
     const measure = file.entities.get(refs(u.args[3])[0] ?? -1);
     const factor = measure ? value(measure.args[0]) : null;
-    const base = measure ? siFactor(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1) : null;
+    if (lengthOnly && (u.args[3]?.kind !== "ref" || measure?.type !== "IFCMEASUREWITHUNIT" ||
+      measure.args[1]?.kind !== "ref" || measure.args[0]?.kind !== "typed" ||
+      unitTypeOfMeasure(measure.args[0].type) !== "LENGTHUNIT")) return null;
+    const base = measure ? siFactor(file, file.entities.get(refs(measure.args[1])[0] ?? -1), depth + 1, lengthOnly) : null;
     return typeof factor === "number" && factor > 0 && base !== null ? factor * base : null;
   }
   if (u.type === "IFCDERIVEDUNIT") {
@@ -314,7 +318,7 @@ function unstatedUnit(parameter: ImportValueParameter): string | null {
 const SYSTEM_SET = "MutinyBIM_System";
 
 /** What that set says of a group, or null when it says nothing (a file another tool wrote). */
-function groupStated(set: Readonly<Record<string, ParamValue>> | undefined): ImportGroupStated | null {
+function groupStated(set: Readonly<Record<string, ParamValue>> | undefined, own: ReadonlyMap<string, ParamValue> | null): ImportGroupStated | null {
   const text = (key: string): string | null => {
     const v = set?.[key];
     return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
@@ -322,7 +326,9 @@ function groupStated(set: Readonly<Record<string, ParamValue>> | undefined): Imp
   const systemKind = text("Kind");
   const classId = text("Class");
   const pipeSlopeBands = systemKind ? readSystemSlopeBands(set?.[SYSTEM_SLOPE_BANDS]) : undefined;
-  return systemKind || classId ? { systemKind, classId, ...(pipeSlopeBands ? { pipeSlopeBands } : {}) } : null;
+  // A merged/ambiguous property bag is not evidence for enabling arbitrary headings.
+  const pipePlanHeadings = systemKind && own?.get("Kind") === systemKind ? readSystemPipePlanHeadings(own.get(SYSTEM_PIPE_PLAN_HEADINGS)) : undefined;
+  return systemKind || classId ? { systemKind, classId, ...(pipeSlopeBands ? { pipeSlopeBands } : {}), ...(pipePlanHeadings !== undefined ? { pipePlanHeadings } : {}) } : null;
 }
 
 /** The set the exporter writes on a group that is a served-from link: which member feeds the rest, from which output and positions. */
@@ -418,8 +424,8 @@ function partClassOf(e: ReadEntity, entity: string, type: ReadEntity | undefined
   if (e.args.slice(8, index).some((v) => v.kind !== "null")) return;
   const legacy = schema.startsWith("IFC2X3");
   if (type && (!isIfcGuid(globalIdOf(type)) || !str(type.args[2])?.trim() || (legacy && entity === "IfcBuildingElementPart"))) return;
-  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering and a railing did.
-  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing";
+  // In IFC2X3 most of these classes had no PredefinedType of their own; a covering, a railing and a slab did.
+  const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing" && entity !== "IfcSlab";
   if (e.args.length !== index + (omitted ? 0 : 1)) return;
   const slot = e.args[index];
   if (!omitted && slot?.kind !== "null" && slot?.kind !== "enum") return;
@@ -491,7 +497,10 @@ function statedElevation(storey: ReadEntity, scale: number): number | null {
 }
 
 export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource {
-  const file = readStep(text);
+  return readIfcStepSource(readStep(text), opts);
+}
+
+export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportSource {
   const boxSchema = file.schemas.length === 1 ? file.schemas[0]?.toUpperCase() : undefined;
   const legacy = file.schemas.some((name) => name.toUpperCase().startsWith("IFC2X3"));
   const scale = lengthScale(file);
@@ -643,10 +652,16 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   };
   const container = new Map<number, number>();
   const containedContainerIds = new Set<number>();
+  /** Object evidence only: each product's explicit containments, so one stated twice (or once in a malformed list) stays unread. */
+  const containments = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
   for (const r of all("IFCRELCONTAINEDINSPATIALSTRUCTURE")) {
     const target = refs(r.args[5])[0] ?? -1;
     if (target >= 0) containedContainerIds.add(target);
-    for (const child of refs(r.args[4])) container.set(child, target);
+    const exact = containments && r.args[5]?.kind === "ref" && r.args[4]?.kind === "list" && r.args[4].items.every((item) => item.kind === "ref");
+    for (const child of refs(r.args[4])) {
+      container.set(child, target);
+      containments?.set(child, exact && !containments.has(child) ? target : null);
+    }
   }
   const { storeys, spatialLevelIds: storeyIds } = collectSpatialLevels(file, all, world, containedContainerIds, (storey) => {
     // Compare the file's own placement before the host transform. An unresolved frame cannot establish an offset.
@@ -661,6 +676,21 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   // for a facility component and a structural member in a building storey.
   const facilityKinds = new Set<string>([...FACILITY_ROOT_STEP_TYPES, ...FACILITY_PART_STEP_TYPES]);
   const facilityLevels = new Set(storeys.filter((s) => s.facilityKind && facilityKinds.has(s.facilityKind)).map((s) => s.sourceId));
+  /** Object evidence only: a storey GlobalId that names exactly one storey in the file. */
+  const storeyGuids = new Map<string, number>();
+  // The level planner deduplicates GlobalIds and also admits sites and facilities as levels.
+  // Neither a duplicate nor a fallback level proves the source building storey.
+  if (containments) for (const s of all("IFCBUILDINGSTOREY")) {
+    const id = globalIdOf(s);
+    if (id) storeyGuids.set(id, (storeyGuids.get(id) ?? 0) + 1);
+  }
+  /** The storey of one explicit containment of this very product, never one reached through a parent or a space. */
+  const verifiedStoreyOf = (id: number): string | undefined => {
+    const target = containments?.get(id);
+    if (target == null || file.entities.get(target)?.type !== "IFCBUILDINGSTOREY") return undefined;
+    const value = gid(target);
+    return isIfcGuid(value) && storeyGuids.get(value) === 1 ? value : undefined;
+  };
   const storeyOf = (id: number): string | null => {
     let at = container.get(id) ?? parent.get(id);
     for (let i = 0; i < 10 && at !== undefined; i++) {
@@ -772,8 +802,25 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const systemGroups = new Set<string>();
   /** What the file assigns to each group, by GlobalId, each once, in the file's order (a set, so a group of every product in the file is still read in one pass). */
   const membersOf = new Map<number, Set<string>>();
+  /** Object evidence only: each product's direct distribution-system assignment; a second one, or an unresolved group, makes it unread. */
+  const systemAssignments = opts.collectObjectEvidence ? new Map<number, string | null>() : undefined;
+  const systemGuids = new Map<string, number>();
+  if (systemAssignments) for (const type of SYSTEM_GROUPS) for (const g of all(type)) {
+    const id = globalIdOf(g);
+    if (id) systemGuids.set(id, (systemGuids.get(id) ?? 0) + 1);
+  }
   for (const r of all("IFCRELASSIGNSTOGROUP")) {
     const g = refs(r.args[6])[0];
+    if (systemAssignments) {
+      const target = g === undefined ? undefined : file.entities.get(g);
+      // A plain group (a Revit model group) is not a system. A dangling target might have been one.
+      if (!target || SYSTEM_GROUPS.has(target.type)) {
+        const guid = target ? globalIdOf(target) : null;
+        const exact = r.args[6]?.kind === "ref" && r.args[4]?.kind === "list" && r.args[4].items.every((item) => item.kind === "ref")
+          && isIfcGuid(guid) && systemGuids.get(guid) === 1 ? guid : null;
+        for (const o of refs(r.args[4])) systemAssignments.set(o, systemAssignments.has(o) ? null : exact);
+      }
+    }
     if (g === undefined) continue;
     const id = gid(g);
     if (!id) continue;
@@ -787,6 +834,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       if (member) members.add(member);
     }
   }
+  /** Classification codes the file ties to each occurrence and type object (#2145). */
+  const codesOf = classificationRefsByObject(file, all("IFCRELASSOCIATESCLASSIFICATION"));
   const materialOf = new Map<number, string>();
   const conflictingMaterials = new Set<number>();
   /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
@@ -1408,6 +1457,24 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return sets;
   };
 
+  /** One explicit occurrence set with unique property names. Never take native identity from a type or conflicting set. */
+  const nativeSet = (id: number, name: string): ReadonlyMap<string, ParamValue> | null => {
+    const sets = (psetsOf.get(id) ?? []).flatMap((setId) => {
+      const set = file.entities.get(setId);
+      return set?.type === "IFCPROPERTYSET" && str(set.args[2]) === name ? [set] : [];
+    });
+    const set = sets.length === 1 ? sets[0] : undefined;
+    if (!set) return null;
+    const out = new Map<string, ParamValue>();
+    for (const ref of refs(set.args[4])) {
+      const prop = file.entities.get(ref);
+      const key = prop ? str(prop.args[0]) : null;
+      const raw = prop?.type === "IFCPROPERTYSINGLEVALUE" && prop.args[3]?.kind === "null" ? value(prop.args[2]) : null;
+      if (key === null || raw === null || out.has(key)) return null;
+      out.set(key, raw);
+    }
+    return out;
+  };
   const groups: ImportGroup[] = [...groupIds].flatMap((id) => {
     const g = file.entities.get(id);
     const sourceId = g ? globalIdOf(g) : null;
@@ -1415,7 +1482,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const sets = properties(id, undefined);
     const measured = quantities(id);
     const link = groupLink(sets[LINK_SET]);
-    const stated = groupStated(sets[SYSTEM_SET]);
+    const stated = groupStated(sets[SYSTEM_SET], g.type === "IFCDISTRIBUTIONSYSTEM" && !link ? nativeSet(id, SYSTEM_SET) : null);
     return [
       {
         sourceId,
@@ -1443,24 +1510,6 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       const name = set?.type === "IFCPROPERTYSET" ? (str(set.args[2]) ?? "") : null;
       return set && name !== null && (named ? named.has(name) : name.startsWith(PORT_SETS)) ? [set] : [];
     });
-  /** One explicit occurrence set with unique property names. Never take native identity from a type or conflicting set. */
-  const nativeSet = (id: number, name: string): ReadonlyMap<string, ParamValue> | null => {
-    const sets = (psetsOf.get(id) ?? []).flatMap((setId) => {
-      const set = file.entities.get(setId);
-      return set?.type === "IFCPROPERTYSET" && str(set.args[2]) === name ? [set] : [];
-    });
-    const set = sets.length === 1 ? sets[0] : undefined;
-    if (!set) return null;
-    const out = new Map<string, ParamValue>();
-    for (const ref of refs(set.args[4])) {
-      const prop = file.entities.get(ref);
-      const key = prop ? str(prop.args[0]) : null;
-      const raw = prop?.type === "IFCPROPERTYSINGLEVALUE" && prop.args[3]?.kind === "null" ? value(prop.args[2]) : null;
-      if (key === null || raw === null || out.has(key)) return null;
-      out.set(key, raw);
-    }
-    return out;
-  };
   /** What a port's standard property sets say it connects to, when they all say the same. Null: none says, or they disagree. */
   const portSetConnects = (pid: number): string | null => {
     const said = new Set(portSets(pid).flatMap((set) => PORT_SET_CONNECTS.find(([end]) => (str(set.args[2]) ?? "").endsWith(end))?.[1] ?? []));
@@ -1669,7 +1718,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const placed = placement !== undefined && PLACEMENTS.has(placement.type);
     const written = schemaEntity(e.type);
     // Without a placement, distinguish product occurrences from types, relationships and properties.
-    if (!placed && written !== "IfcSpace" && written !== "IfcGrid" && written !== "IfcAlignment" && (written.endsWith("Type") || !isInstantiableEntity(written))) continue;
+    if (!placed && !isProductClass(written)) continue;
     if (checkedIds && isIfcGuid(sourceId)) {
       if (checkedIds.has(sourceId)) duplicateSourceIds?.add(sourceId);
       else checkedIds.add(sourceId);
@@ -1680,6 +1729,11 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // An IFC2X3 general entity whose type says what it is (an IfcFlowSegment typed IfcPipeSegmentType) reads as that entity.
     const specific = specificEntityOf(written, type?.type);
     const entity = specific ?? written;
+    // A type and the base class select the conversion. The receipt must describe
+    // the actual occurrence, including legacy cases outside the current schema.
+    const receiptEntity = !opts.collectObjectEvidence ? entity
+      : e.type.endsWith("STANDARDCASE") ? `${written}StandardCase`
+      : e.type.endsWith("ELEMENTEDCASE") ? `${written}ElementedCase` : written;
     const predefinedIndex = spatial ? 9 : ownIndex(written, "PredefinedType");
     // What a product is may be said once, on its type: its own PredefinedType wins, and the type's fills in when it is unset.
     const own = predefinedIndex !== null ? enumOf(e.args[predefinedIndex]) : null;
@@ -1705,7 +1759,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         const detail = placementRef?.kind !== "ref" ? "it has no placement reference in the file"
           : placement ? `#${placementRef.id} is not a placement`
           : `its placement refers to #${placementRef.id}, which is missing from the file`;
-        recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: detail });
+        recordImportObjectEvidence(unreadableObjects, { sourceId, entity: receiptEntity, name }, { outcome: "unreadable", reason: detail });
       }
       continue;
     }
@@ -1765,7 +1819,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
       opts.onUnreadable?.(e.id, entity, noShape);
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
-      if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
+      if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity: receiptEntity, name }, { outcome: "unreadable", reason: noShape });
       continue;
     }
     const widthIndex = ownIndex(entity, "OverallWidth");
@@ -1788,10 +1842,15 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
       && local;
     const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
+    const measuredSlabBody = measuresOpeningPositions && (entity === "IfcSlab" || general.includes("IfcSlab")) && local && geo.readsPrismaticBody(e.args[6]);
+    const verifiedStoreyId = verifiedStoreyOf(e.id);
+    const verifiedSystemId = systemAssignments?.get(e.id) ?? undefined;
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const keptSets = keptSetsOf(type, psetsOf.get(e.id) ?? []);
+    const ownCodes = codesOf.get(e.id) ?? [];
+    const typeCodes = type ? (codesOf.get(type.id) ?? []) : [];
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const measuredProperties = opening?.measured ?? {};
@@ -1955,6 +2014,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     products.push({
       sourceId,
       entity,
+      ...(receiptEntity !== entity ? { writtenEntity: receiptEntity } : {}),
       ...(general.length > 0 ? { generalEntities: general } : {}),
       ...(partExportClass ? { partExportClass } : {}),
       // A whole made of other elements isn't boxed when no class takes it: its parts come in on their own. Nor is a part its whole already draws.
@@ -1976,6 +2036,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
+      ...(measuredSlabBody ? { measuredSlabBody: true } : {}),
+      ...(verifiedStoreyId ? { verifiedStoreyId } : {}),
+      ...(verifiedSystemId ? { verifiedSystemId } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
@@ -2015,6 +2078,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         { statedPart: { classId: partClass, category, connectorCount } } : {}),
       properties: sets,
       ...(keptSets.length > 0 ? { keptSets } : {}),
+      ...(ownCodes.length > 0 || typeCodes.length > 0 ? { classifications: { own: ownCodes, type: typeCodes } } : {}),
       ...(enumAttributes ? { enumAttributes } : {}),
       ...(sets[PLACEMENT_SET]?.OpensToward === "+Y" ? { opensTowardY: true } : {}),
       ...(entity === "IfcDoor" ? { turnedEnumAttributes: enumAttributes?.OperationType

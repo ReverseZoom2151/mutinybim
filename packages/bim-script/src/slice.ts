@@ -1,3 +1,4 @@
+import { organizationLocksForWrite, organizationOf } from "@permitzip/bim-kernel";
 import { isUntouchedModelFoundationType } from "@permitzip/bim-pack-structural";
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { scriptAddOnsSchema } from "./script-add-ons";
@@ -25,7 +26,10 @@ import {
   hasKeptSets,
   hostedOpenings,
   sharedKeptSetIds,
+  floorPlanRemoved,
   isLiveElement,
+  modelLevels,
+  parseContentDigest,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
   MAX_PROTOCOL_FEATURES,
@@ -105,6 +109,8 @@ export type SliceCompareToBase = CompareToBaseReview;
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 export interface SliceBranchInfo {
+  /** Started by the viewer or their assistant. Absent when the host cannot say. */
+  readonly mine?: boolean;
   readonly id: string;
   readonly name: string;
   readonly state: string;
@@ -153,6 +159,8 @@ export interface ModelSlice {
   /** The person's selection when the run started (`reads.ids: "selection"`). */
   readonly selection: readonly string[];
   readonly elements: Readonly<Record<string, BimElement>>;
+  /** Lock status of disclosed records only. Never copy a private group or its name. */
+  readonly scheduleLockedIds?: readonly string[];
   /** Connections with both ends in the slice. */
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
@@ -191,6 +199,14 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /** Levels whose floor plan (`documents.floorPlans`, or the import's) someone deleted. Deleted records don't travel, so a whole read names them. */
+  readonly removedFloorPlans?: readonly string[];
+  /** The host exporter's project for generated product identities. Absent for a standalone run. */
+  readonly exportProjectId?: string;
+  /** The runner cannot fit the model's complete solid geometry in its input. */
+  readonly exportMeshLimit?: true;
+  /** Digests already in the model whose surface files the host has but the isolated runner cannot receive. */
+  readonly exportUnavailableSurfaces?: readonly string[];
   /** The host loaded one level or zone of the model, so what lies outside it is missing whatever the reads name. */
   readonly areaOnly?: true;
   /** Stair reads include registered slab cutters. Record confirmed absences and implicit story coverage. */
@@ -403,6 +419,7 @@ export function modelAddOns(model: ModelState): ScriptAddOn[] {
 }
 
 const sliceBranchInfoSchema = z.object({
+  mine: z.boolean().optional(),
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
   state: z.string().min(1).max(40),
@@ -554,7 +571,12 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  removedFloorPlans: z.array(z.string().min(1).max(200)).optional(),
+  exportProjectId: z.string().min(1).optional(),
+  exportMeshLimit: z.literal(true).optional(),
+  exportUnavailableSurfaces: z.array(z.string().refine((digest) => !!parseContentDigest(digest))).optional(),
   areaOnly: z.literal(true).optional(),
+  scheduleLockedIds: z.array(z.string()).optional(),
   arrivalReads: z.object({ missingSlabs: z.array(z.string()), stories: z.boolean() }).optional(),
   includePrivateNotes: z.boolean().optional(),
   audienceWithheld: z.object({
@@ -669,14 +691,15 @@ function modelCalcs(model: ModelState, reads: ScriptReads): CalcInfo[] {
  * kind the calc declares.
  */
 /**
- * Whether this slice holds every element of `kind` in the model, so a missing one is really absent: the whole model
+ * Whether this slice holds every element (of `kind`, if supplied) in the model, so a missing one is really absent: the whole model
  * was sent, the script reads everything, or its `reads.kinds` (or `reads.levels`, for levels) names the kind. An
  * element pulled in by id alone doesn't make its kind whole. What a pack read gets as its scope.
  */
-export function sliceHoldsAll(slice: Pick<ModelSlice, "complete" | "areaOnly" | "reads">, kind: string): boolean {
+export function sliceHoldsAll(slice: Pick<ModelSlice, "complete" | "areaOnly" | "reads">, kind?: string): boolean {
   // Even an all-records request can only return the host's loaded area.
   if (slice.areaOnly) return false;
   if (slice.complete || slice.reads.all) return true;
+  if (kind === undefined) return false;
   if (kind === "level" && slice.reads.levels) return true;
   return slice.reads.kinds?.includes(kind) ?? false;
 }
@@ -1118,13 +1141,23 @@ function sliceNow(
     }
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
+  const removedFloorPlans = whole ? modelLevels(model).filter((level) => floorPlanRemoved(model, level)).map((level) => level.id) : [];
   const partLibrary: Record<string, PartTypeDefinition> = {};
   for (const [typeId, definition] of Object.entries(library)) {
     if (model.elements[typeId] || !reads.partTypes?.some((p) => globMatch(p, typeId))) continue;
     if (Object.keys(partLibrary).length >= MAX_SLICE_LIBRARY_PARTS) break;
     partLibrary[typeId] = definition;
   }
+  // Partial reads may lack the organization records that hold the rows.
+  let scheduleLockedIds: string[] = [];
+  if (!whole && (reads.kinds?.includes("view") || ids.size > 0)) {
+    const org = organizationOf(model);
+    if (org.lockedElementIds.size || org.lockedCategories.size || org.groups.some((g) => g.entry.locked)) {
+      scheduleLockedIds = organizationLocksForWrite(model.elements, Object.values(elements).map((el) => el.id)).map((lock) => lock.elementId);
+    }
+  }
   return {
+    ...(scheduleLockedIds.length ? { scheduleLockedIds } : {}),
     format: SLICE_FORMAT,
     version: 1,
     modelId: model.modelId,
@@ -1143,6 +1176,7 @@ function sliceNow(
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
+    ...(removedFloorPlans.length > 0 ? { removedFloorPlans } : {}),
     ...(options.areaOnly ? { areaOnly: true as const } : {}),
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),
