@@ -5,7 +5,7 @@
 // is checked against the allowed hosts before it starts; new windows are closed; downloads and dialogs are refused.
 // It never attaches to a running browser or a signed-in profile: there is no option for either.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import { z } from "zod";
 import { CaptureRegistry, type CaptureFrame, type CaptureId } from "../capture";
 import { absent, known, unknown, type Evidence, type StopReason } from "../evidence";
 import { checkNavigation, checkPageUrl, devToolsSocketFromFile, launchArgs, onDownload, onNewTarget, RUNNER_METHODS } from "../guards";
+import { spawnHelper } from "../helper";
 import { refuse, RefusedError, type Refusal } from "../refusal";
 import { sha384 } from "../trace";
 import { READY_SCRIPT, SETTLE_SCRIPT, SNAPSHOT_SCRIPT } from "../qc/page-scripts";
@@ -154,7 +155,17 @@ export class BrowserDriver {
       rmSync(profileDir, { recursive: true, force: true });
       throw new RefusedError(args);
     }
-    const child = spawn(options.executable, args.args, { stdio: "ignore", windowsHide: true });
+    // Started through the one helper path (#3510): an allow-listed environment with no keys, no shell, telemetry off.
+    let child: ChildProcess;
+    let passed: readonly string[];
+    try {
+      const started = await spawnHelper({ name: "browser", version: "system", executable: options.executable, binary: { kind: "system-browser" }, args: args.args, cwd: profileDir });
+      child = started.child;
+      passed = started.trace.passed;
+    } catch (error) {
+      await removeProfile(profileDir);
+      throw error;
+    }
     let client: CdpClient | null = null;
     try {
       const portFile = await waitForFile(path.join(profileDir, "DevToolsActivePort"), Date.now() + timeout);
@@ -163,6 +174,7 @@ export class BrowserDriver {
       if (!socket.ok) throw new RefusedError(socket);
       client = await CdpClient.connect(socket.url, RUNNER_METHODS, timeout);
       const { product } = await client.call(versionReply, "Browser.getVersion");
+      options.onEvent({ kind: "note", note: `started the system browser ${product} with only these variables: ${passed.join(", ")}` });
       await client.send("Browser.setDownloadBehavior", { behavior: "deny", eventsEnabled: true });
       const { targetId } = await client.call(createTargetReply, "Target.createTarget", { url: "about:blank" });
       const { sessionId } = await client.call(attachReply, "Target.attachToTarget", { targetId, flatten: true });

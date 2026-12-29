@@ -16,6 +16,7 @@ export { CaptureRegistry, type CaptureFrame, type CaptureId } from "./capture";
 export { redactTraceRecord, redactUrl, scrubSecrets } from "./redact";
 export { createPrivateFolder, sddlIsPrivate } from "./private-folder";
 export { DEFAULT_BUDGET, readBlob, readTrace, sha384, TRACE_FILE, TRACE_VERSION, TraceWriter, traceLine, type TraceBudget, type TraceLine } from "./trace";
+export { buildHelperEnv, checkHandshake, checkHelperDigest, HELPER_ENV_ALLOW, HELPER_ENV_REQUIRED, prepareHelper, spawnHelper, TELEMETRY_OFF, type HelperBinary, type HelperHandshake, type HelperSpec, type HelperTrace, type StartedHelper } from "./helper";
 export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/browser";
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";

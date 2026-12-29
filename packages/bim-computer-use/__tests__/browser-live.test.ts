@@ -59,6 +59,10 @@ live("live browser (fresh profile, loopback only)", () => {
     if (browser.state !== "known") throw new Error("unreachable");
     const driver = await BrowserDriver.launch({ executable: browser.value, allowedHosts: [host], onEvent: (event) => events.push(event) });
     try {
+      // Started through the one helper path (#3510): the trace note names the variables passed, and no key is among them.
+      const started = events.find((event) => event.note?.startsWith("started the system browser"));
+      expect(started?.note).toMatch(/DO_NOT_TRACK/);
+      expect(started?.note).not.toMatch(/API_KEY|TOKEN|USERPROFILE|HOME/);
       await driver.setViewport(800, 600);
       await driver.navigate(`${base}/`);
       const pageHost = await driver.pageHost();

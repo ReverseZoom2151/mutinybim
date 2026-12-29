@@ -61,6 +61,13 @@ executable if it is not in the usual place.
   data in `src/guards.ts`; a test fails if it ever holds a flag that turns the
   sandbox off or trusts a bad certificate. There is no option to use an existing
   or signed-in profile.
+- **One way to start a helper (#3510).** `spawnHelper` in `src/helper.ts` starts
+  the browser and every later helper. The child gets only an allow-list of
+  system variables plus `DO_NOT_TRACK=1`, so no key or token in our environment
+  reaches it. If that environment cannot be built, nothing starts. A pinned
+  helper runs only if its file matches its sha384 digest. Arguments are fixed,
+  with no shell. A helper on stdin and stdout must report the expected protocol
+  version and rule list first. The trace records variable names, never values.
 - **One page.** Every document request (typed, link, redirect, frame) is checked
   before it starts. New windows are closed, downloads are denied and dialogs are
   dismissed. Each is a refusal in the trace (#3508).
