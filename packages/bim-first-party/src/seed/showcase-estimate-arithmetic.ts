@@ -175,13 +175,13 @@ export function showcaseEstimateArithmeticSheet(): Command[] {
             const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
             return `${line.category} / ${line.line} | ${line.status.replace(/_/g, " ")} | ${rows.join(", ") || "none"} | ${findingsOn(rows)}`;
           }),
-          `Result: budget arithmetic ${arithmeticOf(reconciled.reportChecks.budget)}; estimate arithmetic ${arithmeticOf(reconciled.reportChecks.estimate)}.`,
           `Section: Change order ${changeOrder.reconciled.estimate.id} rev ${changeOrder.reconciled.estimate.revision}, checked against the owner's own pricing of the same lines (priceDelta, fromPricedDelta)`,
           "Line | Standing | Quote rows | Findings on those rows",
           ...changeOrder.reconciled.lines.map((line) => {
             const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
             return `${line.category} / ${line.line} | ${line.status.replace(/_/g, " ")} | ${rows.join(", ") || "none"} | ${quoteFindingsOn(rows)}`;
           }),
+          `Result: budget arithmetic ${arithmeticOf(reconciled.reportChecks.budget)}; estimate arithmetic ${arithmeticOf(reconciled.reportChecks.estimate)}.`,
           `Result: owner pricing ${arithmeticOf(changeOrder.reconciled.reportChecks.budget)}, its credit a marked deduction; quote ${arithmeticOf(changeOrder.reconciled.reportChecks.estimate)}. Not priced by the owner's book: ${changeOrder.owner.notPriced.map((l) => `${l.label} (${l.reason.replace(/_/g, " ")})`).join("; ") || "none"}.`,
         ].join("\n"),
       },

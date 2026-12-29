@@ -2990,6 +2990,8 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-906") {
         // A note and one table: a synthetic estimate's arithmetic findings by source row, no amounts.
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g906-estimate-arithmetic")).toBe(true);
+        // The quote belongs in table cells. A result before its section makes the entire row a footnote.
+        expect(scene.primitives.some(p => p.kind === "text" && drawingCaps(p.text) === "QUOTE!A7:F7")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-935") {
         // A note and one table: the quantity change between two issues, quantities only.
