@@ -183,6 +183,11 @@ describe("checkReport on a reconciliation (#2302)", () => {
   });
 
   it("refuses an unclear option, and says which report a check refused", () => {
+    // JavaScript callers can omit the options object entirely.
+    for (const options of [undefined, null]) {
+      expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), options as unknown as Parameters<typeof reconcileCheckedCostReports>[2]))
+        .toThrow(/explicit non-negative tolerance/);
+    }
     const bad = { roundingTolerance: tolerance, checkReport: "yes" } as unknown as Parameters<typeof reconcileCheckedCostReports>[2];
     expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), bad)).toThrow(/Give checkReport as true/);
     expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance, checkReport: {

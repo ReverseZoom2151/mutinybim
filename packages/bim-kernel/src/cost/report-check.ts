@@ -220,7 +220,7 @@ export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: 
 export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation;
 export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation {
   // A misspelled opt-in would otherwise make an unchecked result look intentional.
-  for (const key of Object.keys(options)) {
+  for (const key of Object.keys(options ?? {})) {
     if (key !== "roundingTolerance" && key !== "checkReport") {
       throw new Error(`Unknown cost.reconcile option "${key}". Use roundingTolerance and, for arithmetic checks, checkReport.`);
     }
