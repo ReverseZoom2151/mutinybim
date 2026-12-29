@@ -12,6 +12,7 @@ export {
   isLoopbackHostname, LAUNCH_FLAGS, launchArgs, normalizeAllowedHost, onCertificateError, onDownload, onNewTarget, RUNNER_METHODS,
 } from "./guards";
 export { ACTIONS, checkAction, createPolicy, DEFAULT_LIMITS, READ_ONLY_ACTIONS, type ActionName, type Mode, type Policy, type PolicyLimits } from "./policy";
+export { HeldInputLedger, MOUSE_BUTTONS, RELEASE_REASONS, type DispatchKind, type HeldInput, type MouseButton, type ReleasePlan, type ReleaseReason } from "./held-input";
 export { CaptureRegistry, type CaptureFrame, type CaptureId } from "./capture";
 export { redactTraceRecord, redactUrl, scrubSecrets } from "./redact";
 export { createPrivateFolder, sddlIsPrivate } from "./private-folder";
