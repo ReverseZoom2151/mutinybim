@@ -1166,6 +1166,27 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "drawing_underlay")).toHaveLength(2);
   }, 120_000);
 
+  it("cad-survey-regrade holds the upstream end and grades the sewer onto survey revision B", async () => {
+    const result = await run("cad-survey-regrade");
+    const report = result.report?.find((r) => r.label === "Sewer re-graded to survey revision B")?.value as {
+      pipe: string; hold: string | null; graded: string[]; surveyInvertsMm: number[];
+      shiftFromSurveyBeforeMm: [number, number]; shiftFromSurveyAfterMm: [number, number]; savedSlope: number; gradedSlope: number;
+    } | undefined;
+    if (!report) throw new Error("Expected the re-grade report");
+    expect(report.hold).toBe("start");
+    expect(report.graded).toEqual([report.pipe]);
+    // Before: the survey sits 40 mm below the pipe downstream. After the apply: on it at both ends.
+    // The survey reports whole millimetres; the laid pipe's inverts fall on half ones.
+    expect(Math.abs(report.shiftFromSurveyBeforeMm[0])).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(report.shiftFromSurveyBeforeMm[1] + 40)).toBeLessThanOrEqual(0.5);
+    for (const v of report.shiftFromSurveyAfterMm) expect(Math.abs(v)).toBeLessThanOrEqual(0.5);
+    expect(report.gradedSlope).toBeLessThan(report.savedSlope);
+    // Plan position is kept: the pipe's ends are where they were laid.
+    const pipe = result.model.elements[report.pipe];
+    if (pipe?.kind !== "run_segment") throw new Error("pipe missing");
+    expect([pipe.start.x, pipe.start.y, pipe.end.x, pipe.end.y]).toEqual([1000, 1000, 11_000, 1000]);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
