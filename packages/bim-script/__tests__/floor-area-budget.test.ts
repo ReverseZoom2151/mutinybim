@@ -131,6 +131,9 @@ it.each([
   [{ targets: [{ roomId: "office", area: { kind: "area", value: "40" } }] }, "must be an area"],
   [{ targets: [{ roomId: "office", area: { kind: "area", value: true } }] }, "must be an area"],
   [{ targets: [{ roomId: "office", area: { kind: "area", value: Infinity } }] }, "must be an area"],
+  [{ targets: [{ roomId: "office", area: { ...m2(40), unit: "ft2" } }] }, "must be an area"],
+  [{ targets: [], reserve: { ...m2(4), units: "ft2" } }, "reserve must be an area"],
+  [{ targets: [{ roomId: "office", area: m2(1e302) }], reserve: m2(1e302) }, "total area"],
   [null, "Give the budget"],
 ])("stops the script on a malformed budget %p", async (budget, message) => {
   await expect(run(model, ["office"], { budget: budget as never })).rejects.toThrow(message);
@@ -145,4 +148,16 @@ it("the kernel read takes the budget directly and refuses a malformed one rather
   // A null reserve once read as zero and reported "within".
   expect(floorRoomCoverage(model.elements, "floor", ["office"], levels, "plan", undefined, { targets: [{ roomId: "office", area: m2(48) }], reserve: { kind: "area", value: null } } as never))
     .toMatchObject({ status: "not_checked", reason: expect.stringContaining("reserve must be an area") });
+});
+
+it("refuses a non-finite total from individually finite targets or a reserve", () => {
+  const levels = Object.values(model.elements).filter((el): el is Level => el.kind === "level");
+  const office = { roomId: "office", area: m2(1e302) };
+  const store = { roomId: "store", area: m2(1e302) };
+  for (const budget of [{ targets: [office, store] }, { targets: [office], reserve: store.area }]) {
+    expect(floorRoomCoverage(model.elements, "floor", ["office", "store"], levels, "plan", undefined, budget))
+      .toMatchObject({ status: "not_checked", reason: expect.stringContaining("total area") });
+  }
+  expect(floorRoomCoverage(model.elements, "floor", ["office"], levels, "plan", undefined, { targets: [office] }))
+    .toMatchObject({ status: "checked", budget: { status: "over_allocated" } });
 });

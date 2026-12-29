@@ -42,20 +42,18 @@ export interface FloorAreaBudget {
   readonly reasons: readonly string[];
 }
 
-/** An area measure from a script or stored JSON. The value must be a real number: arithmetic would read null as 0 and "40" as 40. */
-const areaMeasureSchema: z.ZodType<Measure> = z.looseObject({ kind: z.literal("area"), value: z.number().nonnegative() });
+/** Measures already hold SI values. An extra unit would be ignored and could turn square feet into square metres. */
+const areaMeasureSchema = z.looseObject({
+  kind: z.literal("area"), value: z.number().nonnegative(),
+  unit: z.undefined().optional(), units: z.undefined().optional(),
+});
 
-const isArea = (m: unknown): m is Measure => {
-  const parsed = areaMeasureSchema.safeParse(m);
-  if (!parsed.success) return false;
-  try {
-    // Still converted, so a stray unit field is refused as it is everywhere else.
-    const mm2 = measureIn(parsed.data, "mm2");
-    return Number.isFinite(mm2) && mm2 >= 0;
-  } catch {
-    return false;
-  }
-};
+function areaMm2(input: unknown): number | undefined {
+  const parsed = areaMeasureSchema.safeParse(input);
+  if (!parsed.success) return undefined;
+  const mm2 = measureIn(parsed.data, "mm2");
+  return Number.isFinite(mm2) ? mm2 : undefined;
+}
 
 /** Why a budget cannot be read, or undefined. The budget can come from a script, so its shape is checked here. */
 export function floorAreaBudgetProblem(input: unknown): string | undefined {
@@ -65,14 +63,19 @@ export function floorAreaBudgetProblem(input: unknown): string | undefined {
   if (!Array.isArray(targets)) return "Give the budget's targets as a list of { roomId, area }.";
   if (targets.length > MAX_TARGETS) return `Give no more than ${MAX_TARGETS} targets.`;
   const seen = new Set<string>();
+  let totalMm2 = 0;
   for (const target of targets) {
     const roomId: unknown = typeof target === "object" && target !== null ? Reflect.get(target, "roomId") : undefined;
     if (typeof roomId !== "string" || roomId === "") return "Each target needs the roomId of a room or space.";
     if (seen.has(roomId)) return `${roomId} has two targets. Give one.`;
     seen.add(roomId);
-    if (!isArea(Reflect.get(target, "area"))) return `The target for ${roomId} must be an area of zero or more.`;
+    const mm2 = areaMm2(Reflect.get(target, "area"));
+    if (mm2 === undefined) return `The target for ${roomId} must be an area of zero or more.`;
+    totalMm2 += mm2;
   }
-  if (reserve !== undefined && !isArea(reserve)) return "The reserve must be an area of zero or more.";
+  const reserveMm2 = reserve === undefined ? 0 : areaMm2(reserve);
+  if (reserveMm2 === undefined) return "The reserve must be an area of zero or more.";
+  if (!Number.isFinite(totalMm2 + reserveMm2)) return "The total area of the targets and reserve is too large. Check the values and units.";
   return undefined;
 }
 
