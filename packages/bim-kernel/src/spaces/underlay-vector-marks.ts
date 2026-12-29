@@ -66,7 +66,7 @@ function stored(v: number): bigint | null {
   const scaled = v * UNITS_PER_POINT;
   const whole = Math.round(scaled);
   // The intake rounds to 0.001 pt; anything finer was not written by it, so it is refused, not snapped.
-  if (!Number.isFinite(v) || !Number.isSafeInteger(whole) || Math.abs(scaled - whole) > 1e-6) return null;
+  if (!Number.isFinite(v) || !Number.isSafeInteger(whole) || whole / UNITS_PER_POINT !== v) return null;
   return BigInt(whole);
 }
 
@@ -79,7 +79,7 @@ function readChain(vectors: UnderlayVectorData, picked: readonly number[], name:
   const ends: [Point, Point][] = [];
   let layer: number | undefined;
   for (const i of picked) {
-    const seg = Number.isInteger(i) && i >= 0 ? vectors.segments[i] : undefined;
+    const seg = typeof i === "number" && Number.isInteger(i) && i >= 0 ? vectors.segments[i] : undefined;
     if (!seg) return { ok: false, reason: `Segment ${String(i)} is not on this page. It has segments 0 to ${vectors.segments.length - 1}.` };
     if (layer !== undefined && seg[4] !== layer) return { ok: false, reason: `The ${name}'s segments are on more than one layer.` };
     layer = seg[4];
@@ -191,7 +191,6 @@ function fitsOf(exemplar: Chain, candidate: Chain): Fit[] {
   return fits;
 }
 
-const round = (n: number) => Math.round(n * 1000) / 1000;
 const rank = (f: VectorMarkFit) => f.transforms.reduce((n, t) => n * 4 + TRANSFORM_ORDER.indexOf(t) + 1, f.transforms.length);
 
 function mirrorWords(axis: VectorMarkFit["mirrorAxisDeg"]): string {
@@ -200,7 +199,7 @@ function mirrorWords(axis: VectorMarkFit["mirrorAxisDeg"]): string {
 
 function describe(fit: VectorMarkFit): string {
   const parts = fit.transforms.map((t) =>
-    t === "quarter_turn" ? `turned ${fit.turnDeg}°` : t === "mirror" ? mirrorWords(fit.mirrorAxisDeg) : `scaled ${round(fit.scale)}×`);
+    t === "quarter_turn" ? `turned ${fit.turnDeg}°` : t === "mirror" ? mirrorWords(fit.mirrorAxisDeg) : `scaled ${fit.scale}×`);
   return parts.length ? parts.join(", ") : "the same outline, moved";
 }
 
@@ -220,7 +219,7 @@ export function reviewUnderlayVectorMarks(model: Pick<ModelState, "elements">, s
 export function reviewVectorMarks(vectors: UnderlayVectorData, spec: Omit<VectorMarkReviewSpec, "underlayId">): VectorMarkReview {
   const exemplar = readChain(vectors, spec.exemplar, "exemplar");
   if (!exemplar.ok) return unavailable(exemplar.reason);
-  if (Array.isArray(spec.candidate) && spec.exemplar.some((i) => spec.candidate.includes(i))) {
+  if (Array.isArray(spec.candidate) && spec.candidate.length <= MAX_SEGMENTS && spec.exemplar.some((i) => spec.candidate.includes(i))) {
     return unavailable("The exemplar and the candidate share a segment.");
   }
   const candidate = readChain(vectors, spec.candidate, "candidate");
@@ -239,16 +238,15 @@ export function reviewVectorMarks(vectors: UnderlayVectorData, spec: Omit<Vector
   if (!fits.length) return { status: "no_match", reason: "The outline changed: no turn, mirror or uniform scale maps the exemplar onto the candidate." };
   const inRange = fits.filter((f) => f.inRange);
   if (!inRange.length) {
-    return { status: "no_match", reason: `The candidate is ${round(fits[0]?.fit.scale ?? 0)}× the exemplar's size. Uniform scale is checked from 0.5× to 2×.` };
+    return { status: "no_match", reason: `The candidate is ${fits[0]?.fit.scale ?? 0}× the exemplar's size. Uniform scale is checked from 0.5× to 2×.` };
   }
   const allow = new Set(spec.allow ?? []);
-  const best = (list: readonly VectorMarkFit[]) => [...list].sort((x, y) => rank(x) - rank(y))[0];
-  const usable = inRange.map((f) => f.fit);
-  const allowed = best(usable.filter((f) => f.transforms.every((t) => allow.has(t))));
-  const fit = allowed ?? best(usable);
+  // A symmetric mark can fit both by turning and by mirroring. Ask only for the permissions still needed.
+  const needed = (fit: VectorMarkFit) => fit.transforms.filter((t) => !allow.has(t));
+  const fit = inRange.map((f) => f.fit).sort((x, y) => needed(x).length - needed(y).length || rank(x) - rank(y))[0];
   if (!fit) return { status: "no_match", reason: "No transform in range maps the exemplar onto the candidate." };
-  if (allowed) return { status: "match", reason: `A copy: ${describe(fit)}.`, ...fit };
-  const missing = fit.transforms.filter((t) => !allow.has(t));
+  const missing = needed(fit);
+  if (!missing.length) return { status: "match", reason: `A copy: ${describe(fit)}.`, ...fit };
   return {
     status: "needs_opt_in",
     reason: `A copy, ${describe(fit)}, which counts only when the script allows ${missing.join(" and ")}.`,

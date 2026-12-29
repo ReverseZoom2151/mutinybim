@@ -2699,6 +2699,8 @@ describe("createShowcaseDemoModel", () => {
         expect(text).toContain("IFC GLOBALID");
         expect(text).toContain("Hidden by GlobalId");
       } else if (sh.number === "G-958") {
+        expect(sh.title).toBe("PDF SYMBOL MATCHES");
+        expect(scene.titleBlockFits?.some((fit) => fit.field === "sheet_title")).toBeFalsy();
         // One small plan of the linked marks page beside the table of what the read says about each mark, and the note.
         expect(scene.primitives.length).toBeGreaterThan(40);
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");

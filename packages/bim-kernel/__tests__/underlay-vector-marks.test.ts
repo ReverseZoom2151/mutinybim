@@ -57,6 +57,39 @@ describe("reviewUnderlayVectorMarks", () => {
     expect(review([23, 24, 25], ["mirror", "uniform_scale"])).toMatchObject({ status: "match", transform: "combined" });
   });
 
+  it("rejects even a sub-nanopoint change but accepts genuine thousandths with floating-point residue", () => {
+    const compare = (x: number) => reviewUnderlayVectorMarks(model([
+      ...chain([[0, 0], [1.001, 0], [1.001, 2]]),
+      ...chain([[0, 10], [x, 10], [x, 12]]),
+    ]), { underlayId: "u", exemplar: [0, 1], candidate: [2, 3] });
+    expect(compare(1.001)).toMatchObject({ status: "match", transform: "exact" });
+    expect(compare(1.0010000001)).toMatchObject({ status: "unavailable", reason: expect.stringContaining("0.001 pt") });
+  });
+
+  it("does not round a changed size to 1 or an out-of-range size onto a permitted boundary", () => {
+    const compare = (x: number, y: number) => reviewUnderlayVectorMarks(model([
+      ...chain([[0, 0], [10, 0], [10, 10]]),
+      ...chain([[100, 0], [x, 0], [x, y]]),
+    ]), { underlayId: "u", exemplar: [0, 1], candidate: [2, 3] });
+    expect(compare(110.001, 10.001)).toMatchObject({ status: "needs_opt_in", scale: 1.0001, reason: expect.stringContaining("1.0001×") });
+    expect(compare(120, 20)).toMatchObject({ status: "needs_opt_in", scale: 2 });
+    expect(compare(120.001, 20.001)).toMatchObject({ status: "no_match", reason: expect.stringContaining("2.0001×") });
+    expect(compare(104.999, 4.999)).toMatchObject({ status: "no_match", reason: expect.stringContaining("0.4999×") });
+  });
+
+  it("asks only for the missing scale when a symmetric mark also fits by an allowed mirror", () => {
+    const page = model([...chain([[0, 0], [10, 0], [10, 10]]), ...chain([[100, 0], [85, 0], [85, 15]])]);
+    const spec = { underlayId: "u", exemplar: [0, 1], candidate: [2, 3] };
+    expect(reviewUnderlayVectorMarks(page, { ...spec, allow: ["mirror"] })).toMatchObject({
+      status: "needs_opt_in", transforms: ["mirror", "uniform_scale"], reason: expect.stringContaining("allows uniform_scale"),
+    });
+    expect(reviewUnderlayVectorMarks(page, { ...spec, allow: ["mirror", "uniform_scale"] })).toMatchObject({ status: "match", mirrorAxisDeg: 90 });
+  });
+
+  it("checks the candidate size before searching it for shared indexes", () => {
+    expect(review(Array.from({ length: 17 }, (_, i) => i))).toMatchObject({ status: "unavailable", reason: expect.stringContaining("2 to 16") });
+  });
+
   it("says why a mark is not a copy", () => {
     expect(review([15, 16, 17], ["quarter_turn", "mirror", "uniform_scale"])).toEqual({ status: "no_match", reason: expect.stringContaining("outline changed") });
     expect(review([18, 19, 20], ["uniform_scale"])).toEqual({ status: "no_match", reason: expect.stringContaining("3× the exemplar's size") });

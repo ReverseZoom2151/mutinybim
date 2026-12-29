@@ -135,7 +135,7 @@ export function showcaseVectorMarksSheet(): Command[] {
         },
       },
     } as Command,
-    { type: "create_sheet", sheetId: VECTOR_MARKS_SHEET, number: "G-958", name: "PDF MARKS: COPY OF A CHOSEN SYMBOL?", discipline: "general", group: "General", sortOrder: 958, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: VECTOR_MARKS_SHEET, number: "G-958", name: "PDF SYMBOL MATCHES", discipline: "general", group: "General", sortOrder: 958, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g958-vector-marks", ownerId: VECTOR_MARKS_SHEET, at: { x: 19, y: 20 }, width: 320, textSize: 2.4,
       paragraphs: [
