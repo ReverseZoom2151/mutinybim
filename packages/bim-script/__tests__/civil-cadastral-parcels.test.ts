@@ -64,6 +64,22 @@ it("with keepOnLevel proposes one civil.parcel zone per lot, saved only when the
   expect(((result.kind === "edits" && result.report?.[0]?.value) as Review).note).toMatch(/Proposed as 3 civil.parcel zones/);
 });
 
+it("keeps each proposed zone's name within 80 characters, with the full label kept in the review", async () => {
+  const ring = [[BASE_E, BASE_N], [BASE_E + 50, BASE_N], [BASE_E + 50, BASE_N + 60], [BASE_E, BASE_N + 60], [BASE_E, BASE_N]];
+  const label = `Lot ${"A".repeat(116)}`;
+  const text = JSON.stringify({
+    type: "FeatureCollection", crs: { type: "name", properties: { name: "EPSG:2283" } },
+    features: [{ type: "Feature", properties: { name: label }, geometry: { type: "Polygon", coordinates: [ring] } }],
+  });
+  const result = await run({ text, fileName: "lots.geojson", keepOnLevel: "Site" });
+  const zones = zonesOf(result);
+  expect(zones).toHaveLength(1);
+  const name = zones[0]?.type === "create_zone" ? zones[0].name : "";
+  expect(name.length).toBeLessThanOrEqual(80);
+  expect(name).toMatch(/^Lot A+… \(from lots\.geojson\)$/);
+  expect(((result.kind === "edits" && result.report?.[0]?.value) as Review).parcels[0]?.label).toBe(label);
+});
+
 it("names the lot turned away and proposes nothing, so a consolidation is never kept half drawn", async () => {
   const result = await run({ text: WITH_HOLE, keepOnLevel: "Site" });
   expect(zonesOf(result)).toHaveLength(0);

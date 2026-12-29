@@ -111,6 +111,11 @@ describe("readSiteGridPolygons", () => {
     expect(read("MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0))", "lots.wkt")).toThrow(/MULTIPOLYGON/);
     expect(read("MULTIPOLYGON ((((0 0, 1 0, 1 1, 0 0))))", "lots.wkt")).toThrow(/MULTIPOLYGON/);
     expect(read(`POLYGON ${wktBody([lot(0)])}\nLINESTRING (0 0, 1 1)`, "lots.wkt")).toThrow(/one WKT POLYGON per line/);
+    // A MULTIPOLYGON's polygon list must be separated by exactly one comma, with none leading or trailing.
+    const body = wktBody([lot(0)]);
+    for (const bad of [`(${body},)`, `(, ${body})`, `(${body}, , ${body})`, `(${body} ${body})`, `(${body},${body},)`]) {
+      expect(read(`MULTIPOLYGON ${bad}`, "lots.wkt")).toThrow(/MULTIPOLYGON/);
+    }
     expect(read("x".repeat(1024 * 1024 + 1))).toThrow(/larger than 1 MiB/);
     // 11 lots of 1000 corners each: within each ring's limit, over the file's total.
     const many = Array.from({ length: 11 }, (_, k) => {
@@ -121,5 +126,16 @@ describe("readSiteGridPolygons", () => {
       return feature([ring]);
     });
     expect(read(collection(many))).toThrow(/10000 corners in all/);
+  });
+
+  it("counts a ring's closing position once, so ten lots of 1000 corners fit the file's 10000", () => {
+    const circle = (k: number): Ring => Array.from({ length: 1000 }, (_, i) => {
+      const a = (2 * Math.PI * i) / 1000;
+      return [BASE_E + k * 100 + 40 * Math.cos(a), BASE_N + 40 * Math.sin(a)] as const;
+    });
+    const geojson = readSiteGridPolygons(model, collection(Array.from({ length: 10 }, (_, k) => feature([circle(k)]))), { fileName: "lots.geojson", crsCode: "EPSG:2283" });
+    expect(geojson).toMatchObject({ features: 10, read: 10, refused: 0 });
+    const wkt = readSiteGridPolygons(model, `MULTIPOLYGON (${Array.from({ length: 10 }, (_, k) => wktBody([circle(k)])).join(", ")})`, { fileName: "lots.wkt", crsCode: "EPSG:2283" });
+    expect(wkt).toMatchObject({ features: 10, read: 10, refused: 0 });
   });
 });

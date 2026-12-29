@@ -411,24 +411,34 @@ function wktPolygons(text: string): readonly (readonly string[])[] | null {
   const multi = /^\s*MULTIPOLYGON\s*\(([\s\S]*)\)\s*$/i.exec(text)?.[1];
   const polygonBodies: string[] = [];
   if (multi !== undefined) {
-    // Split the top level into `( ... )` polygon groups.
+    // Split the top level into `( ... )` polygon groups, one comma between each: none leading, trailing or doubled.
     let depth = 0;
     let startAt = -1;
+    let expectPolygon = true;
     for (let i = 0; i < multi.length; i++) {
       const c = multi[i];
       if (c === "(") {
-        if (depth === 0) startAt = i + 1;
+        if (depth === 0) {
+          if (!expectPolygon) return null;
+          startAt = i + 1;
+        }
         depth++;
         if (depth > 2) return null;
       } else if (c === ")") {
         depth--;
         if (depth < 0) return null;
-        if (depth === 0) polygonBodies.push(multi.slice(startAt, i));
-      } else if (depth === 0 && !/[\s,]/.test(c ?? "")) {
+        if (depth === 0) {
+          polygonBodies.push(multi.slice(startAt, i));
+          expectPolygon = false;
+        }
+      } else if (depth === 0 && c === ",") {
+        if (expectPolygon) return null;
+        expectPolygon = true;
+      } else if (depth === 0 && !/\s/.test(c ?? "")) {
         return null;
       }
     }
-    if (depth !== 0 || polygonBodies.length === 0) return null;
+    if (depth !== 0 || expectPolygon) return null;
   } else {
     // One POLYGON per line.
     for (const line of text.split(/\r?\n/)) {
@@ -501,7 +511,8 @@ export function readSiteGridPolygons(
       if (p.rings.length === 0) return { label: p.label, problem: "The Polygon has no ring." };
       if (p.rings.length !== 1) return { label: p.label, problem: "The parcel has holes. Each parcel must be one outer ring." };
       const ring = p.rings[0];
-      corners += Array.isArray(ring) ? ring.length : 0;
+      // The closing position repeats the first corner: it isn't counted against the file's total.
+      corners += Array.isArray(ring) ? Math.max(0, ring.length - 1) : 0;
       return { label: p.label, ring: () => geojsonPositions(ring) };
     });
   } else {
@@ -510,7 +521,7 @@ export function readSiteGridPolygons(
     pending = polygons.map((rings): Pending => {
       if (rings.length !== 1) return { label: null, problem: "The parcel has holes. Each parcel must be one outer ring." };
       const body = rings[0] ?? "";
-      corners += body.split(",").length;
+      corners += body.split(",").length - 1;
       return { label: null, ring: () => wktPairs(body) };
     });
   }

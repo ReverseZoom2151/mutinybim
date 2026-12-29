@@ -118,6 +118,15 @@ export const CADASTRAL_PARCELS_OPTIONS = knownOptionKeys<CivilCadastralParcelsSp
   text: true, fileName: true, crsCode: true, keepOnLevel: true, digest: true,
 });
 
+/** A zone name holds at most 80 characters: shorten the label first, keeping the file it came from. The review keeps the full label. */
+const ZONE_NAME_MAX = 80;
+function parcelZoneName(label: string, fileName: string): string {
+  const suffix = ` (from ${fileName})`;
+  if (label.length + suffix.length <= ZONE_NAME_MAX) return `${label}${suffix}`;
+  if (suffix.length <= ZONE_NAME_MAX / 2) return `${label.slice(0, ZONE_NAME_MAX - suffix.length - 1).trimEnd()}…${suffix}`;
+  return `${`${label}${suffix}`.slice(0, ZONE_NAME_MAX - 1).trimEnd()}…`;
+}
+
 /** Read every parcel in the bounded file and verify any supplied digest. Proposes zones only when all parcels were read. Writes nothing. */
 export async function reviewParcelsFile(
   model: Parameters<typeof readSiteGridPolygons>[0],
@@ -139,7 +148,7 @@ export async function reviewParcelsFile(
   const parcels = read.parcels.map((entry) => ({
     ...entry,
     proposedZone: keep && entry.parcel ? {
-      type: "create_zone" as const, zoneId: resolved.newZoneId(), name: `${entry.label ?? `Parcel ${entry.index}`} (from ${fileName})`, purpose: "civil.parcel",
+      type: "create_zone" as const, zoneId: resolved.newZoneId(), name: parcelZoneName(entry.label ?? `Parcel ${entry.index}`, fileName), purpose: "civil.parcel",
       outline: { levelId, outline: entry.parcel.model.map((p) => ({ x: p.x, y: p.y })) },
     } : null,
   }));
