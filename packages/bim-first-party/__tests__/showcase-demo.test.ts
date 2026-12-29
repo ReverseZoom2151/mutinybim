@@ -3285,7 +3285,7 @@ describe("createShowcaseDemoModel", () => {
         // The A-101 DWG against its reissued PDF: a note and the live cross-check table, no plan.
         expect(scene.primitives.length).toBeGreaterThan(30);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["A-101 REVISION B: DWG AGAINST ITS PDF", "NOT ON THE PDF", "PDF shows it"]) expect(printed).toContain(text);
+        for (const text of ["A-101 REVISION B: DWG AGAINST ITS PDF", "NOT ON THE PDF", "PDF shows it"]) expect(printed).toContain(drawingCaps(text));
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g948-cad-revision-pair")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "M-794") {
