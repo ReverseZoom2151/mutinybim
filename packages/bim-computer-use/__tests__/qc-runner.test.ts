@@ -8,6 +8,15 @@ import { runQc } from "../src/qc/runner";
 import { TraceWriter } from "../src/trace";
 import fs from "node:fs";
 import { refuse } from "../src/refusal";
+import { dispositionSchema } from "../src/disposition";
+
+/** Slice 1 sends no input, so every look and refusal in the trace says a retry is safe (#3504). */
+function expectAllSafe(dir: string) {
+  const lines = readFileSync(path.join(dir, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { kind: string });
+  const steps = lines.filter(line => line.kind === "look" || line.kind === "refusal");
+  expect(steps.length).toBeGreaterThan(0);
+  for (const step of steps) expect(dispositionSchema.parse(step)).toEqual({ delivery: "not_delivered", retry: "safe" });
+}
 
 const url = "http://127.0.0.1:3095/m/showcase-demo";
 const proof = { run: "272ed5bb-51bd-435c-b02c-cb3adf850920", model: "showcase-demo", authority: "in-process", sheetId: "c104" };
@@ -59,6 +68,7 @@ test("a full run records all twelve verified captures without console or tree da
   expect(driver.screenshot).toHaveBeenCalledTimes(8);
   expect(readdirSync(path.join(result.dir!, "blobs")).every(f => f.endsWith(".png"))).toBe(true);
   for (const file of ["trace.jsonl", "report.json"]) expect(readFileSync(path.join(result.dir!, file), "utf8")).not.toContain("PRIVATE_");
+  expectAllSafe(result.dir!);
 });
 
 test("no browser for a non-demo model, wrong authority or source-tree parent", async () => {
@@ -111,6 +121,7 @@ test("a refusal on the last viewport accounts for all three missing images", asy
   expect(result.outcome).toBe("error");
   expect(result.report?.captures).toHaveLength(9);
   expect(result.report?.notChecked.filter(n => n.what.includes("dark at 1024"))).toHaveLength(3);
+  expectAllSafe(result.dir!);
 });
 
 test("a header cannot stand in for the editor ribbon", async () => {

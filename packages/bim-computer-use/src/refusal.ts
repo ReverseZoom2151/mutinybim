@@ -30,6 +30,10 @@ export const REFUSAL_CODES = [
   "blob_missing",
   "digest_mismatch",
   "launch_flag_forbidden",
+  // The loop rules (#3504): input waits for a fresh look, and a stopped run goes back to the person.
+  "look_first",
+  "repeat_without_look",
+  "needs_person",
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

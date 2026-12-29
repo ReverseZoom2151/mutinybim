@@ -13,6 +13,7 @@ import { insideSourceTree } from "../paths";
 import { BrowserDriver, findBrowser, type DriverEvent, type Observation } from "../cdp/browser";
 import { checkPageUrl, normalizeAllowedHost } from "../guards";
 import { checkAction, createPolicy, DEFAULT_LIMITS, type Policy } from "../policy";
+import { dispositionForRefusal, NOTHING_SENT } from "../disposition";
 import { RefusedError, refuse, type Refusal } from "../refusal";
 import { readBlob, TraceWriter } from "../trace";
 import { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, type CheckResult } from "./checks";
@@ -126,12 +127,12 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
   const refusals: QcReport["refusals"] = [];
   const onRefusal = (refusal: Refusal) => {
     refusals.push({ code: refusal.code, detail: refusal.detail });
-    trace.record({ kind: "refusal", code: refusal.code, effect: refusal.effect, detail: refusal.detail });
+    trace.record({ kind: "refusal", code: refusal.code, effect: refusal.effect, detail: refusal.detail, ...dispositionForRefusal(refusal) });
   };
   const onEvent = (event: DriverEvent) => {
     if (event.refusal) {
       refusals.push({ code: event.refusal.code, detail: event.refusal.detail });
-      trace.record({ kind: "refusal", code: event.refusal.code, effect: event.refusal.effect, detail: event.refusal.detail });
+      trace.record({ kind: "refusal", code: event.refusal.code, effect: event.refusal.effect, detail: event.refusal.detail, ...dispositionForRefusal(event.refusal) });
     } else if (event.note) {
       trace.record({ kind: "note", detail: event.note });
     }
@@ -290,7 +291,7 @@ async function recordLook(
     captures.push({ captureId: look.captureId, scheme, width, part, file: stored.file ?? null, sha384: stored.sha384, bytes: stored.bytes,
       ...(part === "toolbar" ? { toolbarId: "ribbon-commands" as const } : {}) });
   }
-  trace.record({ kind: "look", action: "look", capture: look.captureId, scheme, width, navigations: look.frame.navigations,
+  trace.record({ kind: "look", action: "look", ...NOTHING_SENT, capture: look.captureId, scheme, width, navigations: look.frame.navigations,
     treeNodes: look.tree.nodes.length, complete: look.tree.complete, stopReason: look.tree.stopReason });
   for (const result of results) {
     checks.push({ id: result.id, scheme, width, status: result.status, summary: result.summary, findings: result.findings.map((finding) => ({ ...finding })), ...(result.notRead ? { notRead: result.notRead } : {}) });
