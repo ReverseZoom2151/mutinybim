@@ -10,8 +10,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.designMetricsChange`](#documentsdesignmetricschange): What changed between two documents.designMetrics reads: gross area (total, by use, by level), counts by kind and cost.
 - [`documents.designMetricsSchedule`](#documentsdesignmetricsschedule): Create a live design metrics schedule view, read from the model each time it prints: gross area total, by use and by level, the floors left out with their ids, and the most common element kinds.
 - [`documents.assetRegisterSchedule`](#documentsassetregisterschedule): Create a live asset register schedule view: one row per placed part the filter takes, with mark, equipment, level, space by location, system, manufacturer, model, warranty end, life, maintenance and what each row lacks.
-- [`documents.checklist`](#documentschecklist): Inspection or quality checklist read from the model: a template (name, filter of element classes with optional families and levels, checks in words) expands to one row per matching element per check, each with the element's tag, level, room by location and the sheet that locates it (a plan that shows it or a detail linked to it, its own discipline first).
-- [`documents.checklistSchedule`](#documentschecklistschedule): Create a live checklist schedule view from the same template: one row per element it takes, with tag, element, type, level, room and sheet, a box column per check to tick on paper or a tablet, and an initials / date column.
+- [`documents.checklist`](#documentschecklist): Inspection or quality checklist read from the model: a template (name, filter of element classes with optional families, levels, construction stages and grid locations, checks in words) expands to one row per matching element per check, each with the element's tag, level, room by location, construction stage, grid location and the sheet that locates it (a plan that shows it or a detail linked to it, its own discipline first).
+- [`documents.checklistSchedule`](#documentschecklistschedule): Create a live checklist schedule view from the same template: one row per element it takes, with tag, element, type, level, room and sheet (and grid when the template names grids), a box column per check to tick on paper or a tablet, and an initials / date column.
 - [`documents.commissioningChecklist`](#documentscommissioningchecklist): Commissioning checklist for any equipment from supplied templates (never bundled).
 - [`documents.commissioningChecklistBlock`](#documentscommissioningchecklistblock): A live commissioning checklist for a sheet (Showcase M-710).
 - [`documents.installSequence`](#documentsinstallsequence): Read an assembly's install sequence against the model.
@@ -691,13 +691,13 @@ export default defineScript({
 
 ## documents.checklist
 
-Inspection or quality checklist read from the model: a template (name, filter of element classes with optional families and levels, checks in words) expands to one row per matching element per check, each with the element's tag, level, room by location and the sheet that locates it (a plan that shows it or a detail linked to it, its own discipline first). An element with no room or sheet reads null and is counted in the summary; one on no level while the filter names levels is reported in problems, never dropped; parts not placed yet are listed in notPlaced. Needs reads: { all: true }.
+Inspection or quality checklist read from the model: a template (name, filter of element classes with optional families, levels, construction stages and grid locations, checks in words) expands to one row per matching element per check, each with the element's tag, level, room by location, construction stage, grid location and the sheet that locates it (a plan that shows it or a detail linked to it, its own discipline first). A grid location is the crossing of two grid lines nearest the element, where both are drawn, named "1/A"; grids: ["1/A", "B/2"] takes either order and any case. Stages are named or given by id. An element in no stage is in none of the named stages, and one past the ends of the grid lines is at none of the named crossings. An element with no room or sheet reads null and is counted in the summary; one on no level while the filter names levels, or with no plan point while it names grids, is reported in problems, never dropped; parts not placed yet are listed in notPlaced. Needs reads: { all: true }.
 
 ```ts
 checklist(ctx: ScriptContext, template: ChecklistTemplate): Checklist
 ```
 
-Topics: checklist, inspection, quality, qa/qc, punch, close-in, above ceiling, fire damper, field verification, site walk
+Topics: checklist, inspection, quality, qa/qc, punch, close-in, above ceiling, fire damper, field verification, site walk, construction stage, grid location
 
 <details><summary>Example script</summary>
 
@@ -710,10 +710,14 @@ Topics: checklist, inspection, quality, qa/qc, punch, close-in, above ceiling, f
  * script places two fire dampers and a volume damper on Level 1 (the volume
  * damper outside the corridor) and one damper on Level 2, draws a mechanical
  * plan of Level 1 on a sheet, then reads an "above-ceiling" checklist for
- * Level 1's dampers and makes a live schedule of it.
+ * Level 1's dampers and makes a live schedule of it. Then it narrows the
+ * walk: two grid lines and a construction stage, and a checklist of the
+ * dampers in that stage at grid crossing 1/A.
  *
  * A checklist template is data: a name, a filter (element classes, and
- * optionally families and levels) and the checks in plain words. The read
+ * optionally families, levels, construction stages and grid locations) and
+ * the checks in plain words. A grid location is the crossing of two grid
+ * lines nearest the element, where both are drawn: "1/A". The read
  * gives one row per damper per check, each with the damper's tag, level,
  * room and the sheet that locates it. Where the model has no room or sheet
  * the row says so; nothing is guessed. The schedule lists the same dampers
@@ -725,7 +729,7 @@ Topics: checklist, inspection, quality, qa/qc, punch, close-in, above ceiling, f
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- inspection-checklist`.
  */
-import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
@@ -748,8 +752,8 @@ export default defineScript({
       { typeId: "example.volume-damper", definition: volume.build() },
     ] });
 
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
+    const fd1 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
+    const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
     // Outside the corridor: its row says it is in no room.
     equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
     // On Level 2: the Level 1 checklist leaves it out.
@@ -772,6 +776,24 @@ export default defineScript({
 
     const view = documents.checklistSchedule(ctx, template);
     ctx.report("Schedule", view);
+
+    // Narrow the walk to a stage and a grid crossing. Grid line 1 runs north
+    // through FD-1, grid line A east along the corridor; FD-2 stands nearer
+    // the crossing of 2 and A.
+    building.grid(ctx, { level: l1, label: "1", from: at(2000, -2000), to: at(2000, 8000) });
+    building.grid(ctx, { level: l1, label: "2", from: at(8000, -2000), to: at(8000, 8000) });
+    building.grid(ctx, { level: l1, label: "A", from: at(-2000, 1500), to: at(12000, 1500) });
+    const roughIn = schedule.addStage(ctx, { id: "stage-example-rough-in", name: "Example rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+    schedule.assignElements(ctx, roughIn, [fd1.id, fd2.id]);
+    const walk = {
+      name: "Rough-in at 1/A",
+      filter: { classes: ["mep.duct_accessory"], stages: ["Example rough-in"], grids: ["1/A"] },
+      items: ["Installed as shown", "Sleeve sealed"],
+    };
+    const narrowed = documents.checklist(ctx, walk);
+    ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
+    ctx.report("Rough-in at 1/A, left out", narrowed.problems);
+    ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
   },
 });
 ```
@@ -780,7 +802,7 @@ export default defineScript({
 
 ## documents.checklistSchedule
 
-Create a live checklist schedule view from the same template: one row per element it takes, with tag, element, type, level, room and sheet, a box column per check to tick on paper or a tablet, and an initials / date column. A value the model doesn't hold prints NO TAG, NO ROOM or NO SHEET. Lists the same elements in the same order as documents.checklist and reads back with documents.scheduleRows. Returns the view id.
+Create a live checklist schedule view from the same template: one row per element it takes, with tag, element, type, level, room and sheet (and grid when the template names grids), a box column per check to tick on paper or a tablet, and an initials / date column. A value the model doesn't hold prints NO TAG, NO ROOM, NO GRID or NO SHEET. Stages filter by id and grids by the crossing's name, so the schedule follows a stage rename and a move. Lists the same elements in the same order as documents.checklist and reads back with documents.scheduleRows. Returns the view id.
 
 ```ts
 checklistSchedule(ctx: ScriptContext, input: ChecklistScheduleInput): string
@@ -799,10 +821,14 @@ Topics: checklist, inspection, quality, schedule, close-in, field, tablet, print
  * script places two fire dampers and a volume damper on Level 1 (the volume
  * damper outside the corridor) and one damper on Level 2, draws a mechanical
  * plan of Level 1 on a sheet, then reads an "above-ceiling" checklist for
- * Level 1's dampers and makes a live schedule of it.
+ * Level 1's dampers and makes a live schedule of it. Then it narrows the
+ * walk: two grid lines and a construction stage, and a checklist of the
+ * dampers in that stage at grid crossing 1/A.
  *
  * A checklist template is data: a name, a filter (element classes, and
- * optionally families and levels) and the checks in plain words. The read
+ * optionally families, levels, construction stages and grid locations) and
+ * the checks in plain words. A grid location is the crossing of two grid
+ * lines nearest the element, where both are drawn: "1/A". The read
  * gives one row per damper per check, each with the damper's tag, level,
  * room and the sheet that locates it. Where the model has no room or sheet
  * the row says so; nothing is guessed. The schedule lists the same dampers
@@ -814,7 +840,7 @@ Topics: checklist, inspection, quality, schedule, close-in, field, tablet, print
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- inspection-checklist`.
  */
-import { building, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, parts, schedule, units } from "@permitzip/bim-script";
 
 const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
@@ -837,8 +863,8 @@ export default defineScript({
       { typeId: "example.volume-damper", definition: volume.build() },
     ] });
 
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
-    equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
+    const fd1 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(2000, 1500), mark: "FD-1" });
+    const fd2 = equipment.place(ctx, { level: l1, type: "example.fire-damper", at: at(8000, 1500), mark: "FD-2" });
     // Outside the corridor: its row says it is in no room.
     equipment.place(ctx, { level: l1, type: "example.volume-damper", at: at(6000, 6000), mark: "VD-1" });
     // On Level 2: the Level 1 checklist leaves it out.
@@ -861,6 +887,24 @@ export default defineScript({
 
     const view = documents.checklistSchedule(ctx, template);
     ctx.report("Schedule", view);
+
+    // Narrow the walk to a stage and a grid crossing. Grid line 1 runs north
+    // through FD-1, grid line A east along the corridor; FD-2 stands nearer
+    // the crossing of 2 and A.
+    building.grid(ctx, { level: l1, label: "1", from: at(2000, -2000), to: at(2000, 8000) });
+    building.grid(ctx, { level: l1, label: "2", from: at(8000, -2000), to: at(8000, 8000) });
+    building.grid(ctx, { level: l1, label: "A", from: at(-2000, 1500), to: at(12000, 1500) });
+    const roughIn = schedule.addStage(ctx, { id: "stage-example-rough-in", name: "Example rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+    schedule.assignElements(ctx, roughIn, [fd1.id, fd2.id]);
+    const walk = {
+      name: "Rough-in at 1/A",
+      filter: { classes: ["mep.duct_accessory"], stages: ["Example rough-in"], grids: ["1/A"] },
+      items: ["Installed as shown", "Sleeve sealed"],
+    };
+    const narrowed = documents.checklist(ctx, walk);
+    ctx.report("Rough-in at 1/A", narrowed.elements.map((e) => ({ tag: e.tag, stage: e.stage?.name ?? "NO STAGE", grid: e.grid ?? "NO GRID" })));
+    ctx.report("Rough-in at 1/A, left out", narrowed.problems);
+    ctx.report("Rough-in schedule", documents.checklistSchedule(ctx, walk));
   },
 });
 ```

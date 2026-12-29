@@ -16004,28 +16004,30 @@ export interface AssetRegisterProblem { readonly elementId: string; readonly mes
 export interface AssetRegister { readonly rows: readonly AssetRegisterRow[]; readonly missing: Readonly<Record<AssetRegisterField, number>>; readonly summary: readonly string[]; readonly problems: readonly AssetRegisterProblem[]; readonly notPlaced: readonly string[] }
 /** schedule.assetRegister / documents.assetRegisterSchedule filter. Each list: omitted takes all, an empty list none. spaces: space or room ids. */
 export interface AssetRegisterReadOptions { readonly categories?: readonly string[]; readonly families?: readonly string[]; readonly spaces?: readonly string[] }
-/** What a checklist looks at. classes: element class ids, each with its subclasses, at least one. families (case-insensitive) and levels (name or id): omitted takes all, an empty list none. */
-export interface ChecklistFilter { readonly classes: readonly string[]; readonly families?: readonly string[]; readonly levels?: readonly string[] }
+/** What a checklist looks at. classes: element class ids, each with its subclasses, at least one. families (case-insensitive), levels and stages (construction stages; name or id) and grids (grid locations "1/A": two crossing grid lines, either order): omitted takes all, an empty list none. */
+export interface ChecklistFilter { readonly classes: readonly string[]; readonly families?: readonly string[]; readonly levels?: readonly string[]; readonly stages?: readonly string[]; readonly grids?: readonly string[] }
 /** documents.checklist / documents.checklistSchedule template. items: 1 to 10 checks in words, all different, each at most 60 characters. */
 export interface ChecklistTemplate { readonly name: string; readonly filter: ChecklistFilter; readonly items: readonly string[] }
 /** documents.checklistSchedule input: the template and an optional view id. */
 export type ChecklistScheduleInput = ChecklistTemplate & { readonly id?: string };
 /** A sheet that locates an element: a plan that shows it, a detail linked to it, or the sheet itself. */
 export interface ShownOnSheet { readonly sheetId: string; readonly number: string; readonly title: string }
-/** One element a checklist covers. tag/type/level/room/sheet null: the model has none (never guessed). sheets: every locating sheet, own discipline first. */
+/** One element a checklist covers. tag/type/level/room/sheet/stage/grid null: the model has none (never guessed). sheets: every locating sheet, own discipline first. grid: the grid crossing nearest it, as drawn ("1/A"); null past the ends of the grid lines. */
 export interface ChecklistElement {
   readonly elementId: string; readonly tag: string | null; readonly classId: string; readonly type: string | null;
   readonly level: { readonly id: string; readonly name: string } | null; readonly room: { readonly id: string; readonly label: string } | null;
   readonly sheet: ShownOnSheet | null; readonly sheets: readonly ShownOnSheet[];
+  readonly stage: { readonly id: string; readonly name: string } | null; readonly grid: string | null;
 }
 /** One check on one element. itemNumber: 1 for the template's first check. */
 export interface ChecklistRow {
   readonly elementId: string; readonly tag: string | null; readonly item: string; readonly itemNumber: number;
   readonly levelId: string | null; readonly level: string | null; readonly roomId: string | null; readonly room: string | null;
   readonly sheetId: string | null; readonly sheet: string | null;
+  readonly stageId: string | null; readonly stage: string | null; readonly grid: string | null;
 }
 export interface ChecklistProblem { readonly elementId: string; readonly message: string }
-/** elements in print order (level, room, tag, model order); rows: one per element per check. problems: elements on no level while the filter names levels. notPlaced: parts not placed yet. */
+/** elements in print order (level, room, tag, model order); rows: one per element per check. problems: elements on no level while the filter names levels, or with no plan point while it names grids. notPlaced: parts not placed yet. */
 export interface Checklist {
   readonly name: string; readonly items: readonly string[]; readonly elements: readonly ChecklistElement[]; readonly rows: readonly ChecklistRow[];
   readonly summary: readonly string[]; readonly problems: readonly ChecklistProblem[]; readonly notPlaced: readonly string[];

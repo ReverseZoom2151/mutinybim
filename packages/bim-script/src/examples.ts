@@ -1018,8 +1018,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "inspection-checklist",
     title: "Inspection checklist from the model",
-    builds: "Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check.",
-    topics: ["checklist", "inspection", "quality", "qa/qc", "close-in", "above ceiling", "fire damper", "schedule", "site walk"],
+    builds: "Places two fire dampers and a volume damper on Level 1 (one outside the corridor) and a damper on Level 2, then reads an above-ceiling checklist for Level 1's dampers (one row per damper per check, with tag, room and sheet, and what the model lacks) and creates a live checklist schedule with a box per check. Then draws grid lines 1, 2 and A, puts the two fire dampers in a rough-in stage and reads and schedules the dampers in that stage at grid location 1/A.",
+    topics: ["checklist", "inspection", "quality", "qa/qc", "close-in", "above ceiling", "fire damper", "schedule", "site walk", "construction stage", "grid location"],
   },
   {
     name: "install-progress",
