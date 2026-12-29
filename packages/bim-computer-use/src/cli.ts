@@ -1,24 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // node --import tsx packages/bim-computer-use/src/cli.ts qc --url http://127.0.0.1:3197/m/showcase-demo --sheet C-104
+// node --import tsx packages/bim-computer-use/src/cli.ts preflight --url http://127.0.0.1:3197/m/showcase-demo [--json]
 //
-// Exit codes: 0 every check passed, 1 a check failed, 2 something could not be checked, 3 the run could not finish
-// or was refused. An unknown is never reported as a pass.
+// qc exit codes: 0 every check passed, 1 a check failed, 2 something could not be checked, 3 the run could not finish
+// or was refused. An unknown is never reported as a pass. qc runs preflight first and stops once, with its report, if
+// a core check fails (#3521). preflight exit codes: 0 ok, 2 degraded, 3 failed.
 
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { insideSourceTree } from "./paths";
+import { policyInputFor, preflightLines, runPreflight, type PreflightReport } from "./preflight";
 import { runQc } from "./qc/runner";
 
-const USAGE = "usage: qc --url http://127.0.0.1:<port>/m/showcase-demo --sheet <number> [--width 1600,1024] [--parent <folder outside the source tree>]";
+const USAGE = "usage: qc --url http://127.0.0.1:<port>/m/showcase-demo --sheet <number> [--width 1600,1024] [--parent <folder outside the source tree>]\n"
+  + "       preflight --url http://127.0.0.1:<port>/m/showcase-demo [--parent <folder outside the source tree>] [--json]";
 
 function argument(args: readonly string[], name: string): string | undefined {
   const at = args.indexOf(`--${name}`);
   return at >= 0 ? args[at + 1] : undefined;
 }
 
+async function preflight(url: string, parent: string | undefined, log: (line: string) => void): Promise<PreflightReport> {
+  const report = await runPreflight({ policy: policyInputFor(url), ...(parent ? { traceFolder: { parent } } : {}) });
+  for (const line of preflightLines(report)) log(line);
+  return report;
+}
+
 async function main(args: readonly string[]): Promise<number> {
+  if (args[0] === "preflight") {
+    const url = argument(args, "url");
+    if (!url) {
+      console.error(USAGE);
+      return 3;
+    }
+    const json = args.includes("--json");
+    const report = await preflight(url, argument(args, "parent"), json ? () => undefined : (line) => console.log(line));
+    if (json) console.log(JSON.stringify(report, null, 2));
+    return { ok: 0, degraded: 2, failed: 3 }[report.status];
+  }
   if (args[0] !== "qc") {
     console.error(USAGE);
     return 3;
@@ -38,6 +59,11 @@ async function main(args: readonly string[]): Promise<number> {
   const widths = widthArg ? widthArg.split(",").map(Number) : undefined;
   if (widths && !widths.every((w) => Number.isInteger(w) && w >= 320 && w <= 3840)) {
     console.error("refused: widths are whole pixels between 320 and 3840");
+    return 3;
+  }
+  const ready = await preflight(url, parent, (line) => console.log(line));
+  if (ready.status === "failed") {
+    console.error("refused: preflight failed; this machine cannot run screen work until the checks above pass");
     return 3;
   }
   const run = await runQc({ url, sheet, ...(widths ? { widths } : {}), ...(parent ? { parent } : {}), log: (line) => console.log(line) });

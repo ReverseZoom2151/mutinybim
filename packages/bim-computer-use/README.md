@@ -6,6 +6,32 @@ and the kernel never import it.
 
 This slice only looks and reads. It does not click, type or call a model.
 
+## Preflight (#3521)
+
+Before a run, check once whether this machine can do screen work at all:
+
+```sh
+node --import tsx packages/bim-computer-use/src/cli.ts preflight \
+  --url http://127.0.0.1:3095/m/showcase-demo [--json]
+```
+
+It is read-only. It starts and closes a browser with an empty profile, answers
+a request on a throwaway 127.0.0.1 server, makes, writes and removes one
+private temp folder, and loads the read-only policy for that address. It
+grants nothing and touches no model.
+
+The report is versioned: `{schemaVersion: 1, status, checks: [{name, scope,
+status, detail, hint?}]}`, plus the time, the platform and the policy's
+`sha384` digest (the same digest the QC trace records). A `core` check that
+does not pass makes the report `failed`; any other scope names a mode, and its
+failure makes the report `degraded` with that mode unavailable. An unknown is
+never a pass. Readers keep check names and scopes they do not know. The report
+holds no screen content, no paths and no secrets. Exit codes: 0 ok, 2
+degraded, 3 failed.
+
+`qc` runs preflight first and stops once, with the report, if a core check
+fails. Mode checks (interact, agent, desktop) come with their slices.
+
 ## The visual QC run (#3447)
 
 In one terminal, start a fresh Showcase with the disposable mode enabled.

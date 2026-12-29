@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { checkBrowser, checkLoopback, checkPolicy, checkTraceFolder, policyInputFor, PREFLIGHT_SCHEMA_VERSION, preflightLines, preflightStatus, readPreflightReport, runPreflight, type PreflightCheck, type PreflightReport, type PreflightStatus } from "./preflight";
