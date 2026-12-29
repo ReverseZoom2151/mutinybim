@@ -14,6 +14,7 @@ import { BrowserDriver, findBrowser, type DriverEvent, type Observation } from "
 import { checkPageUrl, normalizeAllowedHost } from "../guards";
 import { checkAction, createPolicy, DEFAULT_LIMITS, type Policy } from "../policy";
 import { RefusedError, refuse, type Refusal } from "../refusal";
+import { decisionRecord, policyRecord } from "../replay";
 import { readBlob, TraceWriter } from "../trace";
 import { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, type CheckResult } from "./checks";
 import { pageSnapshot, readyState, type Rect } from "./page-scripts";
@@ -138,6 +139,7 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
   };
 
   trace.record({ kind: "env", tool: "bim-computer-use qc", mode: policy.mode, policyDigest: policy.digest, pageUrl: page.href, sheet: options.sheet, widths: [...widths], platform: process.platform });
+  trace.record(policyRecord(policy));
 
   let browserProduct = "none";
   let driver: BrowserDriver | null = null;
@@ -162,7 +164,9 @@ export async function runQc(options: QcOptions): Promise<QcRun> {
       const allow = async (action: "read" | "look") => {
         if (refusals.length || trace.isStopped) throw new RefusedError(refuse("evidence_unknown", "an earlier refusal stopped capture"));
         const pageHost = await browser.pageHost(page.href);
-        const decision = checkAction(policy, { steps, startedAt: sessionStart, now: Date.now() }, { action, pageHost });
+        const clock = { steps, startedAt: sessionStart, now: Date.now() };
+        const decision = checkAction(policy, clock, { action, pageHost });
+        trace.record(decisionRecord(action, clock, pageHost, decision));
         if (!decision.ok) throw new RefusedError(decision);
         steps++;
       };

@@ -46,6 +46,34 @@ could not be read in its own section. Exit codes: 0 all pass, 1 a check failed,
 It never downloads a browser. Set `MUTINY_CU_BROWSER` to a Chrome or Edge
 executable if it is not in the usual place.
 
+## Replaying traces through the current policy (#3520)
+
+Every policy check a run makes is a line in its trace: the action, the step
+number, the time since the session started, the page host as the policy read
+it (known, absent or unknown) and the answer. The session manifest is a line
+too. The replay reads those lines back and asks the current policy to decide
+each step again. It needs no screen, browser, driver or model, and it sends
+and writes nothing.
+
+```sh
+node --import tsx packages/bim-computer-use/src/replay-cli.ts \
+  --trace <session folder> [--trace <another>] [--shift-ms 600000] [--json]
+```
+
+- A step the current policy would now allow but that was refused is a
+  **loosening**. It is flagged, and named if the target carried the approval
+  marker. Exit code 1.
+- A step it would now refuse but that was allowed is a **tightening**, listed
+  for review. Exit code 0.
+- A line that does not match its schema, a torn last line, or a trace with no
+  manifest or no decisions is listed as not replayed, never guessed at. Exit
+  code 2.
+
+The replay runs on a test clock: by default the trace's own times, and
+`--shift-ms` moves every step later to see what an expiry or time limit
+would refuse. Tests can pass a changed rule (`decide`) to `replayTraceLines`
+to see what it would have done to saved sessions before it merges.
+
 ## Safety
 
 - **Loopback only.** The policy is built around one loopback `host:port`. A
@@ -74,5 +102,5 @@ executable if it is not in the usual place.
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
-(slice 4), replay and MutinyBench screen tasks (slice 5), and desktop drivers
+(slice 4), on-screen replay and MutinyBench screen tasks (slice 5), and desktop drivers
 (slice 6 onward).

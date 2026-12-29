@@ -8,6 +8,7 @@ import { runQc } from "../src/qc/runner";
 import { TraceWriter } from "../src/trace";
 import fs from "node:fs";
 import { refuse } from "../src/refusal";
+import { replayTraceDir } from "../src/replay";
 
 const url = "http://127.0.0.1:3095/m/showcase-demo";
 const proof = { run: "272ed5bb-51bd-435c-b02c-cb3adf850920", model: "showcase-demo", authority: "in-process", sheetId: "c104" };
@@ -129,4 +130,21 @@ test("a refused report returns error and no report link", async () => {
   expect(result.outcome).toBe("error");
   expect(result.report?.outcome).toBe("error");
   expect(existsSync(path.join(result.dir!, "report.json"))).toBe(false);
+});
+
+test("a run's trace records the manifest and every policy decision, and replays the same offline (#3520)", async () => {
+  synthetic();
+  const passed = await runQc(input());
+  const replay = replayTraceDir(passed.dir!);
+  expect(replay.outcome).toBe("same");
+  expect(replay.policy.digestMatches).toBe(true);
+  expect(replay.steps).toBeGreaterThan(8);
+  expect(replay.steps).toBe(replay.same);
+  jest.restoreAllMocks();
+  const { driver } = synthetic();
+  driver.pageHost.mockResolvedValue({ state: "unknown", value: "" });
+  const refused = await runQc(input());
+  expect(refused.outcome).toBe("error");
+  const again = replayTraceDir(refused.dir!);
+  expect([again.outcome, again.steps]).toEqual(["same", 1]);
 });
