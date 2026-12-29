@@ -1669,6 +1669,8 @@ describe("createShowcaseDemoModel", () => {
       "A-1141",
       "A-1143",
       "A-1158",
+      "A-1160",
+      "A-1159",
       "A-1165",
       "A-1170",
       "A-1260",
@@ -1799,6 +1801,7 @@ describe("createShowcaseDemoModel", () => {
       "G-467",
       "G-468",
       "G-469",
+      "G-470",
       "G-471",
       "G-473",
       "G-474",
@@ -1882,6 +1885,7 @@ describe("createShowcaseDemoModel", () => {
       "M-152",
       "M-153",
       "M-154",
+      "M-156",
       "M-201",
       "M-202",
       "M-203",
@@ -1977,6 +1981,7 @@ describe("createShowcaseDemoModel", () => {
       "S-101",
       "S-102",
       "S-103",
+      "S-110",
       "S-151",
       "S-201",
       "S-202",
@@ -2354,6 +2359,10 @@ describe("createShowcaseDemoModel", () => {
         // A supplier's CSV pasted into a schedule. showcase-csv-fill.test.ts checks what each line wrote.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["CSV SCHEDULE EDITS", "SCHEDULE CELLS FROM A PASTED CSV", "CSV-1", "NO ROW WITH THIS MARK"]) expect(svg).toContain(text);
+      } else if (sh.number === "G-470") {
+        // A dry run of a follow-up CSV on the G-467 markers. showcase-csv-dry-run.test.ts checks each line and that nothing was written.
+        const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["CSV DRY RUN", "A CSV DRY RUN BEFORE CHOOSING LINES", "READY TO APPLY", "NO ROW WITH THIS MARK"]) expect(svg).toContain(text);
       } else if (sh.number === "G-469") {
         expect(sheetProof(model, sh.id, { projectName: "Showcase" }).findings).toHaveLength(0);
         // Built in and Demolished in reviewed on the Group assignment review walls and Level 1; phase-field-review.test.ts covers each status.
@@ -2628,10 +2637,19 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DO THE LEVEL 1 ROOMS MEET THE BRIEF?");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "A-1159") {
+        // The office floor plan and the live FF&E schedule, with a note counting the blanks.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("FF&amp;E SCHEDULE FROM FURNITURE TYPES");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "A-1158") {
         // Six pieces of furniture and the live list, with a note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("The list has 4 of C-1");
+      } else if (sh.number === "A-1160") {
+        // One room, three marked points and the live count, with a note.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("south of the room");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-941") {
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -2865,6 +2883,10 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["2A, two bedrooms", "52.7", "Not calculated", "Not supported"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-m408-basis")).toBe(true);
+      } else if (sh.number === "M-156") {
+        // One note: SUB-26-01's lines against the selection and ratings (showcase-submittal-lines-m156.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OUTSIDE TESTED RANGE");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-m156-submittal-lines")).toBe(true);
       } else if (sh.number === "M-154") {
         // One note: the coverage read for the data hall's mechanical equipment (showcase-submittal-coverage-m154.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("1 not submitted");
@@ -3047,6 +3069,8 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["NO GROUND", "GROUND (SAMPLED)", "INVERT"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-pipe-ground")).toBe(true);
+        // And a note quoting a survey revision review of the same sewer (showcase-cad-utility-revision.test.ts).
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-cad-revision")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-119") {
         // One elevation of four vents, each labeled where it ends, and what the check says (showcase-vent-open-ends.test.ts).
