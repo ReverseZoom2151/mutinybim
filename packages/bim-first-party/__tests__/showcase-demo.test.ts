@@ -3259,7 +3259,7 @@ describe("createShowcaseDemoModel", () => {
         // The linked programme page and the review of its bands (showcase-pdf-gantt.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(30);
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["PROGRAMME BANDS BY CONFIRMED DATES", "CONFIRMED", "PENDING", "end date"]) expect(printed).toContain(text);
+        for (const text of ["PROGRAMME BANDS BY CONFIRMED DATES", "CONFIRMED", "PENDING", "end date"]) expect(printed).toContain(drawingCaps(text));
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g949-pdf-gantt")).toBe(true);
       } else if (sh.number === "M-794") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
