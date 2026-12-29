@@ -55,7 +55,7 @@ function rowsOf(model: ModelState, o: SheetOptions): { readonly rows: readonly L
     const page = read.page?.status === "available" ? read.page : undefined;
     const value = { packs, rows: page?.findings ?? [], total: page?.total ?? 0 };
     let byKey = memo.get(model);
-    if (!byKey) memo.set(model, byKey = new Map());
+    if (!byKey) memo.set(model, byKey = new Map<string, typeof value>());
     const oldest = byKey.keys().next();
     if (byKey.size >= 4 && !oldest.done) byKey.delete(oldest.value);
     byKey.set(key, value);
