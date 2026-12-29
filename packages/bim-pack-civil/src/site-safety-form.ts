@@ -84,7 +84,9 @@ export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
     const { features, skipped } = readSiteZones(model);
     if (features.length === 0) return problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone.");
     const periods = siteZoneSeries(model, features);
-    if (periods.length === 0) return problem("No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.");
+    const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
+    // A zone left out (say, one following an undated stage) is named here too, not only under the table.
+    if (periods.length === 0) return problem(`No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.${notSent}`);
     const names = new Map(features.map((f) => [f.id, f.name]));
     const list = (ids: readonly string[]) => (ids.length ? ids.map((id) => names.get(id) ?? id).join("; ") : "—");
     let before: readonly string[] = [];
@@ -104,7 +106,6 @@ export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
     const form = formScheduleSupport.listForm(model, def, rows);
     const found = layoutBasisOf(model);
     const basis = "problem" in found ? `No zone file can be written yet: ${found.problem}` : `${describeLayoutBasis(found.basis)}.`;
-    const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
     return { ...form, footer: `Planned dates only, never what was built. ${basis}${notSent}` };
   },
 };
