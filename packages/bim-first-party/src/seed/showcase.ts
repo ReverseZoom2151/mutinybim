@@ -559,6 +559,7 @@ import { FEEDBACK_LOG_SYSTEM, showcaseFindingTrace, showcaseFindingTraceSheet } 
 import { showcaseGateCompareAsBuilt, showcaseGateCompareDesign, showcaseGateCompareFreezeAsBuilt, showcaseGateCompareFreezeDesign, showcaseGateCompareSheet } from "./showcase-gate-compare";
 import { ROUND_CLEARANCE_SYSTEMS, showcaseRoundClearance, showcaseRoundClearanceSheet } from "./showcase-round-clearance";
 import { showcaseFloorCoverageSheet } from "./showcase-floor-coverage";
+import { showcaseFloorBudgetSheet } from "./showcase-floor-area-budget";
 import { showcaseBuildingStarter, showcaseBuildingStarterSheet } from "./showcase-building-starter";
 import { showcaseDesignOptionsSheet } from "./showcase-design-options";
 import { showcaseDesignValueSheet } from "./showcase-design-value";
@@ -10039,6 +10040,8 @@ function buildShowcase(modelId: string): ModelState {
   }
   // G-468 (#2322): room coverage on the Level 2 slab with its stair opening, pipe bores and RTU openings, read by building.floorRoomCoverage.
   m = runCmds(m, showcaseFloorCoverageSheet(m));
+  // G-472 (#2322): the Level 2 terrace slab against a 78 ft² target for room 204 and a 4 ft² reserve, read by building.floorRoomCoverage with a budget.
+  m = runCmds(m, showcaseFloorBudgetSheet(m));
   // A-1120: a four-bay warehouse from the warehouse starter, and the live trace of which rule or given value set each value.
   {
     const before = m.elements;
