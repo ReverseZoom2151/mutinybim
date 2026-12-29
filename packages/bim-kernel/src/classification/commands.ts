@@ -19,7 +19,6 @@ import { storedClassification } from "./resolve";
  */
 
 const id = z.string().trim().min(1).max(200);
-/** `firm:cost_codes`, a pack's `acme.cost_codes`. */
 /** The shape of a code list id: `firm:cost_codes`, `acme.cost_codes`. */
 export const CLASSIFICATION_SYSTEM_ID = /^[a-z][a-z0-9_]*[:.][a-z0-9][a-z0-9_.]*$/;
 /** The longest code list id and code a record stores. */

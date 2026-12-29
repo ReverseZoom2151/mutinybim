@@ -9,7 +9,7 @@
  *
  * Fails on main: the walls have no `classification` and the report has no `classification`.
  */
-import { importedClassificationSystem, landImport, planIfcImport, resolveClassification, withUpgradePolicy, type BimElement } from "@permitzip/bim-kernel";
+import { hasKeptSets, importedClassificationSystem, keptQuantitiesHold, keptSetsCurrent, landImport, planIfcImport, resolveClassification, withUpgradePolicy, type BimElement } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, readStep } from "../src";
 import { classificationRefsByObject } from "../src/import/classification-refs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
@@ -41,8 +41,13 @@ function codedFile(): { text: string; walls: Record<string, string> } {
   // Two codes from one list on one wall: it keeps the first.
   rel([w3], shell);
   rel([w3], ownCode);
+  // A separate reference with the same list and code adds neither a stored nor a refused code.
+  rel([w3], t.add("IFCCLASSIFICATIONREFERENCE", `$,'09 22 16',$,#${masterformat},$,$`));
   rel([w3], otherOwn);
   rel([w4], loose);
+  const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$,6000.,$");
+  const quantities = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_WallBaseQuantities',$,$,(#${length})`);
+  t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${w3}),#${quantities}`);
   const text = t.text();
   const file = readStep(text);
   const walls: Record<string, string> = {};
@@ -62,6 +67,7 @@ describe("classification codes on IFC import (#2145)", () => {
     const all = [...byObject.values()].flat();
     expect(all).toContainEqual({ system: "MasterFormat 2018", code: "09 21 16" });
     expect(all).toContainEqual({ system: "Uniformat II", code: "C1010" });
+    expect(all.filter((c) => c.code === "09 22 16")).toHaveLength(2);
     expect(all).toContainEqual({ system: null, code: "LOOSE-1" });
     // IFC2X3 writes the code in the same place, as ItemReference.
     const legacy = readStep(["ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC2X3'));", "ENDSEC;", "DATA;",
@@ -100,6 +106,10 @@ describe("classification codes on IFC import (#2145)", () => {
     const landed = withUpgradePolicy(() => true, () => landImport(hostModel(), plan.records));
     expect(landed.dropped).toEqual([]);
     const wall = landed.model.elements[plan.converted.get(walls.w3 ?? "") ?? ""];
+    // The file's quantity is current on arrival, even when the same wall also carries codes.
+    expect(hasKeptSets(wall)).toBe(true);
+    expect(wall && keptSetsCurrent(wall, landed.model.elements)).toBe(true);
+    expect(wall && keptQuantitiesHold(wall, landed.model.elements)).toBe(true);
     expect(wall && resolveClassification(landed.model.elements, wall).map((c) => `${c.system} ${c.code} ${c.from}`)).toEqual(["ifc:uniformat_ii C1010 instance", "ifc:masterformat_2018 09 22 16 instance"]);
   });
 
@@ -119,6 +129,8 @@ describe("classification codes on IFC import (#2145)", () => {
     expect(importedClassificationSystem("Système Française")).toBe("ifc:systeme_francaise");
     expect(importedClassificationSystem("分类")).toMatch(/^ifc:list_[0-9a-z]+$/);
     expect(importedClassificationSystem("x".repeat(200))).toHaveLength(96);
+    const long = "Facility classification reference ".repeat(4);
+    expect(importedClassificationSystem(long + "2018")).not.toBe(importedClassificationSystem(long + "2025"));
   });
 
   it("round trip: an export's codes come back in the lists they were stored in", () => {

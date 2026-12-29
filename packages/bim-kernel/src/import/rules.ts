@@ -55,6 +55,7 @@ import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, matchesExtrudedPrisms, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT, besideWall, openingMeshSpan, placeInWall } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
+import { shortHash } from "./short-hash";
 import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
@@ -1563,6 +1564,7 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
   if (only) {
     const system = systemFor(ctx, only[1], domain);
     if (typeof system !== "string") {
+      if (system.design?.pipe?.planHeadings === "any") return "its system membership is unstated; arbitrary pipe headings need an explicit file system";
       ctx.note(`Runs the file puts in no system came in in "${system.name}", the one system of what they join; check them`);
       return system;
     }
@@ -1599,7 +1601,10 @@ function systemOfName(ctx: ImportRuleContext, name: string, near: ReadonlyMap<st
   const theirs = ctx.group(id)?.name?.trim();
   if (theirs !== name) return `${unsaid}, and what it joins is in ${theirs ? `"${theirs.slice(0, 120)}"` : "a system with no name"}`;
   const system = systemFor(ctx, product, domain);
-  if (typeof system !== "string") ctx.note(`Runs the file names "${system.name}" as the system of, without its kind, came in in the system of that name they join; check them`);
+  if (typeof system !== "string") {
+    if (system.design?.pipe?.planHeadings === "any") return "its system membership is unstated; arbitrary pipe headings need an explicit file system";
+    ctx.note(`Runs the file names "${system.name}" as the system of, without its kind, came in in the system of that name they join; check them`);
+  }
   return system;
 }
 
@@ -1619,6 +1624,10 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain, 
     const slopes = domain === "pipe" && best.id === group.stated?.systemKind && isGravity(best.id)
       ? pipeDesignSchema.shape.slopes.safeParse(group.stated.pipeSlopeBands)
       : undefined;
+    const policy = group.stated?.pipePlanHeadings;
+    const planHeadings = domain === "pipe" && best.id === group.stated?.systemKind && !group.madeFrom && (policy === "any" || policy === null)
+      ? policy : undefined;
+    const pipeDesign = { ...(slopes?.success && slopes.data ? { slopes: slopes.data } : {}), ...(planHeadings !== undefined ? { planHeadings } : {}) };
     const record: MepSystem = {
       id: ctx.idFor(groupId),
       kind: "mep_system",
@@ -1631,7 +1640,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain, 
       provenance: { ...ctx.provenance(p), ifcGlobalId: groupId },
       ...(stated ? { classId: stated.classId } : {}),
       ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
-      ...(slopes?.success && slopes.data ? { design: { pipe: { slopes: slopes.data } } } : {}),
+      ...(Object.keys(pipeDesign).length > 0 ? { design: { pipe: pipeDesign } } : {}),
     };
     return record;
   });
@@ -2976,13 +2985,6 @@ function portNotes(ports: number, read: PortsRead): string[] {
   }
   out.push(...read.unsure);
   return out;
-}
-
-/** A short, stable id part from a text (FNV-1a, base 36): the same box gives the same id on every import. */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
 }
 
 /** What the file gives a part type to hold: its type parameters with their values, and the instance parameters its parts have values for. */

@@ -3,6 +3,7 @@ import { classificationTable } from "../classification/registry";
 import { storedClassification } from "../classification/resolve";
 import type { ClassificationAssignment } from "../qto/types";
 import type { BimElement, ElementId } from "../types";
+import { shortHash } from "./short-hash";
 import type { ImportClassificationLeftOut, ImportClassificationRef, ImportClassificationReport, ImportProduct } from "./types";
 
 /**
@@ -24,13 +25,6 @@ const LEFT_OUT_IN_NOTE = 3;
 /** Lists named from a file's own words go under this prefix. */
 const IMPORTED_PREFIX = "ifc:";
 
-/** A short, stable id part for a name with no Latin letters or digits (FNV-1a, base 36). */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
-}
-
 /**
  * The code list id a file's `IfcClassification` name is stored under: the name itself when it is already a list id
  * (`firm:csi_2018`, as an export writes a list no add-on loads), the id of a loaded list whose name it is (`Firm cost
@@ -44,7 +38,10 @@ export function importedClassificationSystem(name: string): string {
   for (const def of classificationTable().systems) if (def.label.trim().toLowerCase() === lower) return def.id;
   const slug = written.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   if (slug === "") return `${IMPORTED_PREFIX}list_${shortHash(written)}`;
-  return `${IMPORTED_PREFIX}${slug.slice(0, CLASSIFICATION_SYSTEM_ID_MAX - IMPORTED_PREFIX.length)}`;
+  const limit = CLASSIFICATION_SYSTEM_ID_MAX - IMPORTED_PREFIX.length;
+  // Preserve differences after the length limit (e.g. a list's edition at the end of a long name).
+  const suffix = slug.length > limit ? `_${shortHash(slug)}` : "";
+  return `${IMPORTED_PREFIX}${slug.slice(0, limit - suffix.length)}${suffix}`;
 }
 
 function ifcGlobalIdOf(r: BimElement): string | undefined {
@@ -85,6 +82,7 @@ export function storeImportedClassification(input: {
     if (leftOutCodes.length < IMPORT_CLASSIFICATION_LEFT_OUT_NAMED) leftOutCodes.push({ sourceId, list: ref.system, code: ref.code, reason });
   };
   const lists = new Map<string, { name: string; system: string; codes: number }>();
+  const systemIds = new Map<string, string>();
   let stored = 0;
   let elements = 0;
   for (const product of coded) {
@@ -118,7 +116,11 @@ export function storeImportedClassification(input: {
     const take = (ref: ImportClassificationRef, from: "own" | "type") => {
       if (ref.system === null) return leave(product.sourceId, ref, "the file names no code list for it");
       if (ref.code.length > CLASSIFICATION_CODE_MAX) return leave(product.sourceId, ref, `it is longer than ${CLASSIFICATION_CODE_MAX} characters`);
-      const system = importedClassificationSystem(ref.system);
+      let system = systemIds.get(ref.system);
+      if (system === undefined) {
+        system = importedClassificationSystem(ref.system);
+        systemIds.set(ref.system, system);
+      }
       const have = chosen.get(system);
       if (!have) return void chosen.set(system, { code: ref.code, from, name: ref.system });
       if (have.code === ref.code) return;

@@ -1,4 +1,5 @@
 import type { ImportClassificationRef } from "@permitzip/bim-kernel";
+import { refs, str } from "./step-values";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 
 /**
@@ -14,20 +15,6 @@ import type { ReadEntity, StepFile, StepToken } from "../read";
 /** Parent references followed up to the list, at most: a deeper (or looping) chain names no list. */
 const MAX_DEPTH = 32;
 
-function text(t: StepToken | undefined): string | null {
-  if (!t) return null;
-  if (t.kind === "string") return t.value;
-  if (t.kind === "typed") return text(t.value);
-  return null;
-}
-
-function refsOf(t: StepToken | undefined): number[] {
-  if (!t) return [];
-  if (t.kind === "ref") return [t.id];
-  if (t.kind === "list") return t.items.flatMap((i) => (i.kind === "ref" ? [i.id] : []));
-  return [];
-}
-
 /** The name of the `IfcClassification` a reference sits in, as written; null when the file names none. */
 function listName(file: StepFile, reference: ReadEntity): string | null {
   let at: ReadEntity | undefined = reference;
@@ -36,7 +23,7 @@ function listName(file: StepFile, reference: ReadEntity): string | null {
     const next: ReadEntity | undefined = source?.kind === "ref" ? file.entities.get(source.id) : undefined;
     if (!next) return null;
     // IfcClassification: Source, Edition, EditionDate, Name, ... (the same place in IFC2X3 and IFC4).
-    if (next.type === "IFCCLASSIFICATION") return text(next.args[3])?.trim() || null;
+    if (next.type === "IFCCLASSIFICATION") return str(next.args[3])?.trim() || null;
     if (next.type !== "IFCCLASSIFICATIONREFERENCE") return null;
     at = next;
   }
@@ -46,7 +33,7 @@ function listName(file: StepFile, reference: ReadEntity): string | null {
 /** One code as the file writes it, or null when the reference holds none. */
 function codeOf(file: StepFile, reference: ReadEntity): ImportClassificationRef | null {
   // IfcClassificationReference: Location, Identification (IFC2X3: ItemReference), Name, ReferencedSource, ...
-  const code = (text(reference.args[1])?.trim() || text(reference.args[2])?.trim()) ?? "";
+  const code = (str(reference.args[1])?.trim() || str(reference.args[2])?.trim()) ?? "";
   if (code === "") return null;
   return { system: listName(file, reference), code };
 }
@@ -55,6 +42,9 @@ function codeOf(file: StepFile, reference: ReadEntity): ImportClassificationRef 
 export function classificationRefsByObject(file: StepFile, relations: readonly ReadEntity[]): Map<number, ImportClassificationRef[]> {
   const out = new Map<number, ImportClassificationRef[]>();
   const codes = new Map<number, ImportClassificationRef | null>();
+  // Duplicate associations and separate references naming the same code count once, in file order.
+  const seen = new Map<number, Set<ImportClassificationRef>>();
+  const interned = new Map<string | null, Map<string, ImportClassificationRef>>();
   for (const rel of relations) {
     // IfcRelAssociatesClassification: GlobalId, OwnerHistory, Name, Description, RelatedObjects, RelatingClassification.
     const target = rel.args[5]?.kind === "ref" ? rel.args[5].id : undefined;
@@ -63,14 +53,22 @@ export function classificationRefsByObject(file: StepFile, relations: readonly R
     if (code === undefined) {
       const reference = file.entities.get(target);
       code = reference?.type === "IFCCLASSIFICATIONREFERENCE" ? codeOf(file, reference) : null;
+      if (code) {
+        let list = interned.get(code.system);
+        if (!list) interned.set(code.system, (list = new Map()));
+        const existing = list.get(code.code);
+        if (existing) code = existing;
+        else list.set(code.code, code);
+      }
       codes.set(target, code);
     }
     if (!code) continue;
-    for (const object of refsOf(rel.args[4])) {
-      const list = out.get(object);
-      if (!list) out.set(object, [code]);
-      else if (!list.some((c) => c.system === code.system && c.code === code.code)) list.push(code);
+    for (const object of refs(rel.args[4])) {
+      const list = seen.get(object);
+      if (!list) seen.set(object, new Set([code]));
+      else list.add(code);
     }
   }
+  for (const [id, list] of seen) out.set(id, [...list]);
   return out;
 }
