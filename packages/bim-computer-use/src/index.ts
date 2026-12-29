@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { numberedControls, parsePersonLine, PersonSession, runPersonPrompt, terminalSafe, type NumberedControl, type PersonScreen, type PersonStep, type PersonView } from "./person/session";

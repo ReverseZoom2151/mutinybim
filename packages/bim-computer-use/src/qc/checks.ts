@@ -27,7 +27,7 @@ const MAX_FINDINGS = 50;
 const cap = (findings: Finding[]) => findings.slice(0, MAX_FINDINGS);
 
 /** Roles a person can operate. A node with one of them and no accessible name is a finding. */
-const INTERACTIVE_ROLES = new Set([
+export const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
   "button", "link", "checkbox", "radio", "textbox", "searchbox", "combobox", "listbox", "menuitem", "menuitemcheckbox",
   "togglebutton", "popupbutton", "comboboxselect", "comboboxmenubutton", "listboxoption", "textfield", "colorwell", "date", "datetime", "inputtime",
   "menuitemradio", "tab", "switch", "slider", "spinbutton", "treeitem", "option",

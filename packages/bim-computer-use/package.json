@@ -9,7 +9,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "qc": "node --import tsx src/cli.ts qc"
+    "qc": "node --import tsx src/cli.ts qc",
+    "person": "node --import tsx src/person/cli.ts"
   },
   "peerDependencies": {
     "ws": "^8.0.0",

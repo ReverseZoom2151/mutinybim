@@ -65,6 +65,11 @@ export interface TraceWriterOptions {
   /** Where the private session folder is made. Defaults to the system temp folder. */
   readonly parent?: string;
   readonly now?: () => number;
+  /**
+   * Set only by the person driver in `src/person` (#3530): every line this writer writes then says
+   * `actor: "person"`. A caller's own `actor` field is always dropped, so an agent's steps can never carry the marker.
+   */
+  readonly actor?: "person";
 }
 
 export class TraceWriter {
@@ -75,11 +80,13 @@ export class TraceWriter {
   private readonly started: number;
   private readonly budget: TraceBudget;
   private readonly now: () => number;
+  private readonly marker: { readonly actor?: "person" };
 
   private constructor(readonly dir: string, private readonly options: TraceWriterOptions) {
     this.budget = { ...DEFAULT_BUDGET, ...options.budget };
     this.now = options.now ?? Date.now;
     this.started = this.now();
+    this.marker = options.actor === "person" ? { actor: "person" } : {};
     mkdirSync(path.join(dir, BLOB_DIR));
   }
 
@@ -91,6 +98,11 @@ export class TraceWriter {
       return refuse("folder_not_private", folder.private.state === "unknown" ? `the trace folder could not be shown to be private (${folder.private.reason})` : "the trace folder is readable by others");
     }
     return new TraceWriter(folder.dir, options);
+  }
+
+  /** True when every line this writer writes is marked as made by a person. */
+  get marksPerson(): boolean {
+    return this.marker.actor === "person";
   }
 
   get isStopped(): boolean {
@@ -106,10 +118,12 @@ export class TraceWriter {
     if (this.stopped) return this.stopped;
     // One line is kept back so the "stopped" line always fits.
     if (this.seq + 1 >= this.budget.maxEvents) return this.stop("event count");
-    const full = redactTraceRecord({ ...record, v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started });
+    const fields: Record<string, unknown> = { ...record };
+    delete fields.actor;
+    const full = redactTraceRecord({ ...fields, ...this.marker, v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started });
     let line = `${JSON.stringify(full)}\n`;
     if (Buffer.byteLength(line) > this.budget.maxLineBytes) {
-      line = `${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: full.t, kind: "line_too_long", of: record.kind })}\n`;
+      line = `${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: full.t, kind: "line_too_long", of: record.kind, ...this.marker })}\n`;
     }
     if (this.bytes + Buffer.byteLength(line) + 512 > this.budget.maxBytes) return this.stop("size");
     this.append(line);
@@ -145,13 +159,13 @@ export class TraceWriter {
 
   close(reason: string): void {
     if (this.stopped) return;
-    this.append(`${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started, kind: "end", reason: reason.slice(0, 64) })}\n`);
+    this.append(`${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started, kind: "end", reason: reason.slice(0, 64), ...this.marker })}\n`);
     this.stopped = refuse("budget_exceeded", "the trace is closed");
   }
 
   private stop(what: string): Refusal {
     const refusal = refuse("budget_exceeded", `the trace reached its ${what} limit and stopped recording`);
-    this.append(`${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started, kind: "stopped", code: refusal.code, detail: refusal.detail })}\n`);
+    this.append(`${JSON.stringify({ v: TRACE_VERSION, seq: this.seq, t: this.now() - this.started, kind: "stopped", code: refusal.code, detail: refusal.detail, ...this.marker })}\n`);
     this.stopped = refusal;
     return refusal;
   }

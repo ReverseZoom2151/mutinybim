@@ -77,6 +77,33 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## The person driver (#3530)
+
+A person can drive the same screen loop by hand, for a reference solve, to try
+a policy rule, or to take over where an agent failed. Start a local page on
+loopback, then run this in an interactive terminal:
+
+```sh
+node --import tsx packages/bim-computer-use/src/person/cli.ts \
+  --url http://127.0.0.1:3095/m/showcase-demo [--keep-captures]
+```
+
+The person sees what an agent would see: the view's capture id, the screenshot
+and the numbered controls. They type an action from the same list. Every action
+goes through the same policy, and every step, allowed or refused, goes into the
+normal trace in a private folder outside the source tree. The trace writer marks
+every line `actor: "person"` and drops an `actor` field from any other caller,
+so an agent's steps never carry the marker.
+
+This slice is read-only. `look` takes a screenshot and numbers the controls.
+`read` lists the controls of the last look. `click`, `type` and the rest are
+refused with the policy's reason, as they would be for an agent. The person gets
+no extra rights. Control names are shown with terminal control characters
+removed and never go into the trace. Screenshots are kept only with
+`--keep-captures`. It runs only in an interactive terminal and opens no
+listener. Exit codes: 0 the person quit, 3 the session could not start, was
+refused or stopped early.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
