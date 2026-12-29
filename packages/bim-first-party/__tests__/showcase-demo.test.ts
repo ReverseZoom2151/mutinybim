@@ -3427,7 +3427,7 @@ describe("createShowcaseDemoModel", () => {
       if (sh.number === "G-953") {
         const plainSvg = svg.replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
         for (const text of ["UNIT RATES FROM A PASTED", "A PRICE LIST FROM A PASTED TABLE OF UNIT RATES", "8 rows read, 6 accepted, 2 rejected, 1 rate rounded", "rate is blank",
-          'unit "SY" isn\'t a bim-units code', "Coverage of the campus model: partial", "05 12 00", "qto.volume", "23 64 26"]) expect(plainSvg).toContain(text);
+          'unit "SY" isn\'t a bim-units code', "Coverage of the campus model:", "partial. Codes only", "05 12 00", "qto.volume", "23 64 26"]) expect(plainSvg).toContain(drawingCaps(text));
         expect(plainSvg).not.toMatch(/\$\d/);
       }
       if (sh.number === "G-906") {
