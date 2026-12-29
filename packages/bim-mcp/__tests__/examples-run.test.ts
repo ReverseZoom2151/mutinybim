@@ -322,6 +322,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect((report["Submittal coverage"] as { notInDesign: string[] }).notInDesign).toEqual([expect.stringMatching(/^Duct heater DH-1 names .*, which the model doesn't have$/)]);
   }, 120_000);
 
+  // #2346: one submittal's lines against the selected parts and the catalog ratings; the cover's disagreement is listed.
+  it("supplier-submittal reads each line against the selection and its rating at the design condition", async () => {
+    const result = await run("supplier-submittal");
+    expect(ofKind(result.model, "submittal")).toHaveLength(1);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Submittal lines"]).toMatchObject({ lines: 3, matchesSelection: 2, notInSelection: 1, selectionNotInBill: 0, meets: 1, outsideTestedRange: 1, notChecked: 1, coverDisagrees: 1 });
+    expect((report.Lines as { line: string; selection: string; rating: string }[]).map((l) => [l.line, l.selection, l.rating])).toEqual([
+      ["1", "matches_selection", "meets"], ["2", "matches_selection", "outside_tested_range"], ["3", "not_in_selection", "not_checked"],
+    ]);
+    expect(report["Cover and bill disagree"]).toEqual(["Line 2: cover says ahu-standard, bill says ahu-compact"]);
+  }, 120_000);
+
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
   it("pipe-grade-chain previews the inverts, then the grade it applies matches the preview", async () => {
     const result = await run("pipe-grade-chain");
@@ -568,6 +580,10 @@ describe("examples: every showcase script runs through the core tools", () => {
       value: expect.objectContaining({ regenerated: [grade], retained: expect.arrayContaining([leg]) }) })]));
     expect(run.model.elements[grade]).toMatchObject({ kind: "part" });
     expect(run.model.elements[leg]).toMatchObject({ kind: "part" });
+    // The growing hall's notched floor and shed roof are placed natively from grid stations.
+    expect(run.model.elements["sample-growing-hall-envelope-hall-floor"]).toMatchObject({ kind: "slab", thickness: 150 });
+    expect(run.model.elements["sample-growing-hall-envelope-hall-cover"]).toMatchObject({ kind: "architecture.roof",
+      values: expect.objectContaining({ "architecture.roof_form": "shed", "architecture.slope_direction_deg": 0 }) });
   }, 120_000);
 
   it("standby-sources declares a generic inverter without inventing any connected load", async () => {
@@ -1607,6 +1623,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
   });
 
+  it("set-proof reports the callouts that print an unresolved head and reads the issued index against the sheets", async () => {
+    const result = await run("set-proof");
+    const { proof, index } = result.report?.[0]?.value as { proof: { counts: Record<string, number>; sheets: { sheetNumber: string }[]; findings: { kind: string; message: string }[] }; index: { counts: Record<string, number> } };
+    expect(proof.sheets.map((s) => s.sheetNumber)).toEqual(["A-958", "A-959"]);
+    expect(proof.counts.callout_unresolved).toBe(2);
+    expect(proof.findings.map((f) => f.message.match(/prints "([^"]+)"/)?.[1])).toEqual(["SAMPLE STAIR PLAN (NOT ON A SHEET)", "VIEW REMOVED"]);
+    expect(index.counts).toEqual({ not_in_set: 1, not_in_index: 0, title_differs: 1, revision_differs: 1, number_format: 1 });
+    // Reports only: the model gains the sample, nothing more.
+    expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
+  });
+
   it("indoor-air-quality passes with a tested cleaner and not with an untested one, saves the design and prints both", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["indoor-air-quality"] ?? "", { repoRoot: REPO_ROOT, start: "empty" });
     const [tested, untested, notes] = result.report as readonly { label: string; value: Record<string, unknown> }[];
@@ -2157,6 +2184,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Shape editable"]).toBe(false);
   }, 120_000);
 
+  it("ifc-imports lists the import behind the partition on Showcase G-912, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-imports"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Partition from another tool"]).toEqual({ schema: "IFC4", digest: expect.stringMatching(/^sha384:[0-9a-f]{96}$/), movedBy: { dx: -200_000, dy: 250_000, dz: 0, rotationDeg: 0 }, objectsLeft: 1 });
+    expect(report["Partition from another tool: storeys"]).toEqual([{ storey: "showcase-ifc-level-1", level: "Level 1" }]);
+  }, 120_000);
+
   it("ifc-holes lists the holes the imported wall and slab on Showcase G-914 came in with, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-holes"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -2546,6 +2583,27 @@ export default defineScript({
         { category: "03 Concrete", sourceLine: "BOQ!F16", status: "material_difference" },
         { category: "05 Metals", sourceLine: "BOQ!F24", status: "material_difference" },
       ],
+    } }]);
+  }, 120_000);
+
+  it("reconcile-check-report carries each report's arithmetic beside the line standings without applying anything", async () => {
+    const result = await run("reconcile-check-report");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Reconciled, with each report's arithmetic", value: {
+      overall: "incomplete",
+      lines: [
+        { line: "03 Concrete / credit-rebar", status: "match", findings: [] },
+        { line: "03 Concrete / footings", status: "match", findings: [] },
+        { line: "03 Concrete / formwork", status: "material_difference", findings: ["negative_not_deduction"] },
+        { line: "03 Concrete / slab-on-grade", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "05 Metals / columns", status: "match", findings: [] },
+        { line: "05 Metals / girders", status: "match", findings: [] },
+        { line: "05 Metals / metals-total", status: "missing_budget", findings: ["possible_subtotal"] },
+      ],
+      arithmetic: { status: "findings", budget: "clean",
+        estimate: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 1, subtotal_mismatch: 2 } },
     } }]);
   }, 120_000);
 
@@ -4168,6 +4226,22 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const r = await run("grouped-row-locked-item");
     expect(r.report?.find((x) => x.label === "Changed")?.value).toEqual(["zm-1", "zm-3"]);
     expect(r.report?.find((x) => x.label === "Asks first")?.value).toEqual(["Changes 2 of 3 items on this row. 1 is locked and stays as it is."]);
+  }, 120_000);
+
+  it("schedule-csv-dry-run on Showcase: checks the CSV against G-467's schedule, then fills only the ready lines (#2320)", async () => {
+    const r = await runExample(KIT_EXAMPLE_SOURCES["schedule-csv-dry-run"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(r.report?.find((x) => x.label === "Ready lines")?.value).toEqual([2, 4]);
+    expect(r.report?.find((x) => x.label === "Dry run")?.value).toEqual([
+      "2 CSV-2: ready",
+      expect.stringMatching(/^3 CSV-1: invalid \(Say which unit/),
+      "4 CSV-4: ready",
+      "5 CSV-8: no_row (No schedule row has MARK CSV-8.)",
+    ]);
+    const values = (id: string) => { const el = r.model.elements[id]; return el?.kind === "part" ? el.values : undefined; };
+    expect(values("csv-2")).toMatchObject({ run_length: 1800, supplier_note: "Measured on second visit" });
+    expect(values("csv-4")).toMatchObject({ run_length: 3100, supplier_note: "Duplicate resolved" });
+    // The line with no unit was reported and never chosen: CSV-1 keeps G-467's values.
+    expect(values("csv-1")).toMatchObject({ run_length: 2500, supplier_note: "Checked on site" });
   }, 120_000);
 
   it("drawing-index: a live list of the sheets in set order, under discipline headings, its numbers and titles on the left", async () => {
