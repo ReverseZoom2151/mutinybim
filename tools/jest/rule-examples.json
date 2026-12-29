@@ -201,6 +201,9 @@
   "packages/bim-lint/__tests__/wall-end-junction.test.ts": [
     "wall-end-junction"
   ],
+  "packages/bim-lint/__tests__/wall-recess-fit.test.ts": [
+    "wall-recess-fit"
+  ],
   "packages/bim-lint/__tests__/wall-floor-junctions.test.ts": [
     "wall-floor-junction-clearance",
     "wall-top-slab-clearance"
@@ -510,5 +513,8 @@
   ],
   "packages/bim-lint/__tests__/annotation-leader-unresolved.test.ts": [
     "annotation-leader-unresolved"
+  ],
+  "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
+    "architecture.opening_rating_below_wall"
   ]
 }

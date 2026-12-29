@@ -201,7 +201,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
-| Calculation sheets | 14 |
+| Calculation sheets | 15 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -211,12 +211,12 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 27 |
+| Lint rules | 28 |
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
 | Pack reads | 1 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Plan graphics by class | 4 |
 | Starter element types | 7 |
 | Surface faces | 1 |
@@ -283,7 +283,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Add-on library rows | 11 |
 | Block dependencies | 1 |
 | Built-in part types | 17 |
-| Calculation sheets | 9 |
+| Calculation sheets | 10 |
 | Calculations | 17 |
 | Commands | 13 |
 | Element classes | 51 |
@@ -295,7 +295,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 5 |
 | Network adapters | 1 |
-| Pack reads | 26 |
+| Pack reads | 28 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 1 |

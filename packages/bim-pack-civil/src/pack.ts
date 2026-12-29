@@ -1,4 +1,5 @@
 import { BUCKET_CUT_COMMAND } from "./bucket-cut";
+import { MANNING_CAPACITY_REFERENCES } from "./reference-cases";
 import { qty, to } from "@permitzip/bim-units";
 import { CALC_POINT, CHART_KIND_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_POINT, COMMAND_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PACK_READ_POINT, PARAMETER_SET_POINT, BLOCK_DEPENDENCY_POINT, SERVICE_POINT, ZONE_PURPOSE_POINT, EXISTING_CONDITIONS_POINT, contribute, defineCalc, definePack, type BimElement, type Pack, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { FORM_SCHEDULE_POINT, MATERIAL_POINT, PART_TYPE_POINT, MEASURE_RULE_POINT, slabClassMeasureRule, PIPE_MATERIAL_POINT, VIEW_GRAPHICS_POINT, unitSystemOf, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
@@ -7,6 +8,7 @@ import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { PLANT_LIST_SHEET } from "./plant-list";
 import { PARCEL_YIELD_BLOCK_DEPENDENCY, SITE_YIELD_SHEET } from "./site-yield-sheet";
 import { MASSING_FIT_SHEET } from "./massing-fit-sheet";
+import { ZONING_ENVELOPE_SHEET } from "./zoning-envelope-sheet";
 import { SLOPE_TIE_IN_SHEET } from "./slope-tie-in";
 import { FEATURE_LINE_EXCHANGE_SHEET } from "./feature-line-exchange";
 import { IMPORT_LANDXML_SURFACES_COMMAND, SURFACE_CUT_FILL_CALC } from "./grading-command";
@@ -183,6 +185,7 @@ export const MANNING_CAPACITY_CALC = defineCalc({
   needsModel: false,
   input: manningCapacityInput,
   example: MANNING_CAPACITY_EXAMPLE,
+  references: MANNING_CAPACITY_REFERENCES,
   run: (input) => runManningCapacity(input),
 });
 
@@ -261,6 +264,6 @@ export const CIVIL_PACK: Pack = definePack(CIVIL_MANIFEST, [
   contribute(LIBRARY_ROWS_POINT, CIVIL_SCHEDULE_TEMPLATES),
   contribute(FORM_SCHEDULE_POINT, CIVIL_FORM_SCHEDULES),
   contribute(PACK_READ_POINT, CIVIL_PACK_READS),
-  contribute(CALC_SHEET_POINT, [SITE_YIELD_SHEET, MASSING_FIT_SHEET, FEATURE_LINE_EXCHANGE_SHEET, ROAD_QUANTITIES_SHEET, STREET_REFERENCE_SHEET, PLANT_LIST_SHEET, SLOPE_TIE_IN_SHEET, ROAD_GROUND_SHEET, ROAD_JUNCTION_SHEET]),
+  contribute(CALC_SHEET_POINT, [SITE_YIELD_SHEET, MASSING_FIT_SHEET, ZONING_ENVELOPE_SHEET, FEATURE_LINE_EXCHANGE_SHEET, ROAD_QUANTITIES_SHEET, STREET_REFERENCE_SHEET, PLANT_LIST_SHEET, SLOPE_TIE_IN_SHEET, ROAD_GROUND_SHEET, ROAD_JUNCTION_SHEET]),
   contribute(BLOCK_DEPENDENCY_POINT, [PARCEL_YIELD_BLOCK_DEPENDENCY]),
 ]);

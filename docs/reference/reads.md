@@ -10,6 +10,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `bim_plumbing_catalog` | Pipe types, pipe systems' looks and sizing |
 | `bim_propose_links_from_text` | Circuits proposed from typed circuit numbers |
 | `bim_read_panel` | A panel's slots |
+| `civil.cad_utility_revision` | Saved straight site pipes against one 3D line each in two linked CAD revisions: inverts, slope, shifts and end cover |
 | `civil.clear_vision` | What stands in a clear-vision triangle at a corner, for a triangle, height band and basis the caller gives |
 | `civil.esc_summary` | Phased Erosion & Sediment Control (E&SC) BMP quantities, USDA soils summary, and inlet/perimeter checks |
 | `civil.export_landxml` | Export civil pipe networks, structures, grading TIN surfaces, and alignments to LandXML 1.2 XML |
@@ -36,6 +37,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.street_references` | Streets placed from a map extract: their paths, source, date, and whether the site has moved since |
 | `civil.terrain_wall_findings` | Terrain contact and design grade along a named wall face |
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
+| `civil.zoning_envelope` | Derive a parcel's buildable footprint from a setback per edge, and check a drawn setback zone against it |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |

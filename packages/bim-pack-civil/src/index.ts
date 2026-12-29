@@ -54,6 +54,7 @@ export { CIVIL_SITE_CONSTRAINTS_READ, CIVIL_SITE_EVIDENCE_PINS_READ } from "./si
 export * from "./road-strips";
 export * from "./road-junction-solve";
 export * from "./utility-ground-profile";
+export * from "./cad-utility-revision";
 export * from "./roads";
 export * from "./road-junctions";
 export * from "./road-report";
@@ -65,6 +66,8 @@ export * from "./site-yield-sheet";
 export * from "./plant-list";
 export * from "./massing-fit";
 export * from "./massing-fit-sheet";
+export * from "./zoning-envelope";
+export * from "./zoning-envelope-sheet";
 export * from "./slope-tie-in";
 export * from "./feature-line-exchange";
 export * from "./street-reference";
