@@ -15237,6 +15237,11 @@ export type CivilEdgeRole = "front" | "side" | "rear";
 export type CivilSetbackControl =
   | { readonly value: Measure; readonly source: string; readonly verified?: boolean }
   | { readonly fromParcel: true; readonly source?: string; readonly verified?: boolean };
+/** A height cap with its source and where it is measured from: a datum elevation with its source, or "lowestFloor" of the massing (as civil.massingFit measures). No default. */
+export interface CivilHeightControl {
+  readonly value: Measure; readonly source: string; readonly verified?: boolean;
+  readonly measuredFrom?: { readonly elevation: Measure; readonly source: string } | "lowestFloor";
+}
 export interface CivilZoningEnvelopeSpec {
   readonly display: "imperial" | "metric";
   /** One role per parcel edge, in outline order: edge 0 runs from the parcel's first point to its second. */
@@ -15245,6 +15250,10 @@ export interface CivilZoningEnvelopeSpec {
   readonly setbacks?: { readonly front?: CivilSetbackControl; readonly side?: CivilSetbackControl; readonly rear?: CivilSetbackControl };
   /** The drawn setback zone to check. Left out: the one civil.setback zone inside the parcel, if exactly one. */
   readonly drawnZone?: string;
+  /** The height cap. With a footprint and the cap's base, the result has the envelope solid. */
+  readonly height?: CivilHeightControl;
+  /** A massing group whose highest slab is checked against the height cap. */
+  readonly massing?: string;
 }
 export interface CivilZoningEnvelope {
   readonly schema: "civil-zoning-envelope/1";
@@ -15265,6 +15274,20 @@ export interface CivilZoningEnvelope {
     readonly zoneId: string; readonly zoneName: string | null; readonly area: Measure;
     readonly fit: "matches" | "inside" | "outside"; readonly message: string;
     readonly breaches: readonly { readonly edge: number; readonly role: CivilEdgeRole; readonly over: Measure }[];
+  } | null;
+  /** The height cap as stated; base and top are null when the base is not known. */
+  readonly height: {
+    readonly cap: Measure; readonly source: string; readonly verified: boolean;
+    readonly measuredFrom: "datum" | "lowestFloor" | null; readonly base: Measure | null; readonly baseSource: string | null; readonly top: Measure | null;
+  } | null;
+  /** The buildable footprint from the cap's base up to the cap. */
+  readonly solid: { readonly footprint: readonly PlanPoint[]; readonly base: Measure; readonly top: Measure; readonly height: Measure; readonly volume: Measure } | null;
+  /** The massing group's highest slab against the cap. outside names the slabs above it. */
+  readonly massing: {
+    readonly group: string; readonly groupName: string | null; readonly result: "inside" | "outside" | "unknown"; readonly message: string;
+    readonly lowestFloor: Measure | null; readonly top: Measure | null; readonly height: Measure | null; readonly over: Measure | null;
+    readonly aboveIds: readonly string[]; readonly floorIds: readonly string[]; readonly roofIds: readonly string[];
+    readonly unreadable: readonly { readonly id: string; readonly reason: string }[];
   } | null;
 }
 /** One band of storeys for building.stackFloors. inset is measured from the outline, not the band below. */

@@ -970,6 +970,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("zoning-envelope-height extrudes Lot M-1's footprint to its height cap and finds the tower 12 ft over", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["zoning-envelope-height"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { label: "Option A: bar", value: { state: "derived", footprintSf: 15_300, drawn: "matches", solid: { baseFt: 0, topFt: 75, volumeCf: 1_147_500 }, massing: { result: "inside", heightFt: 49, overFt: null, above: 0 } } },
+      { label: "Option C: podium and tower", value: { state: "derived", massing: { result: "outside", heightFt: 87, overFt: 12, above: 2, message: expect.stringContaining("12 ft over the 75 ft height cap") } } },
+    ]);
+  }, 120_000);
+
   it("site-yield-sheet places a live yield block whose figures follow the parcel's stored FAR", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["site-yield-sheet"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.report).toMatchObject([

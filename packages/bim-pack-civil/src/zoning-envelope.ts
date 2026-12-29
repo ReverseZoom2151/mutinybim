@@ -1,6 +1,7 @@
-import { areaRingsProblem, clipConvexHalfPlane, isConvexRing, isLiveElement, segmentCovered3, signedPolygonArea, stockSizeText, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, clipConvexHalfPlane, isConvexRing, isLiveElement, organizationOf, segmentCovered3, signedPolygonArea, stockSizeText, type Vec2 } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { exceedsLimit, readMassingSlabs } from "./massing-fit";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM } from "./site-layout";
 import { containsOutline, findBuildable, formatter } from "./site-yield";
 import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
@@ -20,7 +21,14 @@ import { isZoneOfCivilClass, zoneOutlineOf } from "./site-zoning";
  *
  * When the parcel has a drawn setback zone (`civil.setback`), the read says
  * whether that zone still fits inside the derived footprint, so a hand-drawn
- * envelope left behind by a changed lot or setback is caught. Writes nothing.
+ * envelope left behind by a changed lot or setback is caught.
+ *
+ * Height (#2148, second slice): a height cap with its source, and where it is
+ * measured from, stated each time: a datum elevation with its source, or the
+ * top of the massing's lowest floor (how `civil.massing_fit` measures). The
+ * footprint and the cap give the envelope solid: the footprint from that base
+ * up to the cap. With a massing group named, the read checks the group's
+ * highest slab against the cap and names the slabs above it. Writes nothing.
  */
 
 export const ZONING_ENVELOPE_READ_ID = "civil.zoning_envelope";
@@ -36,6 +44,19 @@ const id = z.string().trim().min(1).max(200);
 const source = z.string().trim().min(1).max(240);
 const verified = z.boolean().optional();
 
+/** Where a height cap is measured from. Always stated: there is no default datum. */
+const measuredFromSchema = z.union([
+  z.strictObject({ elevationMm: z.number().finite().min(-1e7).max(1e7), source }),
+  z.literal("lowest_floor"),
+]);
+
+const heightSchema = z.strictObject({
+  valueMm: z.number().finite().positive().max(1e7),
+  source,
+  verified,
+  measuredFrom: measuredFromSchema.optional(),
+});
+
 const setbackSchema = z.union([
   z.strictObject({ valueMm: z.number().finite().min(0).max(1e7), source, verified }),
   z.strictObject({ fromParcel: z.literal(true), source: source.optional(), verified }),
@@ -49,6 +70,10 @@ const inputSchema = z.strictObject({
   setbacks: z.strictObject({ front: setbackSchema.optional(), side: setbackSchema.optional(), rear: setbackSchema.optional() }).optional(),
   /** The drawn setback zone to compare. Left out: the one `civil.setback` zone inside the parcel, if there is exactly one. */
   drawnZoneId: id.optional(),
+  /** The height cap, with its source and where it is measured from. Left out: no envelope solid and no height check. */
+  height: heightSchema.optional(),
+  /** A massing option (a group of slabs, as `building.stackFloors` writes) to check against the height cap. */
+  massingGroupId: id.optional(),
 });
 
 export type ZoningEnvelopeInput = z.input<typeof inputSchema>;
@@ -79,6 +104,45 @@ export interface ZoningEnvelopeDrawn {
   readonly breaches: readonly { readonly edge: number; readonly role: EdgeRole; readonly overMm: number }[];
 }
 
+export interface ZoningEnvelopeHeight {
+  readonly capMm: number;
+  readonly source: string;
+  readonly verified: boolean;
+  /** datum: from a stated elevation. lowest_floor: from the top of the massing's lowest floor. Null when not stated. */
+  readonly measuredFrom: "datum" | "lowest_floor" | null;
+  /** The elevation the cap is measured from, and the cap's top. Null when not known. */
+  readonly baseMm: number | null;
+  readonly baseSource: string | null;
+  readonly topMm: number | null;
+}
+
+/** The buildable footprint from the height base up to the cap. */
+export interface ZoningEnvelopeSolid {
+  readonly footprint: readonly Vec2[];
+  readonly baseMm: number;
+  readonly topMm: number;
+  readonly heightMm: number;
+  readonly volumeMm3: number;
+}
+
+export interface ZoningEnvelopeMassing {
+  readonly groupId: string;
+  readonly groupName: string | null;
+  /** inside: the highest slab is at or under the cap. outside: over it. unknown: no cap or base, or a slab can't be read. */
+  readonly result: "inside" | "outside" | "unknown";
+  readonly message: string;
+  /** The massing's lowest floor top, highest slab top and the height between the cap's base and that top. */
+  readonly lowestFloorMm: number | null;
+  readonly topMm: number | null;
+  readonly heightMm: number | null;
+  readonly overMm: number | null;
+  /** Slabs whose top is above the cap. */
+  readonly aboveIds: readonly string[];
+  readonly floorIds: readonly string[];
+  readonly roofIds: readonly string[];
+  readonly unreadable: readonly { readonly id: string; readonly reason: string }[];
+}
+
 export interface ZoningEnvelopeResult {
   readonly schema: "civil-zoning-envelope/1";
   readonly parcelId: string;
@@ -97,6 +161,12 @@ export interface ZoningEnvelopeResult {
   readonly footprintAreaMm2: number | null;
   readonly edges: readonly ZoningEnvelopeEdge[];
   readonly drawn: ZoningEnvelopeDrawn | null;
+  /** The height cap, when one was stated. */
+  readonly height: ZoningEnvelopeHeight | null;
+  /** The envelope solid: needs a footprint, a cap and its base. */
+  readonly solid: ZoningEnvelopeSolid | null;
+  /** The massing group's height against the cap, when one was named. */
+  readonly massing: ZoningEnvelopeMassing | null;
 }
 
 type Base = Pick<ZoningEnvelopeResult, "parcelId" | "parcelName" | "display">;
@@ -104,7 +174,7 @@ type Base = Pick<ZoningEnvelopeResult, "parcelId" | "parcelName" | "display">;
 function empty(base: Base, state: ZoningEnvelopeResult["state"], reasons: readonly string[]): ZoningEnvelopeResult {
   return {
     schema: "civil-zoning-envelope/1", ...base, state, geometry: null, reasons, missing: [], unverified: [],
-    parcelAreaMm2: null, footprint: null, footprintAreaMm2: null, edges: [], drawn: null,
+    parcelAreaMm2: null, footprint: null, footprintAreaMm2: null, edges: [], drawn: null, height: null, solid: null, massing: null,
   };
 }
 
@@ -313,13 +383,89 @@ export function evaluateUncheckedZoningEnvelope(model: ModelState, input: unknow
     }
   }
 
-  if (unverified.length > 0) reasons.unshift(`Unverified: ${unverified.join(", ")}. The footprint follows from the stated setbacks; confirm them against the zoning code before relying on it.`);
+  const tall = heightAndMassing(model, request, scope, fmt, footprint, footprintAreaMm2);
+  missing.push(...tall.missing);
+  unverified.push(...tall.unverified);
+  reasons.push(...tall.missing.map((m) => `Missing input: ${m}. Nothing is assumed in its place.`));
+  if (unverified.length > 0) reasons.unshift(`Unverified: ${unverified.join(", ")}. The ${request.height ? "envelope follows from the stated setbacks and height cap" : "footprint follows from the stated setbacks"}; confirm them against the zoning code before relying on it.`);
   return {
     schema: "civil-zoning-envelope/1", ...withParcel,
-    state: unverified.length > 0 ? "not_checked" : "derived",
+    state: unverified.length > 0 || tall.missing.length > 0 ? "not_checked" : "derived",
     geometry: convex ? "exact" : "approximate",
     reasons, missing, unverified, footprint, footprintAreaMm2, drawn,
+    height: tall.height, solid: tall.solid, massing: tall.massing,
   };
+}
+
+type Request = z.output<typeof inputSchema>;
+
+/** The height cap, the envelope solid and the massing's height against the cap. Reads the massing as `civil.massing_fit` does. */
+function heightAndMassing(
+  model: ModelState, request: Request, scope: PackReadScope | undefined, fmt: ReturnType<typeof formatter>,
+  footprint: readonly Vec2[], footprintAreaMm2: number,
+): { height: ZoningEnvelopeHeight | null; solid: ZoningEnvelopeSolid | null; massing: ZoningEnvelopeMassing | null; missing: string[]; unverified: string[] } {
+  const missing: string[] = [];
+  const unverified: string[] = [];
+  const cap = request.height;
+  const from = cap?.measuredFrom;
+  if (cap && cap.verified !== true) unverified.push("height cap");
+  if (cap && from === undefined) missing.push("height.measuredFrom (where the height cap is measured from: a datum elevation with its source, or \"lowest_floor\" of the massing)");
+  if (from === "lowest_floor" && request.massingGroupId === undefined) missing.push("massingGroupId (the height is measured from the massing's lowest floor, so name the massing group)");
+  if (!cap && request.massingGroupId !== undefined) missing.push("height (the height cap to check the massing against)");
+
+  // The massing option, read the way the massing fit reads it.
+  const groupId = request.massingGroupId;
+  const group = groupId === undefined ? undefined : organizationOf(model).groupById.get(groupId);
+  let groupProblem: string | null = null;
+  if (groupId !== undefined && !group) groupProblem = `No group "${groupId}" in the script's reads. Add "organization" to reads.kinds, or create the group first.`;
+  else if (groupId !== undefined && scope && !scope.holdsAll("slab")) groupProblem = `The script's reads do not hold every slab, so the slabs in group "${groupId}" can't all be found. Add "slab" to reads.kinds.`;
+  const slabs = groupId !== undefined && !groupProblem ? readMassingSlabs(model, groupId) : null;
+  const lowestFloorMm = slabs && slabs.floors.length > 0 ? Math.min(...slabs.floors.map((f) => f.topMm)) : null;
+  const tops = slabs ? [...slabs.floors.map((f) => f.topMm), ...slabs.roofs.map((r) => r.topMm)] : [];
+  const massingTopMm = tops.length > 0 ? Math.max(...tops) : null;
+  const label = group?.entry.name ?? groupId ?? "";
+
+  let height: ZoningEnvelopeHeight | null = null;
+  if (cap) {
+    const baseMm = from === undefined ? null : from === "lowest_floor" ? lowestFloorMm : from.elevationMm;
+    const baseSource = from === undefined ? null : from === "lowest_floor" ? (groupId === undefined ? null : `Top of the lowest floor of ${label}`) : from.source;
+    height = {
+      capMm: cap.valueMm, source: cap.source, verified: cap.verified === true,
+      measuredFrom: from === undefined ? null : from === "lowest_floor" ? "lowest_floor" : "datum",
+      baseMm, baseSource, topMm: baseMm === null ? null : baseMm + cap.valueMm,
+    };
+  }
+  const solid: ZoningEnvelopeSolid | null = height && height.baseMm !== null && height.topMm !== null && footprint.length >= 3
+    ? { footprint, baseMm: height.baseMm, topMm: height.topMm, heightMm: height.capMm, volumeMm3: footprintAreaMm2 * height.capMm }
+    : null;
+
+  if (groupId === undefined) return { height, solid, massing: null, missing, unverified };
+  const none = { lowestFloorMm, topMm: massingTopMm, heightMm: null, overMm: null, aboveIds: [] };
+  const base = {
+    groupId, groupName: group?.entry.name ?? null, floorIds: slabs?.floors.map((f) => f.slab.id) ?? [], roofIds: slabs?.roofs.map((r) => r.slab.id) ?? [], unreadable: slabs?.unreadable ?? [],
+  };
+  const unknown = (message: string): ZoningEnvelopeMassing => ({ ...base, ...none, result: "unknown", message });
+  let massing: ZoningEnvelopeMassing;
+  if (groupProblem || !slabs) massing = unknown(groupProblem ?? `Group "${groupId}" can't be read.`);
+  else if (massingTopMm === null) massing = unknown(slabs.unreadable.length > 0 ? `No slab in ${label} can be read, so its height is not checked.` : `Group "${groupId}" holds no slabs to check.`);
+  else if (!height) massing = unknown(`No height cap is stated, so ${label} is not checked for height.`);
+  else if (height.baseMm === null || height.topMm === null) massing = unknown(`${label}: the height cap's base is not known, so its height is not checked.`);
+  else {
+    const capTop = height.topMm;
+    const heightMm = massingTopMm - height.baseMm;
+    const isOver = exceedsLimit(heightMm, height.capMm);
+    const aboveIds = [...slabs.floors.filter((f) => exceedsLimit(f.topMm, capTop)).map((f) => f.slab.id), ...slabs.roofs.filter((r) => exceedsLimit(r.topMm, capTop)).map((r) => r.slab.id)];
+    const n = slabs.unreadable.length;
+    const unread = n === 0 ? "" : ` ${n} slab${n === 1 ? "" : "s"} can't be read, so the check is not proven.`;
+    massing = {
+      ...base, lowestFloorMm, topMm: massingTopMm, heightMm, overMm: isOver ? heightMm - height.capMm : null, aboveIds,
+      result: isOver ? "outside" : n === 0 ? "inside" : "unknown",
+      message: isOver
+        ? `${label} tops out ${fmt.length(heightMm)} above the cap's base, ${fmt.length(heightMm - height.capMm)} over the ${fmt.length(height.capMm)} height cap (${aboveIds.length} slab${aboveIds.length === 1 ? "" : "s"} above it).${unread}`
+        : `${label} tops out ${fmt.length(heightMm)} above the cap's base, within the ${fmt.length(height.capMm)} height cap.${unread}`,
+    };
+  }
+  return { height, solid, massing, missing, unverified };
 }
 
 export const CIVIL_ZONING_ENVELOPE_READ = {

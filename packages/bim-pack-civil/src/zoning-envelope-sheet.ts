@@ -11,7 +11,10 @@ import { EDGE_ROLES, evaluateUncheckedZoningEnvelope, type UncheckedZoningEnvelo
  * stated setbacks, flat. Each time the sheet draws or prints, the template
  * derives the footprint again from the parcel as it is now and checks the
  * drawn setback zone against it: move a parcel corner, change a stored
- * setback or redraw the setback zone, and the sheet follows. Nothing is cached.
+ * setback or redraw the setback zone, and the sheet follows. With a height
+ * cap it also shows the envelope solid, and with a massing group the group's
+ * height against the cap: move or add a floor and the sheet follows. Nothing
+ * is cached.
  */
 
 export const ZONING_ENVELOPE_SHEET_ID = "civil.zoning_envelope";
@@ -30,6 +33,18 @@ export function zoningEnvelopeSheetOptions(input: ZoningEnvelopeInput): { readon
     if (s.source !== undefined) o[`${role}Source`] = s.source;
     if (s.verified !== undefined) o[`${role}Verified`] = s.verified;
   }
+  const h = input.height;
+  if (h) {
+    o.heightMm = h.valueMm;
+    o.heightSource = h.source;
+    if (h.verified !== undefined) o.heightVerified = h.verified;
+    if (h.measuredFrom === "lowest_floor") o.heightFrom = "lowest_floor";
+    else if (h.measuredFrom) {
+      o.heightFrom = h.measuredFrom.elevationMm;
+      o.heightFromSource = h.measuredFrom.source;
+    }
+  }
+  if (input.massingGroupId !== undefined) o.massingGroupId = input.massingGroupId;
   return { subjectId: input.parcelId, options: o };
 }
 
@@ -44,12 +59,23 @@ export function zoningEnvelopeInputFromSheet(subjectId: string, options: Readonl
     setbacks[role] = options[role] === "parcel" ? { fromParcel: true, ...source, ...verified } : { valueMm: options[role], ...source, ...verified };
   }
   const edges = options.edges;
+  const from = options.heightFrom;
+  const height = has("heightMm") ? {
+    height: {
+      valueMm: options.heightMm,
+      source: options.heightSource,
+      ...(has("heightVerified") ? { verified: options.heightVerified } : {}),
+      ...(from === undefined ? {} : { measuredFrom: from === "lowest_floor" ? from : { elevationMm: from, source: options.heightFromSource } }),
+    },
+  } : {};
   return {
     parcelId: subjectId,
     display: options.display,
     ...(edges === undefined ? {} : { edges: typeof edges === "string" ? edges.split(",").map((r) => r.trim()) : edges }),
     setbacks,
     ...(has("drawnZoneId") ? { drawnZoneId: options.drawnZoneId } : {}),
+    ...height,
+    ...(has("massingGroupId") ? { massingGroupId: options.massingGroupId } : {}),
   };
 }
 
@@ -58,6 +84,26 @@ export function zoningEnvelopeStateWords(env: Pick<ZoningEnvelopeResult, "state"
   if (env.state === "derived") return env.geometry === "approximate" ? "DERIVED (APPROXIMATE)" : "DERIVED";
   if (env.state === "blocked") return "NOT DERIVED";
   return env.missing.length > 0 ? "NOT CHECKED (MISSING INPUT)" : "NOT CHECKED (UNVERIFIED)";
+}
+
+/** The height cap, its base, the solid and the massing's top, as sheet rows. */
+function heightRows(env: ZoningEnvelopeResult, fmt: ReturnType<typeof formatter>, metric: boolean): string[][] {
+  const h = env.height;
+  if (!h) return [];
+  const elevation = (mm: number | null) => (mm === null ? "—" : `${mm < 0 ? "-" : ""}${fmt.length(Math.abs(mm))}`);
+  const rows: string[][] = [
+    ["Height cap", fmt.length(h.capMm), h.source, h.verified ? "verified" : "UNVERIFIED"],
+    ["Measured from", h.measuredFrom === null ? "not stated" : h.measuredFrom === "datum" ? `datum at ${elevation(h.baseMm)}` : `lowest floor, at ${elevation(h.baseMm)}`, h.baseSource ?? "not stated", "—"],
+  ];
+  const s = env.solid;
+  rows.push(s
+    ? ["Envelope solid", `${elevation(s.baseMm)} to ${elevation(s.topMm)}, ${metric ? `${(s.volumeMm3 / 1e9).toLocaleString("en-US", { maximumFractionDigits: 0 })} m³` : `${Math.round(s.volumeMm3 / (304.8 ** 3)).toLocaleString("en-US")} cf`}`, "Buildable footprint up to the cap", "—"]
+    : ["Envelope solid", "not built", "Needs a footprint, a height cap and its base", "—"]);
+  const m = env.massing;
+  if (m) {
+    rows.push(["Massing top", m.topMm === null ? "—" : `${elevation(m.topMm)}${m.heightMm === null ? "" : `, ${fmt.length(m.heightMm)} above the base`}`, m.groupName ?? m.groupId, m.result === "outside" ? `OVER by ${fmt.length(m.overMm ?? 0)}` : m.result === "inside" ? "within the cap" : "not checked"]);
+  }
+  return rows;
 }
 
 /** The sheet spec for a worked envelope (exported for tests and the Showcase). */
@@ -69,6 +115,7 @@ export function zoningEnvelopeSheetSpec(env: ZoningEnvelopeResult): CalcSheetSpe
   const resultRows: string[][] = [
     ["Result", zoningEnvelopeStateWords(env)],
     ...(env.drawn ? [["Drawn setback zone", env.drawn.message]] : []),
+    ...(env.massing ? [["Massing height", env.massing.message]] : []),
     ...env.reasons.map((r) => ["Why", r]),
   ];
   return {
@@ -94,10 +141,14 @@ export function zoningEnvelopeSheetSpec(env: ZoningEnvelopeResult): CalcSheetSpe
           e.source ?? "not stated", e.setbackMm === null ? "—" : e.verified ? "verified" : "UNVERIFIED",
         ]),
       },
+      ...(env.height ? [{ title: "Height and envelope solid", headers: ["Line", "Value", "Source", "Checked"], rows: heightRows(env, fmt, metric) }] : []),
       { title: "Result", headers: ["Line", "Detail"], rows: resultRows },
     ],
     result: { key: "footprint_area", label: "Buildable footprint" },
-    reads: [env.parcelId, ...(env.drawn ? [env.drawn.zoneId] : [])].map(asElementId),
+    reads: [...new Set([
+      env.parcelId, ...(env.drawn ? [env.drawn.zoneId] : []),
+      ...(env.massing ? [env.massing.groupId, ...env.massing.floorIds, ...env.massing.roofIds, ...env.massing.unreadable.map((u) => u.id)] : []),
+    ])].map(asElementId),
   };
 }
 
@@ -108,8 +159,11 @@ export const ZONING_ENVELOPE_SHEET: CalcSheetTemplateRow = {
   subjectKinds: ["zone"],
   additionalReads(_model, request) {
     // A setback drawn after a report was cached can become the parcel's match.
+    // A slab joining the massing group, or a level moving, can change the height check.
     const id = request.options?.drawnZoneId;
-    return (el) => id !== undefined ? el.id === id : el.kind === "zone" && isZoneOfCivilClass(el, SITE_LAYOUT_CLASS.setback);
+    const groupId = request.options?.massingGroupId;
+    return (el) => (id !== undefined ? el.id === id : el.kind === "zone" && isZoneOfCivilClass(el, SITE_LAYOUT_CLASS.setback))
+      || (groupId !== undefined && (el.id === groupId || el.kind === "level" || (el.kind === "slab" && el.groupId === groupId)));
   },
   build(model: ModelState, request) {
     if (!request.subjectId) return { refused: "Pick the parcel (a civil.parcel zone) this envelope is for." };

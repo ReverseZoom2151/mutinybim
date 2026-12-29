@@ -99,7 +99,7 @@ export interface MassingFitResult {
   readonly breaches: readonly MassingFitBreach[];
 }
 
-interface Floor {
+export interface MassingFloor {
   readonly slab: Slab;
   readonly use: string;
   readonly topMm: number;
@@ -118,7 +118,42 @@ function blocked(base: Pick<MassingFitResult, "groupId" | "groupName" | "parcelI
 
 const isDeleted = (el: BimElement | undefined) => !el || ("deleted" in el && el.deleted === true);
 /** Exact fits stay inside: allow only roundoff from adding many areas or heights. */
-const over = (value: number, limit: number) => value - limit > 4 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(limit), 1);
+export const exceedsLimit = (value: number, limit: number) => value - limit > 4 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(limit), 1);
+const over = exceedsLimit;
+
+/** One massing option's slabs, as the massing fit reads them: floors, roof slabs, and the slabs it can't measure with why. */
+export interface MassingSlabs {
+  readonly floors: readonly MassingFloor[];
+  readonly roofs: readonly { readonly slab: Slab; readonly topMm: number }[];
+  readonly unreadable: readonly { readonly id: string; readonly reason: string }[];
+  readonly otherMembers: number;
+}
+
+/** Reads the slabs in a group: a slab whose use starts `struct.roof` is a roof, any other flat slab on a level is a floor. Shared with `civil.zoning_envelope`'s height check. */
+export function readMassingSlabs(model: ModelState, groupId: string): MassingSlabs {
+  const floors: MassingFloor[] = [];
+  const roofs: { slab: Slab; topMm: number }[] = [];
+  const unreadable: { id: string; reason: string }[] = [];
+  let otherMembers = 0;
+  for (const memberId of explicitGroupMemberIds(model.elements, groupId)) {
+    const el = model.elements[memberId];
+    if (isDeleted(el) || !el) continue;
+    if (el.kind !== "slab") { otherMembers++; continue; }
+    const slab = el as Slab;
+    const levelId = slab.placement?.kind === "area" ? slab.placement.levelId : undefined;
+    const level = levelId ? model.elements[levelId] : undefined;
+    if (level?.kind !== "level") { unreadable.push({ id: slab.id, reason: levelId ? `its level "${levelId}" isn't in the script's reads` : "it has no area placement on a level" }); continue; }
+    const range = slabTopRange(slab);
+    if (range.lowMm !== range.highMm) { unreadable.push({ id: slab.id, reason: "it is sloped, so it has no one floor height" }); continue; }
+    const rings = measuredPlanRings(slab);
+    if (!rings) { unreadable.push({ id: slab.id, reason: "its outline or holes can't be measured" }); continue; }
+    const topMm = level.elevationMm + range.highMm;
+    const use = typeof slab.values?.[MASSING_USE_KEY] === "string" ? String(slab.values[MASSING_USE_KEY]) : "";
+    if (use.startsWith(ROOF_USE_PREFIX)) roofs.push({ slab, topMm });
+    else floors.push({ slab, use, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
+  }
+  return { floors, roofs, unreadable, otherMembers };
+}
 
 /** Checks one massing option (a group of slabs) against a parcel's zoning envelope. Pure: reads, writes nothing. */
 export function evaluateMassingFit(model: ModelState, input: MassingFitInput, scope?: PackReadScope): MassingFitResult | { readonly refused: string } {
@@ -155,27 +190,7 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   }
 
   // The option: the slabs in the group, floors and roof. Anything that can't be measured is named.
-  const floors: Floor[] = [];
-  const roofs: { slab: Slab; topMm: number }[] = [];
-  const unreadable: { id: string; reason: string }[] = [];
-  let otherMembers = 0;
-  for (const memberId of explicitGroupMemberIds(model.elements, request.groupId)) {
-    const el = model.elements[memberId];
-    if (isDeleted(el) || !el) continue;
-    if (el.kind !== "slab") { otherMembers++; continue; }
-    const slab = el as Slab;
-    const levelId = slab.placement?.kind === "area" ? slab.placement.levelId : undefined;
-    const level = levelId ? model.elements[levelId] : undefined;
-    if (level?.kind !== "level") { unreadable.push({ id: slab.id, reason: levelId ? `its level "${levelId}" isn't in the script's reads` : "it has no area placement on a level" }); continue; }
-    const range = slabTopRange(slab);
-    if (range.lowMm !== range.highMm) { unreadable.push({ id: slab.id, reason: "it is sloped, so it has no one floor height" }); continue; }
-    const rings = measuredPlanRings(slab);
-    if (!rings) { unreadable.push({ id: slab.id, reason: "its outline or holes can't be measured" }); continue; }
-    const topMm = level.elevationMm + range.highMm;
-    const use = typeof slab.values?.[MASSING_USE_KEY] === "string" ? String(slab.values[MASSING_USE_KEY]) : "";
-    if (use.startsWith(ROOF_USE_PREFIX)) roofs.push({ slab, topMm });
-    else floors.push({ slab, use, topMm, areaMm2: rings.netAreaMm2, outline: rings.outline, holes: rings.holes });
-  }
+  const { floors, roofs, unreadable, otherMembers } = readMassingSlabs(model, request.groupId);
   if (floors.length === 0 && unreadable.length === 0) {
     return blocked(withZone, `Group "${request.groupId}" holds no floor slabs to check.`);
   }
@@ -190,7 +205,7 @@ export function evaluateUncheckedMassingFit(model: ModelState, input: unknown, s
   for (const u of unreadable) reasons.push(`Slab ${u.id} can't be read: ${u.reason}. Its area and height are not counted, so the fit is not proven.`);
 
   const tops = [...new Set(floors.map((f) => Math.round(f.topMm)))].sort((a, b) => a - b);
-  const storeyOf = (f: Floor) => tops.indexOf(Math.round(f.topMm)) + 1;
+  const storeyOf = (f: MassingFloor) => tops.indexOf(Math.round(f.topMm)) + 1;
   const grossAreaMm2 = floors.reduce((sum, f) => sum + f.areaMm2, 0);
   const baseMm = floors.length > 0 ? Math.min(...floors.map((f) => f.topMm)) : null;
   const topMm = floors.length + roofs.length > 0 ? Math.max(...floors.map((f) => f.topMm), ...roofs.map((r) => r.topMm)) : null;
