@@ -23,7 +23,8 @@ import {
   roomText,
 } from "@permitzip/bim-kernel";
 import { distributionOf } from "../connections/systems";
-import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
+import { isLightingController } from "../controls/switch-groups";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 
 /**
  * Live Lighting Controls Diagram (`kind: "electrical.controls_diagram"`):
@@ -63,14 +64,6 @@ function partTypeOf(elements: Elements, part: PartInstance): PartTypeElement | n
   return t?.kind === "part_type" ? t : null;
 }
 
-function isControllerPart(type: PartTypeElement | null): boolean {
-  if (!type) return false;
-  return (
-    type.definition.category === "electrical_device" &&
-    /(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(type.definition.familyName)
-  );
-}
-
 function partMark(part: PartInstance): string {
   const m = part.mark?.trim();
   if (m) return m;
@@ -84,10 +77,6 @@ function normalizedLeg(part: PartInstance): string {
 
 function emergencyModeOf(part: PartInstance, type: PartTypeElement | null): "none" | "unswitched" | "switched" {
   return readControlEmergencyMode(part, type);
-}
-
-function protocolOf(part: PartInstance, type: PartTypeElement | null): string {
-  return readControlProtocol(part, type);
 }
 
 interface ZoneEntry {
@@ -131,7 +120,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       reads.add(el.id);
       reads.add(el.typeId);
       const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
-      if (isControllerPart(type)) bucket.controllers.push(el);
+      if (isLightingController(el, type)) bucket.controllers.push(el);
       else bucket.loads.push(el);
       byLeg.set(leg, bucket);
     } else if (cat === "lighting_fixture" && emergencyModeOf(el, type) === "unswitched") {
@@ -183,25 +172,13 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       const link = linkByMember.get(p.id);
       const pnl = registerPanel(link);
       if (pnl) zonePanels.set(pnl.id, pnl);
-      if (!protocol) {
-        const pr = protocolOf(p, t);
-        if (pr && pr !== "line_voltage") protocol = pr;
-      }
+      protocol = preferZoneProtocol(protocol, readControlProtocol(p, t));
       const em = emergencyModeOf(p, t);
       if (em === "unswitched") hasUnswitchedEm = true;
       else if (em === "switched") hasSwitchedEm = true;
-      if (!isControllerPart(t)) {
+      if (!isLightingController(p, t)) {
         const w = p.values.watts ?? t?.definition.typeValues.watts ?? p.values.load ?? t?.definition.typeValues.load;
         if (typeof w === "number" && Number.isFinite(w)) totalWatts += w;
-      }
-    }
-    if (!protocol) {
-      for (const p of allParts) {
-        const pr = protocolOf(p, partTypeOf(elements, p));
-        if (pr) {
-          protocol = pr;
-          break;
-        }
       }
     }
     const emSummary = hasSwitchedEm

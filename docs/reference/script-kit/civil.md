@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
+- [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -57,16 +58,22 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.alignment`](#civilalignment): Draw a stationed road centreline on a level: corner points in order, a radius where a corner is rounded by a tangent curve, and heights by station.
 - [`civil.road`](#civilroad): Lay a road along a centreline from strips listed outward on each side: lane, shoulder, parking, cycle_lane, median, gutter, curb, sidewalk or verge.
 - [`civil.roadReport`](#civilroadreport): A road's strips from far left to far right, each with its length along its own middle, plan area and volume (null with no depth), and the height of every edge at the stations you ask for. problems lists strips that aren't drawn, gaps, overlaps, a profile that stops short, and materials or depths nobody gave.
+- [`civil.pool`](#civilpool): Lay out a pool: a rectangle or a freeform outline with rounded corners, water depths along a line (level, sloped and deep stretches), steps, benches and ledges standing off its straight sides, an interior finish, a coping and a deck.
+- [`civil.poolReport`](#civilpoolreport): A pool's water area and volume, perimeter, least and greatest depth, elevations, floor slopes, inside faces (floor on the slope, walls to the underside of the coping, tops and faces of steps, each once), each part's area, volume and material, and the height of every step down. problems lists parts someone deleted and materials nobody gave.
 - [`civil.roadGround`](#civilroadground): A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all.
 - [`civil.gradeRoad`](#civilgraderoad): Make a proposed grading surface from a road: the underside of its layers, or its finished top, with side slopes out to the ground you name.
 - [`civil.junction`](#civiljunction): Join a side road to a through road (a T-junction) with a radius at each corner.
 - [`civil.junctionReport`](#civiljunctionreport): One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it.
 - [`civil.roadNetwork`](#civilroadnetwork): Every road as edges between nodes.
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
+- [`civil.reviewCadastralParcels`](#civilreviewcadastralparcels): Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
+- [`civil.zoningEnvelope`](#civilzoningenvelope): Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored.
 - [`civil.massingFit`](#civilmassingfit): Checks one massing option, the slabs in a group, against a parcel's zoning envelope, the same envelope civil.yieldStudy reads: every floor inside the setback zone, the top (lowest floor to highest slab) under the height cap, the footprint under the coverage cap and the gross area under the FAR cap.
 - [`civil.placeMassingFit`](#civilplacemassingfit): Places one massing option's fit on a sheet as a live calculation block: storeys, height, footprint and gross area against the target, each envelope check with its source and every breach, as civil.massingFit works them.
+- [`civil.compareMassing`](#civilcomparemassing): Compares one to six massing options on one parcel, each the slabs in a group of its own (what building.stackFloors writes), in one read and one table.
+- [`civil.placeMassingComparison`](#civilplacemassingcomparison): Places the massing comparison on a sheet as one live table: a row per option with gross floor area, storeys, height, lot coverage, pass or fail and the worst breach, as civil.compareMassing works them, then every breach with by how much and where, and every open check.
 - [`civil.featureLineExchange`](#civilfeaturelineexchange): Which grading feature lines an IFC export writes as true 3D curves (an IfcPolyline in an Axis / Curve3D representation, placed in its storey), with each curve's points, low and high heights and 3D length, and why any line has none.
 - [`civil.placeFeatureLineExchange`](#civilplacefeaturelineexchange): Places a live table of feature lines as an IFC file states them on a sheet (calculation block civil.feature_line_exchange): each line written as a 3D curve with its points, low and high heights and 3D length, and each line without one with the reason, as civil.featureLineExchange reads them.
 - [`civil.importStreetReference`](#civilimportstreetreference): Places the street centerlines of an OpenStreetMap GeoJSON export on the plan as reference linework (civil.street_reference), laid out from the site's latitude, longitude and true north and cut to a circle of up to 2 km about its base point.
@@ -814,6 +821,36 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.15) });
     const r = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-survey-ground", unit: "m", bindings: [{ segment: run.segment(1), layer: "SAN-1", z: "invert" }] });
     ctx.report("SAN-1 survey revision", r.rows[0]);
+  },
+});
+```
+
+</details>
+
+## civil.regradeToCadSurvey
+
+Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what its height marks. The end whose surveyed invert is within `tolerance` (default 3 mm) of the saved one keeps its height; the other end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the line sits further than `planTolerance` (default 100 mm) from the pipe in plan, the pipe has recorded inverts, or the review would not read the line. `state: "matches"` with no graded pieces when the pipe already matches. One pipe per call: preview it, then apply. See the cad-survey-regrade example.
+
+```ts
+regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, regrade, re-grade, slope, pipe, invert, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
+    const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
+    ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
   },
 });
 ```
@@ -1878,6 +1915,144 @@ export default defineScript({
 
 </details>
 
+## civil.pool
+
+Lay out a pool: a rectangle or a freeform outline with rounded corners, water depths along a line (level, sloped and deep stretches), steps, benches and ledges standing off its straight sides, an interior finish, a coping and a deck. The pool element is the water; every other part is its own element with a material and quantity, worked out from the pool each time. Plans print the depths and where the floor changes slope. replace: true changes an existing pool and keeps its parts' ids. Refuses an outline that crosses itself, depths that don't reach both ends, a floor that drops straight down, steps that leave the pool, overlap or go under its floor, and a coping or deck that doesn't fit. Architectural layout only: no shell, reinforcement, ground, water systems or pool code. Returns the pool's id.
+
+```ts
+pool(ctx: ScriptContext, spec: PoolSpec): string
+```
+
+Topics: pool, swimming pool, water, coping, deck, steps, bench, ledge, freeform, depth, C-136, shallow end, deep end, waterline
+
+Search phrases: lay out a swimming pool, freeform pool, pool steps and bench, pool coping and deck
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- pool
+ * Lays out a freeform pool with a sloping floor, steps and a bench, finishes, a coping and a deck, and puts its plan, a
+ * section and live quantities on a sheet. Every size here is made up. No pool code, structure or water system is checked.
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { ft, in: inch, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-137", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay out a pool with its steps, finishes, coping and deck, and list its quantities on a new sheet." });
+    const level = building.level(ctx, { name: "Pool terrace", elevation: ft(130) });
+    const pool = civil.pool(ctx, {
+      name: "Garden pool", level, waterBelow: inch(5),
+      // The south-east corner is rounded, and the north side steps in.
+      outline: [{ x: ft(0), y: ft(0) }, { x: ft(36), y: ft(0), radius: ft(6) }, { x: ft(36), y: ft(18) }, { x: ft(16), y: ft(18), radius: ft(4) }, { x: ft(12), y: ft(14), radius: ft(4) }, { x: ft(0), y: ft(14) }],
+      floor: { from: { x: ft(0), y: ft(0) }, toward: { x: ft(1), y: ft(0) }, depths: [{ along: ft(0), depth: ft(3.5) }, { along: ft(12), depth: ft(4) }, { along: ft(26), depth: ft(7) }, { along: ft(36), depth: ft(7) }] },
+      features: [
+        { kind: "steps", name: "Entry steps", side: 5, from: ft(3), length: ft(8), treads: [{ run: inch(12), depth: inch(9) }, { run: inch(12), depth: inch(18) }, { run: inch(12), depth: inch(27) }], material: "architecture.ceramic_tile" },
+        { kind: "bench", name: "Deep end bench", side: 2, from: ft(1), length: ft(8), treads: [{ run: inch(18), depth: inch(20) }], material: "architecture.ceramic_tile" },
+      ],
+      finish: { thickness: inch(0.5), floorMaterial: "architecture.ceramic_tile", wallMaterial: "architecture.ceramic_tile" },
+      coping: { width: inch(12), thickness: inch(2), overhang: inch(1.5), material: "architecture.limestone" },
+      deck: { thickness: inch(4), outline: [{ x: ft(-6), y: ft(-6) }, { x: ft(44), y: ft(-6) }, { x: ft(44), y: ft(26) }, { x: ft(-6), y: ft(26) }], material: "civil.concrete_sidewalk" },
+    });
+
+    const report = civil.poolReport(ctx, { pool });
+    ctx.report("Garden pool", {
+      water: `${report.waterAreaM2.toFixed(2)} m², ${report.waterVolumeM3.toFixed(2)} m³`,
+      depthMm: [Math.round(report.shallowestMm), Math.round(report.deepestMm)],
+      insideFacesM2: Number(report.interiorM2.total.toFixed(2)),
+      parts: report.parts.map((p) => `${p.name}: ${p.areaM2.toFixed(2)} m²`),
+      problems: report.problems.map((p) => p.message),
+      notChecked: report.notChecked,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "Garden pool plan", scale: 120, discipline: "civil", crop: { from: { x: ft(-8), y: ft(-8) }, to: { x: ft(46), y: ft(28) } } });
+    const section = documents.sectionView(ctx, { name: "Garden pool section", from: { x: ft(-8), y: ft(5) }, to: { x: ft(46), y: ft(5) }, scale: 120, depth: ft(4), discipline: "civil", crop: { from: { x: ft(0), y: ft(121) }, to: { x: ft(54), y: ft(132) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "GARDEN POOL", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(66) });
+    documents.place(ctx, sheet, section, { x: mm(97), y: mm(150) });
+    // Live: changing the pool redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.pool_quantities", { x: mm(182), y: mm(20) }, { subjectId: pool, title: "GARDEN POOL QUANTITIES" });
+  },
+});
+```
+
+</details>
+
+## civil.poolReport
+
+A pool's water area and volume, perimeter, least and greatest depth, elevations, floor slopes, inside faces (floor on the slope, walls to the underside of the coping, tops and faces of steps, each once), each part's area, volume and material, and the height of every step down. problems lists parts someone deleted and materials nobody gave. Edits nothing. The live sheet block civil.pool_quantities prints it on a pool.
+
+```ts
+poolReport(ctx: ScriptContext, spec: PoolReportSpec): PoolReport
+```
+
+Topics: pool, swimming pool, water, coping, deck, steps, bench, ledge, freeform, depth, C-136, pool volume, pool finish area, gallons
+
+Search phrases: pool volume in gallons, pool finish takeoff, pool quantities
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- pool
+ * Lays out a freeform pool with a sloping floor, steps and a bench, finishes, a coping and a deck, and puts its plan, a
+ * section and live quantities on a sheet. Every size here is made up. No pool code, structure or water system is checked.
+ */
+import { building, civil, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { ft, in: inch, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-137", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay out a pool with its steps, finishes, coping and deck, and list its quantities on a new sheet." });
+    const level = building.level(ctx, { name: "Pool terrace", elevation: ft(130) });
+    const pool = civil.pool(ctx, {
+      name: "Garden pool", level, waterBelow: inch(5),
+      // The south-east corner is rounded, and the north side steps in.
+      outline: [{ x: ft(0), y: ft(0) }, { x: ft(36), y: ft(0), radius: ft(6) }, { x: ft(36), y: ft(18) }, { x: ft(16), y: ft(18), radius: ft(4) }, { x: ft(12), y: ft(14), radius: ft(4) }, { x: ft(0), y: ft(14) }],
+      floor: { from: { x: ft(0), y: ft(0) }, toward: { x: ft(1), y: ft(0) }, depths: [{ along: ft(0), depth: ft(3.5) }, { along: ft(12), depth: ft(4) }, { along: ft(26), depth: ft(7) }, { along: ft(36), depth: ft(7) }] },
+      features: [
+        { kind: "steps", name: "Entry steps", side: 5, from: ft(3), length: ft(8), treads: [{ run: inch(12), depth: inch(9) }, { run: inch(12), depth: inch(18) }, { run: inch(12), depth: inch(27) }], material: "architecture.ceramic_tile" },
+        { kind: "bench", name: "Deep end bench", side: 2, from: ft(1), length: ft(8), treads: [{ run: inch(18), depth: inch(20) }], material: "architecture.ceramic_tile" },
+      ],
+      finish: { thickness: inch(0.5), floorMaterial: "architecture.ceramic_tile", wallMaterial: "architecture.ceramic_tile" },
+      coping: { width: inch(12), thickness: inch(2), overhang: inch(1.5), material: "architecture.limestone" },
+      deck: { thickness: inch(4), outline: [{ x: ft(-6), y: ft(-6) }, { x: ft(44), y: ft(-6) }, { x: ft(44), y: ft(26) }, { x: ft(-6), y: ft(26) }], material: "civil.concrete_sidewalk" },
+    });
+
+    const report = civil.poolReport(ctx, { pool });
+    ctx.report("Garden pool", {
+      water: `${report.waterAreaM2.toFixed(2)} m², ${report.waterVolumeM3.toFixed(2)} m³`,
+      depthMm: [Math.round(report.shallowestMm), Math.round(report.deepestMm)],
+      insideFacesM2: Number(report.interiorM2.total.toFixed(2)),
+      parts: report.parts.map((p) => `${p.name}: ${p.areaM2.toFixed(2)} m²`),
+      problems: report.problems.map((p) => p.message),
+      notChecked: report.notChecked,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "Garden pool plan", scale: 120, discipline: "civil", crop: { from: { x: ft(-8), y: ft(-8) }, to: { x: ft(46), y: ft(28) } } });
+    const section = documents.sectionView(ctx, { name: "Garden pool section", from: { x: ft(-8), y: ft(5) }, to: { x: ft(46), y: ft(5) }, scale: 120, depth: ft(4), discipline: "civil", crop: { from: { x: ft(0), y: ft(121) }, to: { x: ft(54), y: ft(132) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "GARDEN POOL", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(66) });
+    documents.place(ctx, sheet, section, { x: mm(97), y: mm(150) });
+    // Live: changing the pool redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.pool_quantities", { x: mm(182), y: mm(20) }, { subjectId: pool, title: "GARDEN POOL QUANTITIES" });
+  },
+});
+```
+
+</details>
+
 ## civil.roadGround
 
 A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all. It measures to the underside of the road's layers, or at: "finish" to the top. slopes gives the run for a rise of 1 in cut and in fill and the furthest to look; without them only the ground under the road counts. No total is given when some of the road has no ground under it or a slope doesn't land, and notCompared says where. surfaces lists what civil.gradeRoad made from this road and whether each still fits. Edits nothing. The live sheet block civil.road_ground prints it on a centreline, with options ground, road, at, every, cutRun, fillRun and maxDistance (mm).
@@ -2276,6 +2451,63 @@ export default defineScript({
 
 </details>
 
+## civil.reviewCadastralParcels
+
+Reads every parcel in one GeoJSON FeatureCollection (with a crs member), WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its own, in the file's order, with its name from the feature's name, parcel or id: read, with corners, ground area, perimeter, grid and model coordinates, or turned away with the reason (holes, an open, repeated or self-crossing ring, not a Polygon). Adds up the read parcels' areas (overlaps are not taken out). A problem with the whole file refuses the run: another CRS (nothing is reprojected or fetched), a GeoJSON with no crs member or conflicting CRS names, files over 1 MiB, 200 parcels or 10,000 corners. An optional sha384 or sha512 digest refuses a changed file. With keepOnLevel it proposes one civil.parcel zone per parcel, only when every parcel was read, saved only when the person applies the run. A reference, not a survey. Async: await it.
+
+```ts
+reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>
+```
+
+Topics: civil, cadastral, parcels, lots, lot consolidation, survey file, geojson, featurecollection, wkt, multipolygon, crs, epsg, state plane, grid scale, site frame, civil.parcel, C-140
+
+Search phrases: import several parcels from geojson, read all the lots in a survey file, lot consolidation from a parcel file, bring parcels from a multipolygon, which parcels in the file can be read
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Bring several lots from one survey file into the model, for lot consolidation.
+ *
+ * The script sets a made-up project base point and a projected CRS (NAD83
+ * State Plane, US survey feet), then reads three adjoining 50 ft by 60 ft lots
+ * given as one WKT MULTIPOLYGON in that CRS. Each lot is placed through the
+ * site frame and reported on its own. Every lot was read, so the review
+ * proposes one civil.parcel zone per lot: normal edits, saved only when the
+ * person applies the run. A lot turned away (a hole, a self-crossing ring)
+ * would be reported with its reason, and nothing would be proposed.
+ * npm run example -- cadastral-parcels
+ */
+import { building, civil, defineScript, units } from "@permitzip/bim-script";
+
+/** US survey feet in millimetres. */
+const FTUS = 1_200_000 / 3937;
+const lot = (west: number) => `((${west} 2000020, ${west + 50} 2000020, ${west + 50} 2000080, ${west} 2000080, ${west} 2000020))`;
+const LOTS = `MULTIPOLYGON (${[1500010, 1500060, 1500110].map(lot).join(", ")})`;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // The lots' grid positions are near this made-up base point.
+    ctx.edit({ type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 1_500_000 * FTUS, northSouth: 2_000_000 * FTUS, elevation: 0 } });
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = await civil.reviewCadastralParcels(ctx, { text: LOTS, fileName: "SYN-LOTS.wkt", crsCode: "EPSG:2283", keepOnLevel: level });
+    ctx.report("Cadastral lots", {
+      features: review.features, read: review.read, refused: review.refused, totalAreaM2: review.totalAreaM2,
+      lots: review.parcels.map((p) => ({ index: p.index, status: p.status, areaM2: p.parcel?.areaM2 ?? null, reason: p.reason ?? null, proposedZone: p.proposedZone?.name ?? null })),
+      note: review.note,
+    });
+    ctx.label(`${review.read} lots read, ${review.totalAreaM2} m² together, proposed as parcel zones`);
+  },
+});
+```
+
+</details>
+
 ## civil.yieldStudy
 
 Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.
@@ -2413,6 +2645,76 @@ export default defineScript({
       before: { units: before.units, binding: before.binding },
       after: { units: after.units, binding: after.binding, bindingMessage: after.bindingMessage },
     });
+  },
+});
+```
+
+</details>
+
+## civil.zoningEnvelope
+
+Derives a parcel's buildable footprint from its setbacks: give each parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or fromParcel: true for the feet value civil.setZoningRequirements stored. Each edge moves inward by its setback: a convex parcel's footprint is exact, a concave one's is flagged approximate (corners mitred), and one whose offset folds over itself is blocked, never guessed. Reports every edge with its role, length, setback and source, the parcel and footprint areas, and checks the drawn civil.setback zone in the parcel against the footprint (matches, inside, or outside with which setback it breaks and by how much), so a hand-drawn envelope left stale by a changed lot or setback is caught. A missing role or setback gives not_checked with no footprint; an unverified one gives the footprint, still not_checked. Nothing is assumed. Writes nothing.
+
+```ts
+zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope
+```
+
+Topics: civil, zoning envelope, buildable footprint, buildable area, setbacks, setback per edge, front setback, side setback, rear setback, edge roles, inward offset, parcel, stale setback line, not checked, C-117
+
+Search phrases: derive the buildable footprint from setbacks, offset the parcel by its setbacks, where can I build on this lot, check the drawn setback line is still right, buildable envelope from zoning
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Zoning envelope on the Showcase's Parcel B-1: the buildable footprint its
+ * setbacks leave, derived from the parcel outline instead of drawn by hand.
+ * Each parcel edge gets a role, in outline order from the first point: the
+ * south edge is the front, then the east side, the north rear and the west
+ * side. The front and side setbacks are made up for this example and say so.
+ * The rear setback is the 12 ft stored on the parcel and is not marked
+ * verified, so the footprint is shown but the result stays not_checked, the
+ * way the C-117 sheet shows it. A second run asks for a 25 ft front setback:
+ * the setback zone drawn on C-100 no longer fits, and the read says by how
+ * much. Reads only; writes nothing.
+ *
+ * Run: npm run example -- zoning-envelope --showcase
+ */
+import { defineScript, civil, units, type CivilZoningEnvelopeSpec } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["zone"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Derive Parcel B-1's buildable footprint from its setbacks");
+    const spec: CivilZoningEnvelopeSpec = {
+      display: "imperial",
+      edges: ["front", "side", "rear", "side"],
+      setbacks: {
+        front: { value: units.ft(15), source: table + ", front yard", verified: true },
+        side: { value: units.ft(10), source: table + ", side yard", verified: true },
+        rear: { fromParcel: true },
+      },
+    };
+    const env = civil.zoningEnvelope(ctx, "civil-parcel-1", spec);
+    ctx.report("Parcel B-1 envelope", {
+      state: env.state,
+      geometry: env.geometry,
+      parcelSf: sf(env.parcelArea),
+      footprintSf: sf(env.footprintArea),
+      edges: env.edges.map((e) => `${e.index} ${e.role}: ${e.setback ? units.in_(e.setback, "ft") : "-"} ft (${e.source ?? "not stated"}${e.verified ? "" : ", unverified"})`),
+      drawn: env.drawn?.message ?? null,
+      reasons: env.reasons,
+    });
+    // Without the Showcase's parcel there is nothing to derive: the read says so.
+    if (env.state === "blocked") return;
+
+    const deeper = civil.zoningEnvelope(ctx, "civil-parcel-1", { ...spec, setbacks: { ...spec.setbacks, front: { value: units.ft(25), source: "What-if: a deeper front yard", verified: true } } });
+    ctx.report("With a 25 ft front setback", { footprintSf: sf(deeper.footprintArea), drawn: deeper.drawn?.fit ?? null, message: deeper.drawn?.message ?? null });
   },
 });
 ```
@@ -2570,6 +2872,182 @@ export default defineScript({
       envelope: option.envelope,
       breaches: option.breaches.map((b) => b.message),
       checks: option.fit?.checks.map((c) => `${c.label}: ${c.value} against ${c.limit} (${c.result})`),
+    });
+  },
+});
+```
+
+</details>
+
+## civil.compareMassing
+
+Compares one to six massing options on one parcel, each the slabs in a group of its own (what building.stackFloors writes), in one read and one table. Each row is the option's own civil.massingFit against the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot coverage (footprint over the parcel's area), pass or fail in the envelope (inside, outside, or unknown when a control is open) and the worst breach, the one furthest over its own limit (setbacks: the share of the floor outside). Units and cost come from cost.proForma on each option's group when you pass proForma with your own assumptions (without groups; the roof use is ignored for you); otherwise, or when an option has no modelled dwellings or priced floor area, they read not available with the reason, never zero. A group that isn't there is a blocked row with the reason, not dropped. No ranking and no score. Writes nothing.
+
+```ts
+compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison
+```
+
+Topics: civil, massing, massing options, compare massing, option comparison, side by side, option table, gross area, storeys, lot coverage, envelope fit, worst breach, units, pro forma, not available, C-138
+
+Search phrases: compare massing options, compare gross floor area, which massing option fits the zoning, table of massing options, compare options gross area storeys coverage, massing options side by side
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Massing compare: the three massing options on Showcase Lot M-1 (the bar, the
+ * L and the podium with a tower of C-121), side by side in one read and one
+ * table. Each row is the option's own massing fit against the same lot,
+ * setback zone and controls: gross floor area, storeys, height, lot coverage,
+ * pass or fail, and the breach furthest over its limit. Units and cost come
+ * from cost.proForma on each option's group with the PLACEHOLDER assumptions
+ * below; the options hold no modelled dwellings, so units read "not available"
+ * with the reason. Then the same table goes on a new sheet as a live block.
+ * The zoning figures and the assumptions are made up.
+ *
+ * Run: npm run example -- massing-compare --showcase
+ */
+import { civil, defineScript, documents, units, type ProFormaInput } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const table = "Synthetic zoning table for the Showcase massing lot (made-up figures)";
+const controls = {
+  maxHeight: { value: ft(75), source: table + ", maximum height", verified: true },
+  maxFar: { fromParcel: true, verified: true },
+  maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+} as const;
+const options = ["massing-opt-bar", "massing-opt-l", "massing-opt-tower"];
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+
+// PLACEHOLDER assumptions, for illustration only. Replace every figure with your own.
+const proForma: Omit<ProFormaInput, "groups"> = {
+  currency: "USD",
+  columns: "none",
+  capRate: 0.055,
+  vacancy: 0.05,
+  opex: { shareOfIncome: 0.35 },
+  softCostShare: 0.25,
+  uses: {
+    retail: { label: "Retail", hardCost: { amount: usd(210), per: "ft2" }, rent: { amount: usd(38), per: "ft2", period: "year" } },
+    residential: { label: "Residential", hardCost: { amount: usd(185), per: "ft2" }, rent: { amount: usd(36), per: "ft2", period: "year" } },
+  },
+};
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "C-139", maxLength: 20 } },
+  notes: { publicNote: "Compare the three massing options on Lot M-1 in one table and place the live table on a sheet." },
+  run(ctx, { sheet: number }) {
+    ctx.label("Massing options on Lot M-1, compared in one table");
+    const cmp = civil.compareMassing(ctx, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2"), proForma });
+    // On a model without Lot M-1 every row is blocked and says why; the sheet needs something to read.
+    if (cmp.rows.some((r) => r.state !== "blocked")) {
+      const sheet = documents.sheet(ctx, { number, name: "MASSING OPTIONS COMPARED (LIVE)", discipline: "civil" });
+      civil.placeMassingComparison(ctx, sheet, { x: units.mm(45), y: units.mm(60) }, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2") }, { title: "LOT M-1 MASSING OPTIONS" });
+    }
+    ctx.report("Massing options compared", {
+      revision: cmp.basis.revision,
+      rows: cmp.rows.map((r) => ({
+        option: r.label,
+        grossSf: sf(r.grossArea),
+        storeys: r.storeys,
+        coveragePct: r.coveragePct === null ? null : Math.round(r.coveragePct * 10) / 10,
+        envelope: r.envelope === "inside" ? "pass" : r.envelope === "outside" ? "fail" : "unknown",
+        worstBreach: r.worstBreach?.message ?? null,
+        units: r.units,
+        totalDevelopmentCostUsd: r.cost ? Math.round(r.cost.totalDevelopmentCost.minor / 100) : null,
+        notAvailable: r.notAvailable.map((n) => `${n.column}: ${n.reason}`),
+      })),
+    });
+  },
+});
+```
+
+</details>
+
+## civil.placeMassingComparison
+
+Places the massing comparison on a sheet as one live table: a row per option with gross floor area, storeys, height, lot coverage, pass or fail and the worst breach, as civil.compareMassing works them, then every breach with by how much and where, and every open check. The block stores the parcel, the groups and the stated controls, never the figures, so an edit to any option's slabs, the parcel or its setback zone, or an undo, shows the next time the sheet draws or prints. Units and cost read not available on a sheet, with the reason: pro forma assumptions are a script's own and are not stored there. Returns the block's id.
+
+```ts
+placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, options?: { id?: string; title?: string; textSize?: Measure }): string
+```
+
+Topics: civil, massing, massing options, live sheet, calculation block, option table, compare massing on a sheet, C-138
+
+Search phrases: put the massing comparison on a sheet, live massing options table
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Massing compare: the three massing options on Showcase Lot M-1 (the bar, the
+ * L and the podium with a tower of C-121), side by side in one read and one
+ * table. Each row is the option's own massing fit against the same lot,
+ * setback zone and controls: gross floor area, storeys, height, lot coverage,
+ * pass or fail, and the breach furthest over its limit. Units and cost come
+ * from cost.proForma on each option's group with the PLACEHOLDER assumptions
+ * below; the options hold no modelled dwellings, so units read "not available"
+ * with the reason. Then the same table goes on a new sheet as a live block.
+ * The zoning figures and the assumptions are made up.
+ *
+ * Run: npm run example -- massing-compare --showcase
+ */
+import { civil, defineScript, documents, units, type ProFormaInput } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const table = "Synthetic zoning table for the Showcase massing lot (made-up figures)";
+const controls = {
+  maxHeight: { value: ft(75), source: table + ", maximum height", verified: true },
+  maxFar: { fromParcel: true, verified: true },
+  maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+} as const;
+const options = ["massing-opt-bar", "massing-opt-l", "massing-opt-tower"];
+const usd = (dollars: number) => ({ minor: Math.round(dollars * 100), currency: "USD" });
+
+// PLACEHOLDER assumptions, for illustration only. Replace every figure with your own.
+const proForma: Omit<ProFormaInput, "groups"> = {
+  currency: "USD",
+  columns: "none",
+  capRate: 0.055,
+  vacancy: 0.05,
+  opex: { shareOfIncome: 0.35 },
+  softCostShare: 0.25,
+  uses: {
+    retail: { label: "Retail", hardCost: { amount: usd(210), per: "ft2" }, rent: { amount: usd(38), per: "ft2", period: "year" } },
+    residential: { label: "Residential", hardCost: { amount: usd(185), per: "ft2" }, rent: { amount: usd(36), per: "ft2", period: "year" } },
+  },
+};
+const sf = (m: Parameters<typeof units.in_>[0] | null) => (m === null ? null : Math.round(units.in_(m, "ft2")));
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "C-139", maxLength: 20 } },
+  notes: { publicNote: "Compare the three massing options on Lot M-1 in one table and place the live table on a sheet." },
+  run(ctx, { sheet: number }) {
+    ctx.label("Massing options on Lot M-1, compared in one table");
+    const cmp = civil.compareMassing(ctx, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2"), proForma });
+    // On a model without Lot M-1 every row is blocked and says why; the sheet needs something to read.
+    if (cmp.rows.some((r) => r.state !== "blocked")) {
+      const sheet = documents.sheet(ctx, { number, name: "MASSING OPTIONS COMPARED (LIVE)", discipline: "civil" });
+      civil.placeMassingComparison(ctx, sheet, { x: units.mm(45), y: units.mm(60) }, "massing-lot", { options, controls, target: units.of("area", 40_000, "ft2") }, { title: "LOT M-1 MASSING OPTIONS" });
+    }
+    ctx.report("Massing options compared", {
+      revision: cmp.basis.revision,
+      rows: cmp.rows.map((r) => ({
+        option: r.label,
+        grossSf: sf(r.grossArea),
+        storeys: r.storeys,
+        coveragePct: r.coveragePct === null ? null : Math.round(r.coveragePct * 10) / 10,
+        envelope: r.envelope === "inside" ? "pass" : r.envelope === "outside" ? "fail" : "unknown",
+        worstBreach: r.worstBreach?.message ?? null,
+        units: r.units,
+        totalDevelopmentCostUsd: r.cost ? Math.round(r.cost.totalDevelopmentCost.minor / 100) : null,
+        notAvailable: r.notAvailable.map((n) => `${n.column}: ${n.reason}`),
+      })),
     });
   },
 });

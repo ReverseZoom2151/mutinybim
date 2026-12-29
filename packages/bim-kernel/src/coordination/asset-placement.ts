@@ -8,6 +8,7 @@ import { partDefinition } from "../parts";
 import { elementsOfKind } from "../store";
 import { elementLevel } from "../surfaces/faces";
 import type { ModelState } from "../types";
+import { planeCover } from "./asset-envelope";
 import { compareGeneratedAssetBases, type GeneratedAssetBasis } from "./asset-basis";
 
 type EditStep = EditBatchCommand["commands"][number];
@@ -93,6 +94,48 @@ export function planAssetMembers(model: ModelState, proof: GeneratedAssetBasis, 
   return { bodies, referenceOnly };
 }
 
+type Envelope = NonNullable<GeneratedAssetBasis["envelopes"]>[number];
+type CoverSpec = (cover: Extract<Envelope["body"], { kind: "cover" }>, levelElevationMm: number) => Pick<CreateElement, "kind" | "values">;
+
+/** The element id of one placed plane of a multi-plane cover. */
+export const assetPlaneElementId = (envelopeId: string, planeId: string) => `${envelopeId}-plane-${planeId}`;
+
+function envelopeCommands(envelope: Envelope, levelId: string, levelElevationMm: number, coverSpec: CoverSpec): CreateElement[] {
+  const { body } = envelope;
+  if (!body) return [];
+  const area = (ring: readonly { x: number; y: number }[]) => ({ kind: "area" as const, outline: ring.map(({ x, y }) => ({ x, y })) });
+  const size = { thicknessMm: round(body.thicknessMm) };
+  if (body.kind === "floor") {
+    return [{ type: "create_element", elementId: envelope.id, levelId, kind: "slab", label: envelope.label,
+      placement: area(envelope.outlineMm), baseOffsetMm: round(body.topMm - levelElevationMm), size }];
+  }
+  if (body.kind === "planes") {
+    // One native flat or shed roof per declared plane. Their shared edges meet at a ridge, hip or valley.
+    return body.planes.map((plane): CreateElement => {
+      const { kind, values } = coverSpec(planeCover(body, plane), levelElevationMm);
+      return { type: "create_element", elementId: assetPlaneElementId(envelope.id, plane.id), levelId, kind,
+        label: `${envelope.label} ${plane.id}`, placement: area(plane.outlineMm), size, values };
+    });
+  }
+  const { kind, values } = coverSpec(body, levelElevationMm);
+  return [{ type: "create_element", elementId: envelope.id, levelId, kind, label: envelope.label, placement: area(envelope.outlineMm), size, values }];
+}
+
+/**
+ * Fresh native slabs and flat or shed roofs for the envelopes a basis can place, one roof per plane of a
+ * multi-plane cover. Provisional envelopes, concave covers and stepped or notched planes stay reference only, with the reason. Callers preflight these with the datum lines.
+ */
+export function planAssetEnvelopes(model: ModelState, proof: GeneratedAssetBasis, levelId: string, coverSpec: CoverSpec) {
+  const level = model.elements[levelId];
+  if (level?.kind !== "level") throw new Error("Choose one existing level for the envelope candidates.");
+  const rows = proof.envelopes ?? [];
+  const commands = rows.flatMap((row) => envelopeCommands(row, levelId, level.elevationMm, coverSpec));
+  const occupied = commands.find(({ elementId }) => model.elements[elementId] !== undefined);
+  if (occupied) throw new Error(`Envelope ${occupied.elementId} is already in the model. This only creates fresh candidates.`);
+  const referenceOnly = rows.flatMap(({ id, referenceOnly: why }) => why ? [{ id, reason: why.reason, detail: why.detail }] : []);
+  return { commands, referenceOnly };
+}
+
 /**
  * Regenerate only the changed members of an already placed basis, in place and under their
  * stable IDs. Each changed member's part type is redefined and its part moved or turned to
@@ -113,6 +156,9 @@ export function planAssetRegeneration(
   if (diff.frameChanged || diff.added.length || diff.removed.length || diff.changed.some((id) => grids.has(id))) {
     throw new Error("Regenerating in place covers changed members, zones and sections only. A changed frame, datum line or set of IDs needs a fresh placement.");
   }
+  const envelopes = new Set((after.envelopes ?? []).map(({ id }) => id));
+  const reshaped = diff.changed.filter((id) => envelopes.has(id));
+  if (reshaped.length) throw new Error(`Regenerating in place does not update floors or covers. ${reshaped.join(", ")} changed; place the revision fresh instead.`);
   const old = new Map(before.members.map((member) => [member.id, member]));
   const must = <T>(value: T | undefined, id: string): T => {
     if (value === undefined) throw new Error(`Member ${id} is not in the previous basis. Place the whole revision as a fresh candidate instead.`);

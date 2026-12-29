@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { jsonBytes } from "./json-bytes";
 import { scriptPullCommentSchema, type ScriptPullComment } from "./pull-requests";
-import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, MAX_METRICS, type MetricSet, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { type SiteZoneFeature, SITE_ZONE_KINDS, MAX_SITE_ZONE_FEATURES, MAX_SITE_ZONE_VERTICES, MAX_BCF_TOPICS, bcfFindingInputsSchema, type BcfFindingInput, MAX_METRICS, type MetricSet, MAX_EDIT_BATCH_STEPS, mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema, MAX_ELEMENT_IDS_PER_EDIT, INSERT_LIBRARY_VIEW_NOT_BUILT, SHEET_SETS_NOT_BUILT, type BranchBase, type Changeset, type Command, type CommandContext, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, localRuleElementId, partTypeDefinitionSchema, type EditBatchCommand, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { presentationRenderSchema, renderExportIssue, type PresentationRenderJob } from "./render-job";
 import { MAX_EXPORT_RECORD_EVIDENCE_IDS } from "@permitzip/bim-kernel/formats";
@@ -55,8 +55,12 @@ export interface ScriptRenderRequest {
   readonly highlightIds?: readonly string[];
   /** Draw the linked models (an architect's IFC) as halftone context in saved 3D views, as each view's linked-model display allows (default true; the host must hold the linked models). */
   readonly linkedModels?: boolean;
+  /** Dots per paper inch (default 150). */
   readonly dpi?: number;
+  /** The most pixels on the longest side (default 1800). A ceiling: it lowers the dpi and never enlarges a picture. */
   readonly maxPx?: number;
+  /** Pixels wanted on the longest side, instead of `dpi`: enlarges a small region up to 400 dpi, and stays under `maxPx` when both are given. */
+  readonly longEdgePx?: number;
 }
 
 /** One point of a layout point file: a name, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position in millimetres. */
@@ -137,6 +141,8 @@ export interface ScriptExportRequest {
   readonly zones?: readonly ScriptSiteZone[];
   /** The questions a `bcf` file writes as topics, by id or number (`documents.exportModel` format `"bcf"`). Absent: every question. */
   readonly questions?: readonly string[];
+  /** Check findings a `bcf` file writes as topics instead of questions, model millimetres (`documents.exportModel` format `"bcf"` with `findings`). */
+  readonly findings?: readonly BcfFindingInput[];
   /** The metric set a `metrics-json` file computes on the saved revision (`documents.exportModel` format `"metrics-json"`, `documents.metricsPackage`). */
   readonly metrics?: MetricSet;
   /**
@@ -309,6 +315,11 @@ export type ScriptOutput =
 const reportSchema = z.array(z.object({ label: z.string().min(1).max(120), value: z.unknown() })).max(MAX_SCRIPT_REPORTS).optional();
 const ptSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const pt3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite().optional() }).strict();
+/** The largest dpi and longest side a script picture is drawn at. */
+export const RENDER_DPI_LIMIT = 400;
+export const RENDER_MAX_LONG_EDGE_PX = 2400;
+export const RENDER_ONE_SIZE = "Give dpi or longEdgePx, not both: longEdgePx works the dpi out.";
+
 const renderRequestSchema = z
   .object({
     kind: z.enum(["sheet", "view"]),
@@ -327,10 +338,12 @@ const renderRequestSchema = z
     monochromeSheet: z.boolean().optional(),
     highlightIds: z.array(z.string().min(1).max(200)).max(50).optional(),
     linkedModels: z.boolean().optional(),
-    dpi: z.number().min(20).max(400).optional(),
-    maxPx: z.number().int().min(200).max(2400).optional(),
+    dpi: z.number().min(20).max(RENDER_DPI_LIMIT).optional(),
+    maxPx: z.number().int().min(200).max(RENDER_MAX_LONG_EDGE_PX).optional(),
+    longEdgePx: z.number().int().min(200).max(RENDER_MAX_LONG_EDGE_PX).optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.dpi === undefined || r.longEdgePx === undefined, { message: RENDER_ONE_SIZE });
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [
@@ -390,6 +403,7 @@ const exportRequestSchema = z
       sourceIds: z.array(z.string().min(1).max(200)).min(1).max(500),
     }).strict()).min(1).max(MAX_SCRIPT_SITE_ZONES).optional(),
     questions: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_SCRIPT_BCF_TOPICS).optional(),
+    findings: bcfFindingInputsSchema.optional(),
     // Checked in full by metricSetProblem where the add-ons are in force; here only its outer shape and size.
     metrics: z.custom<MetricSet>((v) => metricSetShape.safeParse(v).success, "Give the metric set as { id, metrics: [{ id, read, ... }] }").optional(),
     render: presentationRenderSchema.optional(),
@@ -581,11 +595,17 @@ const NESTED = new Set(["batch_edits", "batch_documents", "batch_service_links"]
 
 /** Why a step can't be in a script's output, or null. */
 export function stepRefusal(step: { readonly type: string }): string | null {
-  if (isServerOnlyCommand(step)) return `"${step.type}" is a command only the model server makes (a merge or an import); a script can't produce it.`;
+  if (isServerOnlyCommand(step)) return `"${step.type}" is a command only the model server makes (a merge, an import or publishing a private note); a script can't produce it.`;
   if (NESTED.has(step.type)) return `"${step.type}" is a batch; a script's steps are single edits, and the kit makes the batches.`;
   // The kernel refuses every sheet set command until sets are model data, so the kit doesn't offer them.
   if (isSheetSetCommand(step)) return `${SHEET_SETS_NOT_BUILT}, so a script can't make one. Number the sheets in print order; a person picks the sheets when printing or issuing.`;
   return null;
+}
+
+/** Why the kit doesn't offer a command, or null: a script can't hold it, or it is planned and the kernel refuses it until it is built. */
+export function notOffered(step: { readonly type: string }): string | null {
+  if (step.type === "insert_library_view") return `${INSERT_LIBRARY_VIEW_NOT_BUILT}, so a script can't make one. Make a view with documents.detailView and draw the detail on it with documents.placeDetailAssembly.`;
+  return stepRefusal(step);
 }
 
 /** The kernel's bare `undo` a script's one-step undo batch lands as, or null for any other batch (#1335). */

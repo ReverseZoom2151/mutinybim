@@ -2,6 +2,7 @@ import { elementClass } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import type { BimElement } from "../types";
 import { divergencesIn, submittalsIn } from "./records";
+import { labelOf, live, text, typeIdOf } from "./selection";
 import { SUBMITTAL_KIND, type DesignBasisRef, type SubmittalElement, type SubmittalItem, type SubmittalReviewState } from "./types";
 
 /**
@@ -140,27 +141,6 @@ export interface SubmittalCoverage {
 const APPROVING: ReadonlySet<string> = new Set(["approved", "approved_as_noted"]);
 const SENT_BACK: ReadonlySet<string> = new Set(["revise_and_resubmit", "rejected"]);
 
-function live(elements: Elements, id: string): BimElement | undefined {
-  const el = elements[id];
-  return el && !("deleted" in el && el.deleted === true) ? el : undefined;
-}
-
-function typeIdOf(el: BimElement): string | null {
-  const raw: unknown = (el as { readonly typeId?: unknown }).typeId;
-  return typeof raw === "string" && raw.length > 0 ? raw : null;
-}
-
-function text(v: unknown): string | null {
-  return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
-}
-
-function labelOf(el: BimElement | undefined, id: string): string {
-  if (!el) return id;
-  if (el.kind === "part_type") return text(el.definition.familyName) ?? text(el.definition.typeName) ?? id;
-  const field = (key: string): string | null => { const v: unknown = Reflect.get(el, key); return text(v); };
-  return field("mark") ?? field("name") ?? field("label") ?? id;
-}
-
 function categoryOf(elements: Elements, el: BimElement): string | null {
   const typeId = typeIdOf(el);
   const type = typeId ? elements[typeId] : undefined;
@@ -176,7 +156,8 @@ function basisOf(s: SubmittalElement, item: SubmittalItem): DesignBasisRef {
   return item.offeredFor ?? s.submittal.offeredFor;
 }
 
-function supersededTargets(s: SubmittalElement): string[] {
+/** The earlier submittals a revision names with a `supersedes` link. */
+export function supersededTargets(s: SubmittalElement): string[] {
   return (s.submittal.links ?? []).filter((l) => l.relation === "supersedes" && l.target.kind === SUBMITTAL_KIND && !l.target.lineageId).map((l) => l.target.id);
 }
 
@@ -294,7 +275,7 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
 
   // In scope, for an element or type a submittal names.
   const scopeTypeElements = new Set(scopeTypes.flatMap((t) => byType.get(t) ?? []));
-  const scopeElementTypes = new Set(scopeElements.map((id) => { const el = live(elements, id); return el ? typeIdOf(el) : null; }).filter((t): t is string => t !== null));
+  const scopeElementTypes = new Set<string>(scopeElements.map((id) => { const el = live(elements, id); return el ? typeIdOf(el) : null; }).filter((t) => t !== null));
   const requirementSet = new Set(scopeRequirements);
   // A named member narrows a type offer for instance checks. Type and requirement
   // rows still match their own keys, independent of the instance scope.

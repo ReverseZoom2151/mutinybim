@@ -1,19 +1,25 @@
 import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
-import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
+import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
+import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
 import { documents } from "./kit-documents";
+import { routes } from "./kit-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { lengthOptionIn } from "./length-option";
+import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
-import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
+import {
+  CADASTRAL_PARCEL_OPTIONS, CADASTRAL_PARCELS_OPTIONS, CadastralParcelRefusal, reviewParcelFile, reviewParcelsFile,
+  type CivilCadastralParcel, type CivilCadastralParcels, type CivilCadastralParcelSpec, type CivilCadastralParcelsSpec,
+} from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
 import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
@@ -1014,6 +1020,65 @@ export interface CivilCadUtilityRevision {
 const CAD_REVISION_OPTIONS = knownOptionKeys<CivilCadUtilityRevisionSpec>({ before: true, after: true, surface: true, unit: true, bindings: true });
 const CAD_BINDING_OPTIONS = knownOptionKeys<CivilCadUtilityBinding>({ segment: true, layer: true, z: true });
 
+/** What `civil.regradeToCadSurvey` re-grades: one pipe, bound to one layer of one linked CAD survey. */
+export interface CivilCadSurveyRegradeSpec extends CivilCadUtilityBinding {
+  /** The linked DWG or DXF survey to grade to (`documents.linkCad` id), usually the later revision. */
+  readonly drawing: string;
+  /** The drawing's unit, stated, as for `civil.reviewCadUtilityRevision`. */
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  /** A surveyed end within this of the saved invert is the end held. Default 3 mm, at most 100 mm. */
+  readonly tolerance?: Measure;
+  /** How far in plan the surveyed line's ends may sit from the pipe's. Default 100 mm, at most 5 m. */
+  readonly planTolerance?: Measure;
+}
+
+interface CivilCadSurveyCompared {
+  readonly segment: string;
+  readonly layer: string;
+  readonly z: CivilCadUtilityBinding["z"];
+  readonly drawing: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly toleranceMm: number;
+  readonly planToleranceMm: number;
+  /** [pipe start, pipe end], model elevations in mm. */
+  readonly savedInvertsMm: readonly [number, number];
+  readonly surveyInvertsMm: readonly [number, number];
+  /** Surveyed minus saved. */
+  readonly invertShiftMm: readonly [number, number];
+  readonly planShiftMm: readonly [number, number];
+  readonly reversed: boolean;
+  /** Rise over run from start to end. Negative falls towards the end. */
+  readonly savedSlope: number;
+  readonly surveySlope: number;
+  readonly message: string;
+}
+
+interface CivilCadSurveyRegradeStep {
+  /** The end whose surveyed invert already matches: it keeps its height. */
+  readonly hold: "start" | "end";
+  /** The end the pipe drains towards. */
+  readonly downstream: "start" | "end";
+  /** `routes.slope`'s `keep` for this hold. */
+  readonly keep: "downstream" | "upstream";
+  /** Fall over the saved plan length that lands the moving end on the surveyed invert. */
+  readonly fallMm: number;
+  readonly planLengthMm: number;
+  /** Inverts after the re-grade: the held end as saved, the moving end as surveyed. */
+  readonly targetInvertsMm: readonly [number, number];
+}
+
+/** What `civil.regradeToCadSurvey` did. `graded` lists the pieces `routes.slope` re-graded: none when the pipe already matches. */
+export type CivilCadSurveyRegrade =
+  | (CivilCadSurveyCompared & { readonly state: "matches"; readonly graded: readonly string[] })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade"; readonly graded: readonly string[] });
+
+type CadSurveyRegradePlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | (CivilCadSurveyCompared & { readonly state: "matches" })
+  | (CivilCadSurveyCompared & CivilCadSurveyRegradeStep & { readonly state: "regrade" });
+
+const CAD_REGRADE_OPTIONS = knownOptionKeys<CivilCadSurveyRegradeSpec>({ segment: true, layer: true, z: true, drawing: true, unit: true, tolerance: true, planTolerance: true });
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1246,6 +1311,7 @@ const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({ display: true, cont
 
 function yieldLength(value: Measure, what: string, fn = "civil.yieldStudy"): number {
   if (value?.kind !== "length") throw new ScriptRunError(`${fn}: ${what} must be a length measure such as units.ft(10.5).`);
+  refuseExtraUnit(value, `${fn}: ${what}`);
   return measureIn(value, "mm");
 }
 
@@ -1333,6 +1399,7 @@ function yieldSheetOptions(input: YieldReadInput): Record<string, string | numbe
 
 function evidenceLength(value: Measure, what: string): number {
   if (value?.kind !== "length") throw new ScriptRunError(what + " must be a length measure.");
+  refuseExtraUnit(value, what);
   return measureIn(value, "mm");
 }
 
@@ -1769,6 +1836,47 @@ export const civil = {
     });
   },
 
+  /**
+   * Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then
+   * `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what
+   * its height marks. The end whose surveyed invert is within `tolerance` of the saved one keeps its height; the other
+   * end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is
+   * kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the
+   * line sits further than `planTolerance` from the pipe in plan, the pipe has recorded inverts, or the review would not
+   * read the line. One pipe per call; preview it, then apply. Reads: `run_segment`, `drawing_underlay`, `levels`.
+   */
+  regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade {
+    const helper = "civil.regradeToCadSurvey";
+    assertKnownOptions(spec, CAD_REGRADE_OPTIONS, helper);
+    const plan = ctx.read<CadSurveyRegradePlan>("civil.cad_survey_regrade", {
+      drawingId: spec.drawing,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      segmentId: spec.segment,
+      layer: spec.layer,
+      z: spec.z,
+      ...(spec.tolerance === undefined ? {} : { toleranceMm: lengthMm(spec.tolerance, `${helper} tolerance`) }),
+      ...(spec.planTolerance === undefined ? {} : { planToleranceMm: lengthMm(spec.planTolerance, `${helper} planTolerance`) }),
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    if (plan.state === "matches") return { ...plan, graded: [] };
+    const graded = routes.slope(ctx, {
+      segments: [plan.segment],
+      slope: { rise: measure("length", plan.fallMm, "mm"), per: measure("length", plan.planLengthMm, "mm") },
+      toward: plan.downstream,
+      keep: plan.keep,
+    });
+    if (graded.length) return { ...plan, graded };
+    // A long pipe can miss its shot even if the ordinary per-foot slope
+    // comparison sees no change. Submit the same single-piece command and
+    // let the kernel apply its connector and system rules before reporting it.
+    ctx.edit({
+      type: "set_slope", segmentId: plan.segment, keep: plan.keep,
+      inPerFt: (plan.fallMm / plan.planLengthMm) * 12,
+      flow: plan.downstream === "end" ? "toward_end" : "toward_start",
+    });
+    return { ...plan, graded: [plan.segment] };
+  },
+
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
   siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
     return ctx.read("civil.site_evidence_pins", ids);
@@ -1811,6 +1919,19 @@ export const civil = {
    */
   gradeRoad(ctx: ScriptContext, spec: GradeRoadSpec): string {
     return gradeRoadSurface(ctx, spec);
+  },
+
+  /**
+   * Lays out a pool from its outline, depths, steps, finishes, coping and deck. Each part is an element with its own
+   * material and quantities, worked out from the pool each time. Returns the pool's id.
+   */
+  pool(ctx: ScriptContext, spec: PoolSpec): string {
+    return layPool(ctx, spec);
+  },
+
+  /** A pool's depths, water, inside faces, steps, coping and deck, and what is missing. Edits nothing. */
+  poolReport(ctx: ScriptContext, spec: PoolReportSpec): PoolReport {
+    return reportPool(ctx, spec);
   },
 
   /**
@@ -1876,6 +1997,18 @@ export const civil = {
   },
 
   /**
+   * Zoning envelope: the buildable footprint a parcel's setbacks leave, derived from the parcel outline. Give each
+   * parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or take the feet
+   * value stored on the parcel. A convex parcel's footprint is exact; a concave one's is flagged approximate. A drawn
+   * setback zone in the parcel is checked against it, so one left behind by a changed lot or setback is caught. A
+   * missing role or setback gives `not_checked` with no footprint; an unverified one gives the footprint, still
+   * `not_checked`. Nothing is assumed. Writes nothing.
+   */
+  zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope {
+    return zoningEnvelope(ctx, parcelId, spec);
+  },
+
+  /**
    * Massing fit: one massing option, the slabs in `spec.group`, against the parcel's zoning envelope, the same one
    * `civil.yieldStudy` reads. Checks every floor is inside the setback zone, the top (lowest floor to highest slab)
    * under the height cap, the footprint under the coverage cap and the gross area under the FAR cap, and reports each
@@ -1911,6 +2044,50 @@ export const civil = {
       title: options.title ?? "MASSING FIT",
       caption: `Massing fit, ${input.groupId} on ${parcelId}`,
       options: { ...flat, parcelId, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
+   * Massing options side by side: one to six options on one parcel, each the slabs in a group of its own (what
+   * `building.stackFloors` writes), in one read and one table. Each row is the option's own `civil.massingFit` against
+   * the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot
+   * coverage (footprint over the parcel's area), pass or fail in the envelope and the worst breach (the one furthest
+   * over its own limit). Units and cost come from `cost.proForma` on each option's group when you pass `proForma` with
+   * your own assumptions; otherwise, or when the option has no modelled units or priced floor area, they read "not
+   * available" with the reason, never zero. There is no ranking and no score. Writes nothing.
+   */
+  compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison {
+    return compareMassing(ctx, parcelId, spec, "civil.compareMassing");
+  },
+
+  /**
+   * Places the massing comparison on a sheet as one live table (`civil.massing_compare` calculation block): a row per
+   * option with gross area, storeys, height, lot coverage, pass or fail and the worst breach, then every breach and
+   * every open check. The block stores the parcel, the groups and the stated controls, never the figures, so an edit to
+   * any option's slabs, the parcel or its setback zone, or an undo, shows the next time the sheet draws or prints.
+   * Units and cost read "not available" on a sheet: pro forma assumptions are a script's own and are not stored there.
+   * Returns the block's id.
+   */
+  placeMassingComparison(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    parcelId: string,
+    spec: Omit<CompareMassingSpec, "proForma">,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingComparison");
+    if (spec && typeof spec === "object" && "proForma" in spec) throw new ScriptRunError("civil.placeMassingComparison: a sheet doesn't store pro forma assumptions. Leave proForma out; read units and cost with civil.compareMassing.");
+    const input = massingCompareReadInput(ctx, parcelId, spec, "civil.placeMassingComparison");
+    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    const groups = Object.fromEntries(input.groupIds.map((g, i) => [`group${i + 1}`, g]));
+    return documents.placeCalcBlock(ctx, sheet, "civil.massing_compare", at, {
+      subjectId: parcelId,
+      title: options.title ?? "MASSING OPTIONS COMPARED",
+      caption: `Massing options compared on ${parcelId}`,
+      options: { ...flat, ...groups, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
       ...(options.id !== undefined ? { id: options.id } : {}),
       ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
     });
@@ -2387,6 +2564,34 @@ export const civil = {
       throw error;
     }
     if (review.proposedZone) ctx.edit(review.proposedZone);
+    return review;
+  },
+
+  /**
+   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
+   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
+   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
+   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
+   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
+   * only when the person applies the run. A reference, not a survey. Async: await it.
+   */
+  async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
+    const fn = "civil.reviewCadastralParcels";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${fn} needs a parcels options object.`);
+    assertKnownOptions(spec, CADASTRAL_PARCELS_OPTIONS, fn);
+    if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const model = onCompleteWorking(ctx, fn, (m) => m);
+    let review: CivilCadastralParcels;
+    try {
+      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+    } catch (error) {
+      if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
+      throw error;
+    }
+    for (const parcel of review.parcels) if (parcel.proposedZone) ctx.edit(parcel.proposedZone);
     return review;
   },
 

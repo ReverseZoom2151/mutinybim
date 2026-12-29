@@ -14,15 +14,21 @@ import {
   costReportDigest,
   fundingMapDigest,
   reviewFundingScope,
+  pricedDeltaToCostReport,
   pricedTakeoffToCostReport,
   prepareCurrencyEvidence,
   reopenCurrencyEvidence,
   priceQuantityDeltas,
   priceTakeoff,
-  reconcileCostReports,
+  reconcileCheckedCostReports,
   procurementPlanDigest,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
+  reviewContractMilestones,
+  type MilestoneObservedDocument,
+  type MilestonePlan,
+  type MilestoneRegister,
+  type MilestoneReview,
   type CostReport,
   type CostReportCheck,
   type CostReportCheckOptions,
@@ -94,6 +100,7 @@ import { roofEdgeTakeoff, type RoofEdgeTakeoff } from "@permitzip/bim-pack-archi
 import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { readCatalogMatch, type CatalogComponentReport, type CatalogMatchSpec } from "./kit-catalog-match";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
 import type { ScriptVersionDelta, ScriptVersionElementCounts } from "./slice";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -141,6 +148,7 @@ export type {
   AuditPricingIntegrityOptions,
   BidLevelingComparison,
   BidLevelingLine,
+  BidLevelingScope,
   BidLevelingSourceCell,
   BidLevelingSourceColumn,
   CoatingArea,
@@ -173,6 +181,15 @@ export type {
   ProcurementLedger,
   ProcurementPlan,
   ProcurementScopeSet,
+  MilestoneObservedDocument,
+  MilestonePlan,
+  MilestoneRegister,
+  MilestoneReview,
+  MilestoneRow,
+  MilestoneSlotRow,
+  MilestoneSlotStatus,
+  MilestoneStatus,
+  MilestoneTrigger,
   LaborRateComponent,
   PinnedCostReport,
   PinnedCurrencyRate,
@@ -180,6 +197,9 @@ export type {
   PricedBreakdownTotals,
   PricedDelta,
   PricedDeltaLine,
+  PricedDeltaLineLeftOut,
+  PricedDeltaReport,
+  PricedDeltaReportInput,
   PricedTakeoff,
   PricedTakeoffLineMapping,
   PricedTakeoffReportInput,
@@ -363,7 +383,8 @@ export interface VersionDelta {
   readonly changedCount: number;
   /**
    * Those elements counted as `added`, `modified` and `removed`, in all and per kind (`byKind`), from the model
-   * diff of the same records. An element edited and then put back as it was counts in `changedCount` only.
+   * diff of the same records. An element edited and then put back as it was, and the record an IFC import leaves,
+   * count in `changedCount` only.
    */
   readonly elements: ScriptVersionElementCounts;
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
@@ -707,6 +728,13 @@ export const cost = {
     });
   },
   /**
+   * Which record of the catalogs you supply was picked for each material in the model's layers, with the record's number,
+   * revision and source kept. It never picks for you and has no prices. Reads only.
+   */
+  catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport {
+    return readCatalogMatch(ctx, spec);
+  },
+  /**
    * Whole boards, boxes or rolls for the material layers of walls, slabs and roofs: the net area of each layer, your
    * waste, and the count, rounded up once for the lot. Areas are m². Layers no product covers are in `unordered`.
    * Reads only, no prices. Needs the complete model, so a missing door can't inflate an area.
@@ -962,10 +990,27 @@ export const cost = {
     if ("refused" in flat) throw new ScriptRunError(`${helper}: ${flat.refused}`);
     return { template: BID_PACKAGES_SHEET_ID, options: flat };
   },
-  /** Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. */
+  /**
+   * Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. With
+   * `scope: <bid package>` (#2284) the bids are leveled within that package alone: a package as `cost.bidPackages`
+   * takes it, or one it returned. The package is split again on this revision, only its elements are priced and
+   * checked for gaps, and the answer's `scope` names the package and its elements. A scope needs reads: { all: true }.
+   */
   compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison {
+    const helper = "cost.compareBids";
+    if (options?.scope !== undefined) {
+      const scope = options.scope;
+      if (scope === null || typeof scope !== "object" || Array.isArray(scope)) throw new ScriptRunError(`${helper}: scope must be one bid package, { id, label?, system?, codes?, exclude?, include? }, or one of the packages cost.bidPackages returned.`);
+      return onCompleteWorking(ctx, helper, (model) => {
+        try {
+          return compareCostSources(model, sourceIds, reader, options);
+        } catch (err) {
+          throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }, `${helper} with a scope splits the whole model into the package. Set reads: { all: true } and run the script again.`);
+    }
     try {
-      return onWorking(ctx, "cost.compareBids", (model) => compareCostSources(model, sourceIds, reader, options));
+      return onWorking(ctx, helper, (model) => compareCostSources(model, sourceIds, reader, options));
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }
@@ -1029,10 +1074,20 @@ export const cost = {
   reopenCurrencyEvidence,
   /** Bridge a live `PricedTakeoff` into a digest-pinned `detail_estimate` report for `cost.reconcile()`. */
   fromPricedTakeoff: pricedTakeoffToCostReport,
+  /**
+   * Turn the change order lines `cost.priceDelta` priced into a digest-pinned report for `cost.checkReport` and
+   * `cost.reconcile`, each row with its quantity, unit and unit rate. Credits are marked as deductions. Lines with no
+   * amount are left out of the report and named in `notPriced`, never priced at zero.
+   */
+  fromPricedDelta: pricedDeltaToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */
   reportDigest: costReportDigest,
-  /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
-  reconcile: reconcileCostReports,
+  /**
+   * Reconcile an approved budget against a detailed estimate with exact line/category rollups. With `checkReport`,
+   * also check each report's own arithmetic (as `cost.checkReport` does, with the same tolerance) and carry the
+   * findings in `reportChecks` beside the standings. The standings are the same either way.
+   */
+  reconcile: reconcileCheckedCostReports,
   /**
    * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
    * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.
@@ -1071,5 +1126,22 @@ export const cost = {
   /** Read retained scopes side by side without coalescing local IDs, costs or quantities. */
   reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]) {
     return reviewProcurementScopeSet(structuredClone(ledgers));
+  },
+  /**
+   * Which contract milestones have their documents and an accepted review on record (#2347). `plan` names the scope,
+   * the contract and, per milestone, its trigger (advance, delivery, commissioning, acceptance), its share in basis
+   * points of the same scope, the cited decision and the document slots it needs. `register` lists the documents
+   * received per slot, pinned by digest, with an optional cited accept or reject review. One row per milestone:
+   * `evidence_changed` (a supplied `observed` digest differs from the pinned one), `rejected`, `documents_missing`,
+   * `awaiting_decision` or `accepted_evidence_recorded`. `shares` says whether the shares exceed the whole scope.
+   * A document check, not a payment tool: every row says no invoice was created, no milestone was marked complete
+   * and no amount was worked out. Reads no model.
+   */
+  reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview {
+    try {
+      return reviewContractMilestones(structuredClone(plan), structuredClone(register), opts);
+    } catch (error) {
+      throw new ScriptRunError(`cost.reviewMilestones: ${error instanceof Error ? error.message : String(error)}`);
+    }
   },
 };

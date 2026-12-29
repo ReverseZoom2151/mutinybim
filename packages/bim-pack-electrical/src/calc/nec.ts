@@ -201,6 +201,15 @@ export function voltageDrop(ze: Quantity<"ohm_per_kft">, amps: Quantity<"A">, le
   return { volts: q(vd, "V"), pct: q((vd / volts) * 100, "pct") };
 }
 
+/**
+ * The percentage target is inclusive. A result such as 3.6 V / 120 V × 100
+ * can round a few floating-point steps above it. Scale the allowance to the
+ * target so it cannot mask an actual excess at small percentages.
+ */
+export function meetsVoltageDropTarget(dropPct: number | null, targetPct: number): boolean {
+  return dropPct !== null && Number.isFinite(dropPct) && Number.isFinite(targetPct) && dropPct <= targetPct * (1 + 4 * Number.EPSILON);
+}
+
 // ------------------------------------------------------------------ conduit fill
 
 export interface FillConductor {
@@ -220,7 +229,7 @@ export interface FillResult {
   readonly cite: readonly Citation[];
 }
 
-function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
+export function conductorInventory(nec: NecEdition, conductors: readonly Omit<FillConductor, "role">[]) {
   const t = nec.tables;
   const missing: string[] = [];
   let area = 0;
@@ -231,6 +240,12 @@ function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly 
     else area += a * c.count;
     n += c.count;
   }
+  return { area, n, missing };
+}
+
+function fillInventory(nec: NecEdition, type: ConduitType, conductors: readonly FillConductor[]) {
+  const t = nec.tables;
+  const { area, n, missing } = conductorInventory(nec, conductors);
   const pct = n === 1 ? t.FILL_PERCENT.one : n === 2 ? t.FILL_PERCENT.two : t.FILL_PERCENT.overTwo;
   return {
     conductors: n,

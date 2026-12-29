@@ -120,6 +120,17 @@ by address and the person signs in; there is no key to paste.
   under a short id, so the assistant names the id to preview it, to fix it
   (exact replacements) and to land it, also after a restart. Only the
   person who sent it can use the id.
+- **Pending stills and flythroughs.** Use the checked script's ID, name the
+  branch explicitly (including `main`) or use the direct copy ID, and request
+  only presentation renders in a read-only script. If the call answers
+  `pending`, repeat exactly those arguments. The same signed-in Web assistant
+  can reconnect under the same grant. Each poll checks access and runs the
+  script again to match its render requests. It joins the original render or
+  reads its finished file links once. Changing the revision or inputs starts
+  new work. Selections, request responses and mixed exports stay in one session.
+  The running app retains at most 256 pending render receipts for up to 24 hours.
+  After a restart, a new sign-in or a lost final reply, check Files on the
+  original model or Saved copy exports on its branch before rendering again.
 - **Pending saves.** Repeat the exact `apply_with.args` from a pending
   `bim_apply_output` to check its result. For an explicit model and branch
   or a direct copy ID, the same signed-in assistant can reconnect under
@@ -216,7 +227,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_ICE_SERVERS` | `[]` | JSON list of STUN servers that help [meeting](#meetings) browsers find each other. |
 | `MUTINYBIM_WEB_TURN_URLS`, `MUTINYBIM_WEB_TURN_SHARED_SECRET` | none | Your own coturn relay for [meetings](#meetings): its addresses, comma separated, and its `static-auth-secret` (a secret). |
 | `MUTINYBIM_WEB_CF_TURN_API_ORIGIN`, `MUTINYBIM_WEB_CF_TURN_KEY_ID`, `MUTINYBIM_WEB_CF_TURN_API_TOKEN`, `MUTINYBIM_WEB_CF_TURN_TTL_SECONDS` | none | Cloudflare Realtime TURN for [meetings](#meetings) instead of your own relay. The token is a secret. The last one defaults to 7,200 seconds, which is also the most. |
-| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds. |
+| `MUTINYBIM_BUILD` | none | The commit the image was built from (a Docker build argument). The app and its render and script machines refuse to work across different builds; [a release](#builds-that-differ-during-a-release) is waited out for up to a minute. |
 
 ### Supabase Auth & Google sign-in
 
@@ -579,7 +590,29 @@ personal view and team edit can edit. Shared models appear once in **My
 models** and the assistant's model list, with the names of the teams through
 which the person has access. Team owners, managers and ordinary members use
 the role granted to their team. Each model counts toward its individual
-owner's limit. The roster and team-sharing forms are a following feature.
+owner's limit.
+
+### Organizations
+
+Choose **Organizations** in My models or the account menu. With a confirmed
+email you can create an organization and paste up to 30 email addresses at
+once. People join from My models using the invited, confirmed email address.
+They have seven days to accept. With email off, tell them to check My models.
+The owner can name managers. Managers can invite people and remove ordinary
+members. Only owners and managers can see pending addresses.
+
+In **New model**, leave **Only me** selected for a personal model, or select
+an organization and its access level. On an existing model, use **Share** to
+add organizations, change access or stop sharing. You keep ownership and the
+model still counts toward your limit. Search My models by organization name
+to find shared work. Joining gives access to existing organization shares.
+Leaving removes only the access you got that way. Models you shared with the
+organization remain shared until you stop sharing them.
+
+Each organization uses one team roster. For Supabase, apply
+`20261229000000_organizations.sql` before updating the web server. SQLite
+upgrades on startup. Run `db/tests/organizations.sql` on a disposable
+PostgreSQL database after the migrations.
 
 Run the access matrix with `npm test -- --runInBand --runTestsByPath apps/mutinybim-web/__tests__/team-access.test.ts`.
 To exercise the same cases on a migrated disposable PostgREST stack, set
@@ -605,7 +638,9 @@ recipient's share ends the offer.
 - **How voice travels.** Voice goes straight between browsers (WebRTC), so a meeting holds eight people. Browsers in a call can see each other's network addresses. Chat and connection details pass through this server.
 - **How voice is protected.** Every audio frame is encrypted with a key this server gives only to the people in the meeting, and changes when someone leaves ([details and limits](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). It needs a browser that supports this (Chrome or Edge 141, Firefox 117, Safari 15.4 or newer) and HTTPS. In others there is no voice, and everything else works. `MUTINYBIM_WEB_MEETING_VOICE=off` turns voice off for everyone.
 
-Browsers on the same network, or on open ones, connect with nothing set. Some offices and phone networks block direct calls. Set a relay (TURN) for those, with one of the two groups in [Settings](#settings). `POST /api/models/<id>/meeting/ice` gives a signed-in person with access to that model relay access that lasts at most two hours, and at most 20 times in ten minutes. The permanent secret stays on the server. If a setting is wrong the app still starts, the log says which one, and meetings go on without a relay. The [standalone meeting room](../mutiny-meetings/README.md#configure-connections) reads the same settings under `MEETINGS_`, and its guide shows how to get each one.
+Browsers on the same network, or on open ones, connect with nothing set. Some offices and phone networks block direct calls. Set a relay (TURN) for those, with one of the two groups in [Settings](#settings). `POST /api/models/<id>/meeting/ice` gives a signed-in person with access to that model relay access that lasts at most two hours, and at most 20 times in ten minutes. The permanent secret stays on the server. If a setting is wrong the app still starts and the log names it. A configured relay outage keeps guests on chat until relay access returns. The [standalone meeting room](../mutiny-meetings/README.md#configure-connections) reads the same settings under `MEETINGS_`, and its guide shows how to get each one.
+
+If voice fails for a person after joining, try switching between Wi-Fi and mobile data. **Retry voice** refreshes the connection settings and retries failed connections. Working connections stay up. If a relay warning persists, the host should check the TURN settings and provider status.
 
 ## Stored files
 
@@ -1345,7 +1380,7 @@ unset secret
 ```
 
 Then on every release, both apps from the same commit, the render machine
-first:
+first (with a script machine too, [release all three](#builds-that-differ-during-a-release)):
 
 ```bash
 build="$(git rev-parse HEAD)"
@@ -1424,8 +1459,8 @@ fly secrets set --stage --app mutinybim-web MUTINYBIM_WEB_SCRIPT_SECRET="$secret
 unset secret
 ```
 
-Then on every release, all apps from the same commit, the script machine
-before the app:
+Then on every release, both apps from the same commit, the script machine
+before the app (with a render machine too, [release all three](#builds-that-differ-during-a-release)):
 
 ```bash
 build="$(git rev-parse HEAD)"
@@ -1443,6 +1478,43 @@ whichever matched), then set `MUTINYBIM_WEB_SCRIPT_SECRET` on `mutinybim-web`,
 and finally unset the previous one. To stop using it,
 `fly secrets unset --app mutinybim-web MUTINYBIM_WEB_SCRIPT_URL MUTINYBIM_WEB_SCRIPT_SECRET`:
 scripts run in the app's own box again.
+
+## Builds that differ during a release
+
+The app, the render machine and the script machine are separate Fly apps, so a
+release updates them one after another and for a while their builds differ. A
+machine never takes work from another build: it refuses before reading it, and
+nothing is run, rendered or saved.
+
+- **The app waits it out.** It sends the same run or render again for up to a
+  minute, and it runs once, when the builds match.
+- **Past a minute** it refuses at once and names both builds and how long they
+  have differed. Every new run checks again, so nothing has to be reset once
+  the release finishes.
+- **What the logs say.** `fly logs --app mutinybim-web --no-tail | grep builds`
+  shows `builds differ` with both builds, `builds still differ`, then `builds
+  match again after N s`.
+
+They stay different when a release misses an app or a deploy fails. The
+commands in the render and script machine sections each name only their own
+machine and the app, so with both machines in use neither list is a whole
+release. Release all three from one clean commit, stopping at the first
+failure, the app last:
+
+```bash
+(set -e
+test -z "$(git status --porcelain)"
+build="$(git rev-parse HEAD)"
+for app in render scripts; do
+  fly deploy . --config "apps/mutinybim-web/fly.$app.toml" --dockerfile apps/mutinybim-web/Dockerfile --ha=false --no-public-ips --build-arg MUTINYBIM_BUILD="$build"
+done
+fly deploy . --config apps/mutinybim-web/fly.toml --dockerfile apps/mutinybim-web/Dockerfile --ha=false --build-arg MUTINYBIM_BUILD="$build")
+```
+
+If it stops partway, run it again from the same commit: deploying the same
+build twice changes nothing. Updating three Fly apps at the same moment is
+not something this repository can do, so a short difference during a release
+is expected.
 
 ## Embedded storage backends
 
@@ -1647,5 +1719,50 @@ The owner can let people without an account walk, play and talk in a building. I
 - **What a guest can do.** Walk, use doors and other things, drive, play any of the games in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
 - **How long.** Two hours, or two more each time the owner presses **Keep open** or copies the link again while someone who can edit or view the model has it open. Guests stay where they are. **End link** ends it at once, and so does merging or closing the branch, deleting the model or restarting the server. Links are held in memory, so keep one host process for each model. A link holds 32 guests, and up to 6 of them get a place in the meeting at once. The others walk and play without voice until a place is free.
 - **Taking someone out.** Removing a guest from the meeting puts them out of the building too, and the link lets nobody else in. Copy a new one to invite more people. Guests type their own names and nobody checks them, so they always say "guest". Never use one to approve anything.
-- **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. Without one, voice connects browsers directly, and the pages say so.
+- **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. With no connection settings, voice connects browsers directly and the pages say so. If the server has only STUN discovery addresses or cannot provision its configured relay, guests keep chat access while voice waits for TURN.
 - **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it. A link tied to a view stops sending copies if the view disappears, becomes private or loses its template. Choose a shared 3D view and open a new link. While a link is open, copying it from a plan or a sheet gives the same link. Copying it from another 3D view is refused, so nobody shares one view and sends another: end the link first.
+
+### Share a PDF through hosted MCP
+
+On hosts with file uploads enabled, call `bim_script_reference({topic:"pdf-upload"})`.
+The built-in script runs only on native Main with write access. Files are shared
+across branches. Attach evidence to the appropriate branch in a separate model edit.
+The script sandbox has no access to storage, URLs, local paths or authorization headers.
+
+For example, pass the G-019 fixture `packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf`
+as a Node Buffer to this client helper. Here `call` returns the parsed JSON tool response.
+
+```js
+async function previewPdf(call, model_id, name, bytes) {
+  const script = { key: "host.pdf-upload", version: "1" };
+  const target = { model_id, branch: "main", script };
+  const check = await call("bim_check_output", target);
+  if (!check.ok) throw Error(check.message);
+  const size = 2 * 1024 ** 2;
+  let next = {};
+  for (let i = 0; i < bytes.length; i += size) {
+    const values = { name, totalBytes: String(bytes.length), ...next };
+    const encoded = bytes.subarray(i, i + size).toString("base64");
+    encoded.match(/.{1,400}/g).forEach((part, j) => { values["part" + j] = part; });
+    const result = await call("bim_run_script", { ...target, values });
+    if (result.status !== "receiving") return result;
+    next = { upload: result.upload, offset: result.offset };
+  }
+  throw Error("Incomplete upload");
+}
+```
+
+Show the file name, size, SHA-384 digest and shared destination. On approval,
+pass `preview.apply_with.args` unchanged to `bim_apply_output`. The host checks
+access again, verifies the stored bytes, then commits the file. Use the resulting
+`assetRef` and `digest` for PDF page evidence. A preview does not edit the model.
+
+Each request carries up to 2 MiB, split into 400-character base64 values. The
+total limit is 32 MiB. Finish one incomplete transfer per person within ten
+minutes and approve the preview within 30 minutes. Keep the same session while
+sending chunks. After the host receives the complete PDF, the same person can
+reconnect under the same grant and submit the exact preview for approval.
+If another connection is waiting for approval, let that request finish and
+check Files before retrying. The host keeps the bytes in memory. Start again after a host restart.
+Use the browser's Files page for larger PDFs. File extension and header/trailer
+checks do not certify that a PDF is safe or that its contents are correct.

@@ -31,6 +31,7 @@ disciplinesRegistry = disciplines:registry
 documentsAlignmentGuides = documents:alignment_guides
 documentsPrintBlackOnly = documents:print_black_only
 documentsPrintCapitals = documents:print_capitals
+documentsPrintCapitalsOptOut = documents:print_capitals_opt_out
 documentsSheetInlineImages = documents:sheet_inline_images
 documentsSheetMarkups = documents:sheet_markups
 documentsSheetPdf = documents:sheet_pdf
@@ -41,6 +42,7 @@ draftingCallouts = drafting:callouts
 draftingComponentOptions = drafting:component_options
 draftingDetailSource = drafting:detail_source
 draftingGraphicStyles = drafting:graphic_styles
+draftingGraphicsProfile = drafting:graphics_profile
 draftingLineColour = drafting:line_colour
 elementTypes = elements:types
 elementsCeilings = elements:ceilings
@@ -133,8 +135,10 @@ questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
+routingDragGrade = routing:drag_grade
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
+routingPipePlanHeadings = routing:pipe_plan_headings
 routingPlusEveryRun = routing:plus_every_run
 routingProfilePaths = routing:profile_paths
 routingRunFace = routing:run_face
@@ -161,6 +165,7 @@ spacesBuiltinUse = spaces:builtin_use
 spacesNested = spaces:nested
 spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
+spacesReferenceAreaDeductions = spaces:reference-area-deductions
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
@@ -203,6 +208,7 @@ viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
 viewsTemplates = views:templates
 viewsTypLabels = views:typ_labels
+viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
@@ -212,6 +218,7 @@ walkDrive = presence:walk_drive
 walkOrderedUses = presence:walk_ordered_uses
 walkRound = presence:walk_round
 walkUses = presence:walk_uses
+wallsCuts = walls:cuts
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -248,6 +255,7 @@ disciplines:registry
 documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
+documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_pdf
@@ -259,6 +267,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core
@@ -345,8 +354,10 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -373,6 +384,7 @@ spaces:builtin_use
 spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
+spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:separators
 submittals:divergence
@@ -402,11 +414,13 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -443,6 +457,7 @@ disciplines:registry
 documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
+documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_pdf
@@ -454,6 +469,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core
@@ -544,8 +560,10 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -571,6 +589,7 @@ spaces:builtin_use
 spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
+spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:separators
 submittals:divergence
@@ -600,11 +619,13 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint

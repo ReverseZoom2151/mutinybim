@@ -1,7 +1,8 @@
-import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest, type ModelState } from "@permitzip/bim-kernel";
-import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest } from "@permitzip/bim-kernel";
+import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, MoveSequence, MoveSequenceAnswer, MoveStep, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { refuseExtraUnit } from "./length-option";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { replayField } from "./replay-field";
 import { onCompleteWorking, onUneditedInput, ScriptBuildError } from "./working";
@@ -30,7 +31,11 @@ export interface VehicleCheckSpec {
 }
 /** Each frame names every direct joint angle on the placed part. */
 export type JointPathCheckSpec = Omit<JointPathMove, "frames"> & { frames: readonly Readonly<Record<string, Measure>>[] };
-export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec;
+/** One move in a sequence, `by` a length or an angle from where the steps before it left the part. */
+export type MoveStepSpec = (Omit<SlideCheckSpec, "kind" | "from" | "to"> & { kind: "slide"; by: Measure }) | (Omit<TurnCheckSpec, "from" | "to"> & { by: Measure });
+/** Moves of any parts, one after another. */
+export interface MoveSequenceSpec { kind: "sequence"; steps: readonly MoveStepSpec[] }
+export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec | MoveSequenceSpec;
 
 const PATH_OPTIONS = knownOptionKeys<JointPathCheckSpec>({ partId: true, kind: true, frames: true, maxPoses: true });
 function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
@@ -51,6 +56,7 @@ function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
 
 // Check the SI value before conversion. Otherwise arithmetic can turn a missing length into a zero-length drive.
 function mm(length: Measure): number {
+  refuseExtraUnit(length, "checks.move length");
   const value = length?.value;
   const converted = Number.isFinite(value) ? measureIn({ kind: length.kind, value }, "mm") : NaN;
   if (!Number.isFinite(converted)) throw new ScriptBuildError("Give checks.move a finite length such as units.mm(100).");
@@ -109,16 +115,37 @@ function vehicleMove(spec: VehicleCheckSpec): VehicleMove {
   };
 }
 
-const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true });
+const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true, restsOn: true });
 
 /** Left out, the pivot is the insertion point. One given but unreadable, even undefined, must stop the check: the wrong pivot could read clear. */
-function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
+function pivotMm(spec: Pick<TurnCheckSpec, "localPivot">): TurnMove["localPivotMm"] {
   if (!("localPivot" in spec)) return [0, 0, 0];
   const pivot = spec.localPivot;
   if (!Array.isArray(pivot) || pivot.length !== 3 || Array.from<Partial<Measure> | null | undefined>(pivot).some(v => v?.kind !== "length" || !Number.isFinite(v.value)))
     throw new ScriptBuildError("Give localPivot as three lengths in checks.move, such as [units.mm(-450), units.mm(0), units.mm(0)]. Leave it out to turn the part about its insertion point.");
   const [x, y, z] = pivot;
   return [mm(x), mm(y), mm(z)];
+}
+
+const SEQUENCE_OPTIONS = knownOptionKeys<MoveSequenceSpec>({ kind: true, steps: true });
+const STEP_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ["slide", knownOptionKeys<OfKind<MoveStepSpec, "slide">>({ partId: true, kind: true, localAxis: true, by: true, restsOn: true })],
+  ["turn", knownOptionKeys<OfKind<MoveStepSpec, "turn">>({ partId: true, kind: true, localAxis: true, localPivot: true, by: true, restsOn: true })],
+]);
+
+/** Copied before the first await, like a pair of drives. */
+function moveSequence(request: MoveSequenceSpec): MoveSequence {
+  const spec = copyPlainData(request, () => { throw new ScriptBuildError("Give checks.move a sequence as plain data with finite lengths and angles. Leave out restsOn or localPivot instead of passing undefined."); });
+  assertKnownOptions(spec, SEQUENCE_OPTIONS, "checks.move sequence");
+  if (!isReadonlyArray(spec.steps) || spec.steps.length < 1 || spec.steps.length > 32) throw new ScriptBuildError("Give checks.move a sequence of 1 to 32 steps.");
+  const steps = spec.steps.map((step): MoveStep => {
+    assertKnownKind(step, STEP_OPTIONS, "checks.move sequence step");
+    const { partId, localAxis, restsOn } = step, unit = step.kind === "turn" ? "angle" : "length";
+    if (step.by?.kind !== unit) throw new ScriptBuildError(`Give \`by\` as ${unit === "angle" ? "an angle" : "a length"} in a checks.move sequence ${step.kind}. It counts from where the steps before it left the part.`);
+    const same = { partId, localAxis, ...(restsOn === undefined ? {} : { restsOn }) };
+    return step.kind === "turn" ? { ...same, kind: "turn", localPivotMm: pivotMm(step), byDeg: measureIn(step.by, "deg") } : { ...same, kind: "slide", byMm: mm(step.by) };
+  });
+  return { kind: "sequence", steps };
 }
 
 type VehiclePair = readonly [VehicleCheckSpec, VehicleCheckSpec];
@@ -138,24 +165,32 @@ export async function move(ctx: ScriptContext, spec: SlideCheckSpec): Promise<Mo
 export async function move(ctx: ScriptContext, spec: TurnCheckSpec): Promise<TurnMoveAnswer>;
 export async function move(ctx: ScriptContext, spec: JointPathCheckSpec): Promise<JointPathAnswer>;
 export async function move(ctx: ScriptContext, spec: VehicleCheckSpec): Promise<VehicleMoveAnswer>;
-export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer>;
-export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehiclePair): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | [VehicleMoveAnswer, VehicleMoveAnswer]> {
-  const input = pairRequest(request) ? { drives: readDrivePair(request) } : { spec: request };
-  const { checkJointPathMove, checkStraightMove, checkTurnMove, checkVehicleMove, checkVehiclePair, linkedMoveBounds } = await import("@permitzip/bim-moves");
+export async function move(ctx: ScriptContext, spec: MoveSequenceSpec): Promise<MoveSequenceAnswer>;
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | MoveSequenceAnswer>;
+export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehiclePair): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | MoveSequenceAnswer | [VehicleMoveAnswer, VehicleMoveAnswer]> {
+  const input = pairRequest(request) ? { drives: readDrivePair(request) } : request?.kind === "sequence" ? { sequence: moveSequence(request) } : { spec: request };
+  const { checkJointPathMove, checkMoveSequence, checkStraightMove, checkTurnMove, checkVehicleMove, checkVehiclePair, linkedMoveBounds } = await import("@permitzip/bim-moves");
   return onCompleteWorking(ctx, "checks.move", model => {
     const links = onUneditedInput(ctx, "checks.move", (_, slice) =>
       linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete));
     if (input.drives) return checkVehiclePair(model, input.drives, links);
+    if (input.sequence) return checkMoveSequence(model, input.sequence, links);
     const { spec } = input;
     if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
     if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);
     const { partId, localAxis } = spec;
+    const field = Object.getOwnPropertyDescriptor(spec, "restsOn");
+    if ("restsOn" in spec && (!field?.enumerable || !Object.hasOwn(field, "value"))) {
+      throw new ScriptBuildError("Give restsOn as a list of support ids on the move itself.");
+    }
+    const restsOn = field?.value as readonly string[] | undefined;
     if (spec.kind !== "turn") return checkStraightMove(model, { partId, kind: spec.kind, localAxis,
       fromMm: mm(spec.from), toMm: mm(spec.to),
-      ...(spec.restsOn ? { restsOn: spec.restsOn } : {}) }, links);
+      ...(restsOn !== undefined ? { restsOn } : {}) }, links);
     assertKnownOptions(spec, TURN_OPTIONS, "checks.move turn");
     if (![spec.from, spec.to].every(v => v?.kind === "angle" && Number.isFinite(v.value))) throw new ScriptBuildError("Give finite from and to angles in checks.move turn.");
     return checkTurnMove(model, { partId, kind: "turn", localAxis, localPivotMm: pivotMm(spec),
+      ...(restsOn !== undefined ? { restsOn } : {}),
       fromDeg: measureIn(spec.from, "deg"), toDeg: measureIn(spec.to, "deg") }, links);
   });
 }
@@ -183,18 +218,11 @@ function useMove(spec: UseCheckSpec): Omit<UseMove, "kind"> {
 }
 
 /** Whether each of these can be opened all the way where it stands, and if not what is in the way and by how much. The model is read once for all of them. */
-export function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
-  return usesWithout(ctx, asks, () => new Set());
-}
-
-/** The same, as if what `without` names weren't there: what a game put in the model isn't part of the design. */
-export async function usesWithout(ctx: ScriptContext, asks: readonly UseCheckSpec[], without: (model: ModelState) => ReadonlySet<string>): Promise<readonly UseMoveAnswer[]> {
+export async function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
   if (!Array.isArray(asks)) throw new ScriptBuildError('checks.uses takes a list, such as [{ part: "cabinet-1", use: "cover" }].');
   const moves = asks.map((ask: UseCheckSpec) => useMove(ask));
   const { linkedMoveBounds, openUses } = await import("@permitzip/bim-moves");
-  return onCompleteWorking(ctx, "checks.uses", (whole) => {
-    const gone = without(whole);
-    const model = gone.size === 0 ? whole : { ...whole, elements: Object.fromEntries(Object.entries(whole.elements).filter(([id]) => !gone.has(id))) };
+  return onCompleteWorking(ctx, "checks.uses", (model) => {
     const open = openUses(model, onUneditedInput(ctx, "checks.uses", (_, slice) => linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete)));
     return moves.map((one) => open.check(one));
   });
@@ -514,4 +542,82 @@ export async function timedVehiclePair(input: TimedVehiclePairSpec, replay?: { w
   }
   const body = { schema: timedPairSchema, request, answer };
   return { witness: { ...body, digest: timedPairDigest(body) }, check: { ok: true, answer } };
+}
+
+/** Caller-declared flex section. Blind drivers are dimensionless; shade
+ * drivers and all physical lengths are typed measures. No model read. */
+type FlexMeasureSpan = readonly [Measure, Measure];
+type FlexMeasureBox = readonly [FlexMeasureSpan, FlexMeasureSpan];
+type FlexPaveBase = {
+  readonly obstacles: readonly FlexMeasureBox[];
+  readonly folds: number;
+  readonly layer: Measure;
+  readonly foldReach: Measure;
+  readonly deployed: Measure;
+  readonly halfDepth: Measure;
+  readonly allowance: Measure;
+  readonly heightLimit: Measure;
+  readonly maxDepth: number;
+};
+export type FlexPaveInput = FlexPaveBase & (
+  | { readonly kind: "blind"; readonly driver: FlexBox }
+  | { readonly kind: "shade"; readonly driver: FlexMeasureBox }
+);
+const invalidFlex = (): never => { throw new ScriptBuildError("Give checks.blindShade plain records with typed length measures."); };
+function flexFields(input: unknown, keys: readonly string[]): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).length !== keys.length || !keys.every(key => Object.hasOwn(input, key))) return invalidFlex();
+  return input as Record<string, unknown>;
+}
+function flexLength(input: unknown): number {
+  const q = flexFields(input, ["kind", "value"]);
+  if (q.kind !== "length" || typeof q.value !== "number" || !Number.isFinite(q.value)) return invalidFlex();
+  return mm({ kind: "length", value: q.value });
+}
+function flexNumber(input: unknown): number {
+  return typeof input === "number" && Number.isFinite(input) ? input : invalidFlex();
+}
+function flexBox(input: unknown, convert: (value: unknown) => number): FlexBox {
+  if (!Array.isArray(input) || input.length !== 2) return invalidFlex();
+  const range = (v: unknown): readonly [number, number] => {
+    if (!Array.isArray(v) || v.length !== 2) return invalidFlex();
+    return [convert(v[0]), convert(v[1])];
+  };
+  return [range(input[0]), range(input[1])];
+}
+/** Normalize to the unchanged engine declaration on a synchronous plain copy,
+ * before the import, replay binding or solve. */
+function flexDeclaration(input: unknown): NativeFlexPaveInput {
+  const d = flexFields(input, ["kind", "driver", "obstacles", "folds", "layer", "foldReach", "deployed", "halfDepth", "allowance", "heightLimit", "maxDepth"]);
+  if ((d.kind !== "blind" && d.kind !== "shade") || !Array.isArray(d.obstacles)) return invalidFlex();
+  return {
+    kind: d.kind, driver: flexBox(d.driver, d.kind === "blind" ? flexNumber : flexLength),
+    obstacles: d.obstacles.map(v => flexBox(v, flexLength)), folds: flexNumber(d.folds),
+    layer: flexLength(d.layer), foldReach: flexLength(d.foldReach), deployed: flexLength(d.deployed),
+    halfDepth: flexLength(d.halfDepth), allowance: flexLength(d.allowance),
+    heightLimit: flexLength(d.heightLimit), maxDepth: flexNumber(d.maxDepth),
+  };
+}
+
+/** An independent replay of the current declaration, never recomputed. */
+export async function blindShade(input: FlexPaveInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: FlexPaveCheck }> {
+  const reject = { witness: null, check: { ok: false, reason: "shape" } } as const;
+  const limits = { depth: 64, entries: 50_000, characters: 2_000_000 };
+  let declaration: NativeFlexPaveInput, saved: unknown;
+  try {
+    declaration = flexDeclaration(copyPlainData(input, invalidFlex, limits));
+    const envelope = replay === undefined ? undefined : copyPlainData(replay, invalidFlex, limits);
+    const field = replayField(envelope, "witness");
+    if (field === null) return reject;
+    if (field) {
+      flexFields(envelope, ["witness"]);
+      saved = field.value;
+    }
+  } catch { return reject; }
+  const { proveFlexPave, checkDeclaredFlexPaveWitness } = await import("@permitzip/bim-moves");
+  try {
+    const witness = replay === undefined ? proveFlexPave(declaration) : saved;
+    const check = checkDeclaredFlexPaveWitness(witness, declaration);
+    return { witness: check.ok ? witness : null, check };
+  } catch { return reject; }
 }
