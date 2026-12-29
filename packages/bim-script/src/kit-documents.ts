@@ -311,7 +311,7 @@ import {
 } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
-export type { ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
+export type { ConfirmedReviewDelegation, ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
   ReviewChoice, ReviewHistoryEntry, ReviewHistoryReason, ReviewResponse } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
@@ -4011,7 +4011,7 @@ export const documents = {
     ));
   },
 
-  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing and checks no delegate. */
+  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing. Only a host can confirm a delegate. */
   reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
     readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
     return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(

@@ -2970,6 +2970,7 @@ export default defineScript({
     expect(text).toContain("Revision 1 — accepted (lead reviewer, sample-design-team)");
     expect(text).toContain("Revision 2 — awaiting-response (lead reviewer, sample-design-team)");
     expect(text).toContain("History: revision 1 accepted on 2026-03-03 — earlier-revision");
+    expect(text).toContain("History: revision 2 accepted on 2026-03-11 — delegate-not-checked");
   }, 120_000);
 
   it("wall-junctions CLI reports plan coverage and its repair, then a wall clear under an off-centre gable ridge", async () => {
