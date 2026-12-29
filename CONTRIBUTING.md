@@ -167,10 +167,14 @@ CI compares with the base of the PR or merge group. Local checks use the commit
 where your branch left `main`, and print it. They never fetch. If your copy
 of `main` is missing or older than your branch, they stop with the command to run.
 
-`npm run typecheck` checks the packages, web app, thermal worker and model
-server in turn, and stops at the first one with errors. To check one, run
-`npm run typecheck:packages`, `typecheck:web`, `typecheck:thermal-worker` or
-`typecheck:authority`.
+`npm run typecheck` checks the packages, web app, meetings app, thermal worker
+and model server in turn, and stops at the first one with errors. To check one,
+run `npm run typecheck:packages`, `typecheck:web`, `typecheck:meetings`,
+`typecheck:thermal-worker` or `typecheck:authority`.
+
+One test lists the few TypeScript files in Git that are left out, and why. It
+fails if any other isn't in the file list of a tsconfig these commands use. Being
+imported isn't enough. Add a new folder to the `include` list of one of them.
 
 TypeScript 7 (`@typescript/native` in `package.json`) does all the type
 checking. The package named `typescript` is version 6, installed only because
@@ -320,6 +324,10 @@ these rules.
 - **No copied text.** Do not paste code, tables or text from standards,
   manufacturer catalogs or other software unless its license allows it and
   you say where it came from. Write formulas and citations in your own words.
+  Record each copied code file with
+  `npm run licenses:copied -- --record <file> --source <id> --revision <commit> --upstream <path> --notice <file>`;
+  `COPIED_CODE.md` lists them and `npm run licenses` checks them. Ideas and
+  prior-art links need no entry.
 - **No client data.** Never commit a real project, client, address, drawing or
   model. Use synthetic buildings ("Sample Warehouse", `demo-site`). Exception:
   benchmarks under `benchmarks/` may use public-tender buildings under an open
@@ -445,12 +453,14 @@ engineering reports, never to code, models or pull requests (see
    Note: fast DCO and proof-pack checks run on drafts, while heavy CI jobs
    (unit tests, Docker builds, perf gate) run automatically once a pull request
    is marked **Ready for review**.
-6. **Two-stage review:** Once CI is green on a ready pull request, a trusted
-   reviewer, domain owner, or discipline lead reviews it (see
-   [GOVERNANCE.md](GOVERNANCE.md) and `.github/pr-governance.json`). Their
-   approval moves the pull request to `ready-to-merge` for final maintainer
-   review and merge (or direct peer merge for scoped benchmark domains owned in
-   `.github/CODEOWNERS`).
+6. **Review and merge:** A maintainer who owns all changed paths in
+   [CODEOWNERS](.github/CODEOWNERS) can review, approve and merge another
+   author's pull request once checks pass and review concerns are resolved.
+   One qualifying approval satisfies the normal review requirement. GitHub
+   blocks self-approval. Recheck the latest commit and discussions before merging.
+   Trusted reviewers and discipline leads can also review and mark work
+   `ready-to-merge` for a maintainer. Benchmark domain owners can review and
+   merge work limited to their paths. See [GOVERNANCE.md](GOVERNANCE.md).
    Note on fork pull requests: GitHub runs `pull_request_review` with a
    read-only token on PRs from forks, so `needs-review` may not flip to
    `ready-to-merge` immediately after you submit an approval. Check that your
@@ -463,7 +473,7 @@ engineering reports, never to code, models or pull requests (see
    that notice (14 days total idle); ready pull requests close 23 days after that
    notice (30 days total idle). Pull requests labelled `ready-to-merge`,
    `requested licensed review`, or `keep-open` are exempt.
-8. Maintainers merge. We use squash merges and keep a linear history. The
+8. We use squash merges and keep a linear history. The
    one exception is the proof rule: a commit that changes the Civil add-on's
    code changes nothing in `packages/bim-kernel`. Put a kernel change the
    add-on needs in its own pull request first (or its own earlier commit,

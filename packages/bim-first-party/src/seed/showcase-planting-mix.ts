@@ -10,6 +10,7 @@ export const PLANTING_MIX_BED = "c128-bed";
 const PLAN = "view-c128-plan", LIST = "view-c128-plants";
 const OUTLINE = [at(0, 0), at(28, 0), at(28, 8), at(12, 8), at(12, 16), at(0, 16)];
 const SPACING_FT = 4, SETBACK_FT = 2, GROUP = 3;
+const SCATTER_FT = 0.75, SEED = 7;
 /** Weights and sizes are made up for the drawing. */
 const MIX = [
   { key: "MX-1", weight: 50, typeId: LANDSCAPE_PART_TYPE_ID.ornamentalGrass, heightFt: 3, botanical: "Muhlenbergia capillaris", common: "Pink Muhly Grass", container: "#3 Cont." },
@@ -18,7 +19,7 @@ const MIX = [
 ] as const;
 
 export function showcasePlantingMix(): readonly Command[] {
-  const fill = fillPoints({ outline: OUTLINE, spacingMm: SPACING_FT * FT, setbackMm: SETBACK_FT * FT, pattern: "square", maxPoints: 120 });
+  const fill = fillPoints({ outline: OUTLINE, spacingMm: SPACING_FT * FT, setbackMm: SETBACK_FT * FT, pattern: "square", scatter: { distanceMm: SCATTER_FT * FT, seed: SEED }, maxPoints: 120 });
   if (!fill.ok) throw new Error(`Showcase: ${fill.problem}`);
   const mixed = mixPoints(fill.points, MIX, GROUP);
   if (!mixed.ok) throw new Error(`Showcase: ${mixed.problem}`);
@@ -65,12 +66,13 @@ export function showcasePlantingMix(): readonly Command[] {
     },
     { type: "create_sheet", sheetId: PLANTING_MIX_SHEET, number: "C-128", name: "MIXED PLANTING BED", discipline: "civil", group: "Civil", sortOrder: 128, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-c128-plan", sheetId: PLANTING_MIX_SHEET, viewId: PLAN, center: { x: 98, y: 75 } },
-    { type: "place_viewport", viewportId: "vp-c128-plants", sheetId: PLANTING_MIX_SHEET, viewId: LIST, center: { x: 260, y: 45 } },
+    { type: "place_viewport", viewportId: "vp-c128-plants", sheetId: PLANTING_MIX_SHEET, viewId: LIST, center: { x: 230, y: 190 } },
     {
       type: "create_text_note", itemId: "note-c128", ownerId: PLANTING_MIX_SHEET, at: { x: 22, y: 150 }, width: 145, textSize: 2.2,
       paragraphs: [
         { runs: [{ text: "ONE BED, THREE PLANTS BY WEIGHT", bold: true }] },
         { runs: [{ text: `${plants.length} places are shared ${MIX.map((k) => k.weight).join(" / ")}: ${MIX.map((k, i) => `${mixed.counts[i] ?? 0} of ${k.key}`).join(", ")}. Plants of one kind stand in groups of up to ${GROUP}.` }] },
+        { runs: [{ text: `Each plant stands up to ${SCATTER_FT * 12} in. off the ${SPACING_FT} ft grid, set by seed ${SEED}: the same seed gives the same places.` }] },
         { runs: [{ text: "Each plant is its own element. The schedule counts the ones placed." }] },
         { runs: [{ text: "The plants, weights and spacing are made up. Nothing here checks that they grow well together. Run the example planting-mix, or call civil.plantingLayout(ctx, spec)." }] },
       ],

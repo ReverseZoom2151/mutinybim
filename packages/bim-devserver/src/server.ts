@@ -158,10 +158,10 @@ const figures = await figuresFrom(ownFigures, withPeople(ownFigures ?? undefined
 const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, localMerges, {
   // Somebody placed by name brings a file, kept with this computer's other mesh files.
   bringFiles: eachInTurn((modelId, digests) => figures.bring(digests, async (files) => {
-    if (!meshFiles) return "This server keeps no files, so nobody can be placed by name. Nothing was changed.";
+    if (!meshFiles?.keepsFiles) return "This server keeps no files, so nobody can be placed by name. Nothing was changed.";
     for (const { digest, read } of files) await meshFiles.put(digest, await read(), modelId);
     return null;
-  }), localLookBringer(LOCAL_LIBRARY_DIR, () => meshFiles)),
+  }), localLookBringer(LOCAL_LIBRARY_DIR, () => (meshFiles?.keepsFiles ? meshFiles : null))),
 });
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
@@ -295,9 +295,9 @@ async function exportPdf(res: ServerResponse) {
 }
 
 /** Which model server the editor page opens, and the sign-in it presents there. */
-async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null, drawingSets: boolean, linkedModels: boolean): Promise<void> {
+async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null, drawingSets: boolean, linkedModels: boolean, meshFiles: boolean): Promise<void> {
   if (nativeSignIn) return send(res, 200, "application/json", JSON.stringify({ authority: "native", authorityUrl: externalAuthority }));
-  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id, drawingSets, linkedModels }));
+  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id, drawingSets, linkedModels, meshFiles }));
   const name = (url.searchParams.get("name") ?? "You").slice(0, 60);
   const answer = await fetch(`${signInUrl}/token?name=${encodeURIComponent(name)}`);
   if (!answer.ok) {
@@ -407,8 +407,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   }
   if (meshFiles && (await meshFiles.handle(req, res, url))) return;
   if (req.method === "GET" && url.pathname === WALK_PEOPLE_ROUTE) return sendWalkPeople(figures, res, url);
-  if (meshFiles && (await handleSkinFiles(req, res, url, { files: meshFiles, openModel: async (id) => (await models.open(id ?? mainModelId))?.sequencer ?? null }))) return;
-  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null, linkedModels !== null);
+  if (meshFiles?.keepsFiles && (await handleSkinFiles(req, res, url, { files: meshFiles, openModel: async (id) => (await models.open(id ?? mainModelId))?.sequencer ?? null }))) return;
+  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null, linkedModels !== null, meshFiles !== null);
   if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
     const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
     if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return answer(415, { error: "Use JSON to review a merge." });
@@ -753,8 +753,9 @@ async function main() {
   // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
   const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
   if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
-  // Mesh files (an imported object's exact shape) beside the linked files, served to the editor by digest.
-  meshFiles = editor && !screenRun && !externalAuthority ? (await import("./mesh-files")).localMeshFiles(linkedDir) : null;
+  // Mesh files (an imported object's exact shape) beside the linked files, served to the editor by digest. A disposable
+  // Showcase serves only the files its build made in memory, read-only, and touches no folder.
+  meshFiles = (await import("./mesh-files")).devMeshFiles({ editor: !!editor, disposable: screenRun !== null, externalAuthority: !!externalAuthority }, linkedDir);
   // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
   const proposeChanges = linkedStore && linkedModels
     ? new (await import("./local-proposals")).LocalProposals({
@@ -769,7 +770,7 @@ async function main() {
           if (!served) throw new Error(`branch ${id} isn't served`);
           return served.sequencer;
         },
-        ...(meshFiles ? { meshFiles } : {}),
+        ...(meshFiles?.keepsFiles ? { meshFiles } : {}),
       }),
     }).handler()
     : null;
