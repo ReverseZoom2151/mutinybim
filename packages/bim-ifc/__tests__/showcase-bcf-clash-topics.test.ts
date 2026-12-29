@@ -12,8 +12,8 @@ import { bcfFindingTopicGuidIn, buildSheetSceneFor, elementsOfKind, preferredIfc
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { evaluateGroupedLint } from "@permitzip/bim-lint";
 import { BCF_CLASH_TOPICS_SHEET_ID, bcfClashTopicsSheetSpec } from "@permitzip/bim-pack-architecture";
-import { BCF_CLASH_TOPICS_BLOCK, BCF_CLASH_TOPICS_GROUP, BCF_CLASH_TOPICS_SHEET } from "../src/seed/showcase-bcf-clash-topics";
-import { withShowcaseFixture } from "../testing/showcase";
+import { BCF_CLASH_TOPICS_BLOCK, BCF_CLASH_TOPICS_GROUP, BCF_CLASH_TOPICS_SHEET } from "../../bim-first-party/src/seed/showcase-bcf-clash-topics";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 
 const actor = { id: "g984-test", name: "BCF clash topics test", kind: "human" } as const;
 const commit = (head: ModelState, command: Command, history: readonly Changeset[] = []) => {
