@@ -64,7 +64,10 @@ export const STAGE_GRID_CHECKLIST_TEMPLATE: ChecklistTemplate = {
  * assigned.
  */
 export function showcaseStageGridChecklist(model: ModelState): readonly Command[] {
-  const definition = checklistScheduleDefinition(model.elements, STAGE_GRID_CHECKLIST_TEMPLATE);
+  const schedule = checklistScheduleDefinition(model.elements, STAGE_GRID_CHECKLIST_TEMPLATE);
+  // The data hall equipment has unbroken type names such as Magnetic-Bearing.
+  // Give those words room to print in full while keeping the live checklist.
+  const definition = { ...schedule, columns: schedule.columns.map(c => c.id === "type" ? { ...c, widthMm: 40 } : c) };
   const SHEET = STAGE_GRID_CHECKLIST_SHEET;
   return [
     { type: "create_view", viewId: STAGE_GRID_CHECKLIST_VIEW, name: definition.name, viewType: "schedule", props: { discipline: "general", scheduleV2: definition } },

@@ -202,6 +202,27 @@ describe("checklist schedule stage and grid filters (#2286)", () => {
     expect(checklist(moved, atA).elements.map((e) => e.elementId)).toEqual(["fd-1", "fd-2"]);
   });
 
+  it("refreshes both admitted and excluded rows when a grid moves, a stage changes, or the grid returns", () => {
+    const original = model();
+    const template: ChecklistTemplate = { ...ROUGH_IN, filter: { ...ROUGH_IN.filter, grids: ["1/A", "2/A"] } };
+    const definition = checklistScheduleDefinition(original, template);
+    const session = openScheduleWithFallback(state(original), definition, { viewId: "grid-move", revision: 1 as Revision });
+    expect(session.rows().elementIds).toEqual(["fd-1"]);
+    const moved = { ...original,
+      ga: grid("ga", "A", { x: -2000, y: 5500 }, { x: 8000, y: 5500 }),
+      gb: grid("gb", "B", { x: -2000, y: 0 }, { x: 8000, y: 0 }),
+    };
+    session.apply({ model: state(moved), revision: 2, changedIds: ["ga", "gb"] });
+    expect(session.rows().elementIds).toEqual(["fd-2"]);
+    expect(session.rows().elementIds).toEqual(checklist(moved, template).elements.map(e => e.elementId));
+    const restaged = { ...moved, "fd-2": el({ ...original["fd-2"], constructionStageId: "st-close" }) };
+    session.apply({ model: state(restaged), revision: 3, changedIds: ["fd-2"] });
+    expect(session.rows().elementIds).toEqual([]);
+    session.apply({ model: state(original), revision: 4, changedIds: ["ga", "gb", "fd-2"] });
+    expect(session.rows().elementIds).toEqual(["fd-1"]);
+    expect(session.rows().elementIds).toEqual(rows(original, template).elementIds);
+  });
+
   it("prints NO GRID, never a blank, where an element has no grid location", () => {
     const els = model([el({ id: "fd-5", kind: "part", typeId: "t.fd", levelId: "L1", offsetMm: 0, rotationDeg: 0, mark: "FD-5", values: {} })]);
     // A grid filter leaves fd-5 out; the column is there whenever grids are named.

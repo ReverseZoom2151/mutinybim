@@ -8,7 +8,7 @@
  * time: an edit changes the print and undo restores it exactly.
  */
 import {
-  CHECKLIST_BOX, buildSheetSceneFor, checklist, planCommit, sceneToSvg, withUpgradePolicy,
+  CHECKLIST_BOX, buildSheetSceneFor, checklist, executeCommand, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
   type Changeset, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -97,6 +97,16 @@ describe("Showcase G-967: a checklist by construction stage and grid location", 
     const w = words(model, STAGE_GRID_CHECKLIST_SHEET);
     expect(w).toEqual(expect.arrayContaining(["CRAH-2", "CH-1", "D3/DC", "D3/DD", "GRID"]));
     expect(w.filter((t) => t === CHECKLIST_BOX)).toHaveLength(5 * 4);
+  });
+
+  it("prints every equipment type in full in both unit systems", () => {
+    const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    if (!metric.ok) throw new Error(metric.error.message);
+    for (const head of [model, metric.model]) {
+      const proof = sheetProof(head, STAGE_GRID_CHECKLIST_SHEET, { projectName: "MutinyBIM Showcase" });
+      expect(proof.findings.filter(f => f.kind === "value_mismatch")).toEqual([]);
+      expect(proof.counts.viewport_overhang).toBe(0);
+    }
   });
 
   it("follows a move to another bay, and undo restores the print exactly", () => {
