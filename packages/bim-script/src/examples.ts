@@ -274,6 +274,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-joined-walls-to-typical-floor", title: "Copy several joined walls to another level",
     builds: "Draws three walls on Level 1 meeting at two corners, a door in one and a partition teeing into another, plus a core wall already on Level 2, then copies the three walls and the door to Level 2 in one edit with building.copyToLevels: the corners join again on Level 2 in the same style (each copied end's rewired copies in wallEnds), the partition is named in leftBehind as a joined wall that isn't copied, and the copied north wall's start reports the core wall it now meets.",
     topics: ["copy joined walls", "copy several walls", "copy room walls", "copy walls to level", "wall joins", "wall corners", "rewire joins", "wall ends", "wallEnds", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "joined wall"] },
+  { name: "copy-wall-with-mounted-parts", title: "Copy a wall with the parts mounted on it to another level",
+    builds: "Draws a 24 ft wall on Level 1 with a door and three duplex receptacles on its room face at 18 in, then copies the wall, the door and the first two receptacles to Level 2 in one edit with building.copyToLevels: each receptacle's copy is mounted on the wall's copy at the same station, face and height (copies[0].mountedParts), so it follows that wall, ids and marks follow the level token (rec-1k-1 to rec-2k-1, 1K-R1 to 2K-R1), and leftBehind names the third receptacle as a wall-mounted part left on Level 1.",
+    topics: ["copy wall with devices", "copy wall with receptacles", "copy mounted parts", "copy wall-mounted parts", "wall mounted", "wall_face", "mountedParts", "typical floor walls", "copyToLevels", "copy_to_levels", "left behind", "wall_mounted_part"] },
   {
     name: "level-area-coverage",
     title: "Check area by level",
