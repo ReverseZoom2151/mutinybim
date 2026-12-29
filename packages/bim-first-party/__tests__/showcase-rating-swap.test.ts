@@ -9,7 +9,7 @@
 import { applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, planCommit, renderFieldBlock, withUpgradePolicy, sceneToSvg, sheetDependsOn, type Changeset, type ModelState } from "@permitzip/bim-kernel";
 import { elementRatings } from "@permitzip/bim-kernel/rated-routes";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { createShowcaseDemoModel } from "../src/seed";
+import { createShowcaseDemoModel, SHOWCASE_CEILING_LEVEL } from "../src/seed";
 import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
 import { OPENING_RATING_RULE } from "@permitzip/bim-pack-architecture";
 import {
@@ -46,6 +46,14 @@ class Session {
 }
 
 describe("A-1140 door type swap against every rating", () => {
+  it("keeps the door elevation clear when the G-708 demo merges a second ceiling datum", () => {
+    const s = new Session(model);
+    s.ok({ type: "create_level", levelId: SHOWCASE_CEILING_LEVEL, name: "G-708 Ceiling grid (merged branch demo)", elevationMm: 2743 });
+    const sheet = print(s.head);
+    expect(sheet).toContain("L1 CEILING");
+    expect(sheet).not.toContain("G-708 CEILING GRID");
+  });
+
   it("is one sheet, and its block prints the STC the fire-only swap loses", () => {
     expect(model.elements[RATING_SWAP_SHEET]).toMatchObject({ kind: "sheet", number: "A-1140" });
     expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "A-1140")).toHaveLength(1);

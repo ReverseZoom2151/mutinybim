@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement, Command, ModelState } from "@permitzip/bim-kernel";
 import { openingRatingShortfalls, RATING_SWAP_SHEET_ID } from "@permitzip/bim-pack-architecture";
+import { SHOWCASE_CEILING_LEVEL } from "./branch-merge-into-showcase";
 
 /**
  * Sheet A-1140 (#2324): a door type swap read against every rating. An
@@ -71,6 +72,9 @@ export function showcaseRatingSwap(): readonly Command[] {
       crop: { min: { x: -300, y: -300 }, max: { x: 4600, y: 3900 } },
       props: {
         scale: 48, discipline: "architecture", phaseId: "phase-esc-1", phaseFilterId: "pf-all", groupDisplay: { [RATING_SWAP_GROUP]: "show" },
+        // The server merges the G-708 branch demo after seeding. Its duplicate
+        // ceiling datum would cross this sheet's title block. Keep L1 Ceiling.
+        hiddenElementIds: [SHOWCASE_CEILING_LEVEL],
         section: { start: { x: -22300, y: 21700 }, end: { x: -17700, y: 21700 }, depthMm: 1500, direction: 1, showInDisciplines: ["architecture"] },
       },
     },
