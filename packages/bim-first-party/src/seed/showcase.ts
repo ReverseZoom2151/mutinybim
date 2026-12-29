@@ -79,6 +79,7 @@ import { gasPressurePair, partInventoryOf, requiredFixturesOf, densityLoads, noT
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { showcaseBillOfMaterials } from "./showcase-bill-of-materials";
 import { showcaseSubmittalCoverageRecords, showcaseSubmittalCoverageSheet } from "./showcase-submittal-coverage";
+import { showcaseSubmittalLinesSheet } from "./showcase-submittal-lines";
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
 import { showcaseAssetRegister } from "./showcase-asset-register";
 import { showcaseInspectionChecklist } from "./showcase-inspection-checklist";
@@ -292,6 +293,7 @@ import { EXCLUDE_STOREFRONT, showcaseMullionSettings, showcaseStorefront, showca
 import { showcaseCurtainWallPanels } from "./showcase-curtain-wall-panels";
 import { showcaseStorefrontInWall } from "./showcase-storefront-in-wall";
 import { EXCLUDE_TAG_AUDIT, showcaseTagAudit } from "./showcase-tag-audit";
+import { showcaseSetProof } from "./showcase-set-proof";
 import { showcaseWallTypeThickness, showcaseWallTypeThicknessSheet } from "./showcase-wall-type-thickness";
 import { EXCLUDE_RENOVATION_PHASES, showcaseRenovationPhases, showcaseRenovationPrice } from "./showcase-renovation-phases";
 import { showcaseWallTops } from "./showcase-wall-tops";
@@ -345,7 +347,7 @@ import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseGivenStair, showcaseGivenStairSheet } from "./showcase-stair-given-sizes";
 import { showcaseConstructabilitySheet } from "./showcase-constructability";
 import { showcaseLoadScenariosSheet } from "./showcase-load-scenarios";
-import { EXCLUDE_RATING_SWAP, showcaseRatingSwap } from "./showcase-rating-swap";
+import { EXCLUDE_RATING_SWAP, showcaseRatingCheckNote, showcaseRatingSwap } from "./showcase-rating-swap";
 import { showcaseLightingSheetCheck } from "./showcase-lighting-sheet-check";
 import { showcaseGroupedFindingsSheet } from "./showcase-grouped-findings";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
@@ -354,6 +356,7 @@ import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
 import { MEDITERRANEAN_DRAIN_SYSTEM, showcaseMediterraneanFacade, showcaseMediterraneanFacadeDrain, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseLandscape, showcaseLandscapeSheet } from "./showcase-landscape";
+import { showcaseCatalogMatch } from "./showcase-catalog-match";
 import { showcaseLayerPackages } from "./showcase-layer-packages";
 import { showcaseTileLayout } from "./showcase-tile-layout";
 import { showcaseCountertops } from "./showcase-countertop";
@@ -567,6 +570,7 @@ import { zoningLimitNote } from "./showcase-zoning-limits";
 import { showcaseTrailerHitchSheet } from "./showcase-trailer-hitch";
 import { showcaseGroupedRowLocksSheet } from "./showcase-grouped-row-locks";
 import { showcaseCsvFillApply, showcaseCsvFillSetup } from "./showcase-csv-fill";
+import { showcaseCsvDryRunSheet } from "./showcase-csv-dry-run";
 /**
  * MutinyBIM flagship default showcase model:
  * **Two-Story Creative Office & Architecture Studio** (56'-0" × 28'-0", ~2,600 sq ft)
@@ -768,6 +772,65 @@ export function ifc4ServiceNote(study: ModelState): Command {
       { runs: [{ text: "The two port locations use the service study's metre grid. Run ifc-interchange-services-site on a blank model for the IFC4 file with the full offset, water and storm lines, and terrain. The campus reducer above uses IFC 4.3." }] },
     ],
   };
+}
+
+/** G-943 uses its own small model: equipment joined by a supply duct is what the IFC4 profile writes (#2333). */
+export function ifc4EquipmentStudy(): ModelState {
+  const box = (size: [number, number, number]) => ({
+    geometry: [{ kind: "box" as const, center: [0, 0, size[2] / 2] as [number, number, number], size }],
+    symbol: [{ kind: "rect" as const, center: [0, 0] as [number, number], size: [size[0], size[1]] as [number, number] }],
+  });
+  const neck = (id: string, label: string, x: number, dx: number, flowDirection: "in" | "out") => ({
+    id, label, domain: "duct" as const, systemKind: "supply_air", flowDirection, position: [x, 0, 300] as [number, number, number],
+    direction: [dx, 0, 0] as [number, number, number], shape: "rect" as const, width: 300, height: 200,
+  });
+  const type = (familyName: string, typeName: string, category: "air_terminal" | "mechanical_equipment", connector: ReturnType<typeof neck>, size: [number, number, number]) => ({
+    familyName, typeName, category, typeParams: [], typeValues: {}, instanceParams: [], connectors: [connector], ...box(size), tagFields: ["mark"], source: { kind: "builtin" as const, libraryVersion: "showcase" },
+  });
+  return runCmds({ modelId: "g943-equipment", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId: "deck", name: "Equipment deck", elevationMm: 3200 },
+    { type: "save_part_types", label: "G-943 air equipment", types: [
+      { typeId: "g943.air-handler", definition: type("Air handler", "Supply out east", "mechanical_equipment", neck("supply", "Supply", 500, 1, "out"), [1000, 800, 600]) },
+      { typeId: "g943.diffuser", definition: type("Diffuser", "Neck west", "air_terminal", neck("neck", "Neck", -200, -1, "in"), [400, 400, 600]) },
+    ] },
+    { type: "place_part", partId: "g943-ahu", typeId: "g943.air-handler", levelId: "deck", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "AHU-943" },
+    { type: "place_part", partId: "g943-diffuser", typeId: "g943.diffuser", levelId: "deck", position: { x: 4000, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "D-943" },
+    { type: "route_run", domain: "duct", levelId: "deck", idPrefix: "g943-air", system: { id: "g943-system", kind: "supply_air", name: "Supply air" },
+      size: { shape: "rect", width: 300, height: 200 }, points: [],
+      from: { kind: "part", partId: "g943-ahu", connectorId: "supply" }, to: { kind: "part", partId: "g943-diffuser", connectorId: "neck" } },
+  ]);
+}
+
+/** Sheet G-943: what the IFC4 profile writes for each piece of the study's equipment, read from the study model. */
+export function ifc4EquipmentSheet(study: ModelState): Command[] {
+  const sheetId = "sheet-g943-ifc4-equipment";
+  const entity: Record<string, string> = { air_terminal: "IfcAirTerminal", mechanical_equipment: "IfcUnitaryEquipment" };
+  const rows = Object.values(study.elements).flatMap((el) => {
+    if (el.kind !== "part") return [];
+    const type = study.elements[el.typeId];
+    if (type?.kind !== "part_type") throw new Error(`Missing G-943 type for ${el.id}`);
+    const joined = Object.entries(el.links ?? {}).map(([connector, link]) => {
+      const run = study.elements[link.elementId];
+      const system = run?.kind === "run_segment" ? study.elements[run.systemId] : undefined;
+      if (system?.kind !== "mep_system") throw new Error(`Missing G-943 run for ${el.id}`);
+      return `${connector} port to ${run?.id} (${system.name})`;
+    });
+    return [`${el.mark}   |   ${entity[type.definition.category] ?? "not in this profile"} + type "${type.definition.typeName}"   |   ${joined.join(", ")}`];
+  });
+  if (rows.length !== 2) throw new Error("G-943 needs its two pieces of equipment");
+  return [
+    { type: "create_sheet", sheetId, number: "G-943", name: "IFC4 EQUIPMENT EXCHANGE", discipline: "general", group: "Coordination", sortOrder: 943, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g943-ifc4-equipment", ownerId: sheetId, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
+      paragraphs: [
+        { runs: [{ text: "IFC4 HANDOFF   |   EQUIPMENT ON A SUPPLY DUCT", bold: true }] },
+        { runs: [{ text: "The bounded IFC4 export writes an air handler and a diffuser joined by a supply duct: each with its own type, its ports nested in it, a port joint at each end of the duct, and the supply air system listing the duct and both pieces." }] },
+        ...rows.map((text) => ({ runs: [{ text }] })),
+        { runs: [{ text: "Equipment must be a plain box with supply air duct openings, placed on its storey and joined only to duct runs. Anything else stops the export with the reason, and no file is written." }] },
+        { runs: [{ text: "Run ifc-interchange-equipment on a blank model for the IFC4 file. The campus model holds products outside the profile, so it uses IFC 4.3." }] },
+      ],
+    },
+  ];
 }
 
 /** Keep the G-901 pattern study out of the campus estimate and schedules. */
@@ -6390,6 +6453,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseIssuedAgainCommands());
   // G-035: the tag audit across the set (#2149), read over its own sheet.
   m = runCmds(m, showcaseTagAudit(m, runCmds));
+  // G-036: set-mode Print Proof and the drawing index check (#2149), read over its own sheet.
+  m = runCmds(m, showcaseSetProof(m, runCmds));
 
   // Structural S-504: precast connection details drawn with the Structural add-on's parametric detail components
   m = appendShowcasePrecastDetails(m);
@@ -8652,6 +8717,8 @@ function buildShowcase(modelId: string): ModelState {
   // M-154: which data hall mechanical equipment has a submittal (#2303), beside SUB-26-01.
   m = runCmds(m, showcaseSubmittalCoverageRecords());
   m = runCmds(m, showcaseSubmittalCoverageSheet(m));
+  // M-156: SUB-26-01's bill lines against the selection and the catalog ratings (#2346).
+  m = runCmds(m, showcaseSubmittalLinesSheet(m));
   // E-154 (#2285): the long-lead types against the 4D stage that needs them, with order-by dates.
   m = runCmds(m, showcaseLongLeadTimeline(m));
 
@@ -9475,6 +9542,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseProjectMaterialsSheet(m));
   // A-1135: boards and tile boxes for the A-501 pavilion, as a live block.
   m = runCmds(m, showcaseLayerPackages());
+  // A-1152: which catalog record each of those materials is.
+  m = runCmds(m, showcaseCatalogMatch());
   // C-124: a planted bed, counted and compared with its plant list.
   m = runCmds(m, showcasePlantList());
   // C-126: a pad sloped out to climbing ground.
@@ -9889,6 +9958,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseConstructabilitySheet());
   // A-1140 (#2324): a door type swap read live against every rating; the fire-only type would drop the door's STC.
   m = runCmds(m, showcaseRatingSwap());
+  // A-1140 (#2324): what architecture.opening_rating_below_wall reads for the two doors in the rating swap wall.
+  m = runCmds(m, showcaseRatingCheckNote(m));
   // E-209 (#2389): every lighting sheet drawn live with and without its photometric overlay, and its summary schedule's rows.
   m = runCmds(m, showcaseLightingSheetCheck());
   // G-957 (#2351): coordination findings grouped by rule and level, with the first page of one group, drawn live.
@@ -10630,6 +10701,8 @@ function buildShowcase(modelId: string): ModelState {
   m = showcaseIfcPitchedReducer(m);
   m = runCmds(m, showcaseIfcPitchedReducerSheet(m));
   m = runCmds(m, [ifc4ServiceNote(ifc4ServiceStudy())]);
+  // Sheet G-943 (#2333): equipment joined by a supply duct, as the bounded IFC4 export writes it, from its own small model.
+  m = runCmds(m, ifc4EquipmentSheet(ifc4EquipmentStudy()));
   // Sheet G-939: a wrapped conical takeoff's insulation in the IFC file, a closed shell on a bare trunk and a named reason on a wrapped one (#2332).
   m = runCmds(m, showcaseIfcTapInsulationRuns());
   m = runCmds(m, showcaseIfcTapInsulationSheet(m));
@@ -10894,6 +10967,8 @@ function buildShowcase(modelId: string): ModelState {
   // G-467 (#2320): a supplier's CSV pasted into a schedule, matched by mark, with what each line did.
   m = runCmds(m, showcaseCsvFillSetup());
   m = runCmds(m, showcaseCsvFillApply(m));
+  // G-470 (#2320): a dry run of a follow-up CSV on the same markers, after the G-467 fill. It writes nothing.
+  m = runCmds(m, showcaseCsvDryRunSheet(m));
   // A-1125 (#2292): Level 1's rooms in a live daylight study, with the rooms it can't study and why.
   m = runCmds(m, showcaseDaylightStudySheet());
   m = runCmds(m, showcaseFpMinimum());
