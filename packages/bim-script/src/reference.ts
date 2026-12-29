@@ -17380,6 +17380,8 @@ export interface ProFormaSource {
 }
 export interface ProFormaWarning {
   readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost";
+  /** The count left out by an unassigned_count or negative_count warning. */
+  readonly quantity?: "units" | "stalls";
   readonly message: string; readonly ids?: readonly string[];
 }
 export interface ProFormaAreaRow {
