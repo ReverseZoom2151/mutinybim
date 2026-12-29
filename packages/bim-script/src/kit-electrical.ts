@@ -8,12 +8,16 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { reviewEquipmentSupply } from "./kit-equipment-supply";
+export type { EquipmentSupplyReview, EquipmentSupplySpec } from "./kit-equipment-supply";
 import { powerScenario } from "./kit-power-scenario";
 import { comparePowerVariants } from "./kit-power-variants";
+import { loadBasis } from "./kit-load-basis";
 import { documents } from "./kit-documents";
 
 export type { DeclaredPowerTransfer, DeclaredPowerVariant, PowerVariantComparisonSpec, PowerVariantComparison } from "./kit-power-variants";
 export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, PowerScenarioReport } from "./kit-power-scenario";
+export type { LoadBasisSpec, LoadBasisConsumerInput, LoadBasisFacts, LoadBasisReport, LoadBasisRow } from "./kit-load-basis";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
@@ -428,7 +432,25 @@ function scenarioInput(spec: readonly LoadScenarioSpec[]): readonly Record<strin
   });
 }
 
+export interface BranchWireResult {
+  readonly edition: string;
+  readonly minimum: string;
+  readonly tableGround: string;
+  readonly conductors: { readonly sets: number; readonly phaseSize: string; readonly material: "cu" | "al"; readonly neutralSize?: string; readonly groundSize: string };
+}
+
+const BRANCH_WIRE_OPTIONS = knownOptionKeys<Parameters<typeof electrical.setBranchWire>[1]>({ linkId: true, phaseSize: true, necEdition: true });
+
 export const electrical = {
+  /** Override a single-set branch for voltage drop, keeping its breaker and material. */
+  setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult {
+    assertKnownOptions(spec, BRANCH_WIRE_OPTIONS, "electrical.setBranchWire");
+    // Only the branch checked by the pack may receive this conductor set.
+    const { linkId, ...result } = ctx.read<BranchWireResult & { linkId: string }>("electrical.branch_wire", spec);
+    ctx.edit({ type: "edit_service_link", linkId, electrical: { conductors: result.conductors } });
+    return result;
+  },
+
   /** Checks one box's volume against what NEC 314.16(B) asks for its contents (`nec.box_fill`). Reads nothing from the model and edits nothing. */
   boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult {
     assertKnownOptions(spec, BOX_FILL_OPTIONS, "electrical.boxFill");
@@ -457,7 +479,9 @@ export const electrical = {
   },
   schoolLightingMinimum2020,
   powerScenario,
+  reviewEquipmentSupply,
   comparePowerVariants,
+  loadBasis,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
   luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { readonly refused: string } {
     const slice = sliceOf(ctx);

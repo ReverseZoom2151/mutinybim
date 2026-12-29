@@ -135,6 +135,7 @@ routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
+routingPipePlanHeadings = routing:pipe_plan_headings
 routingPlusEveryRun = routing:plus_every_run
 routingProfilePaths = routing:profile_paths
 routingRunFace = routing:run_face
@@ -180,6 +181,7 @@ viewChart = views:chart
 viewLinkCornerRadius = graphics:link_corner_radius
 viewLinkLoadLines = graphics:link_load_lines
 viewLinkRouting = graphics:link_routing
+viewLinkSweep = graphics:link_sweep
 viewPlacements = views:placements
 viewProfile = views:profile
 viewSchematicDetail = graphics:view_schematic_detail
@@ -193,6 +195,7 @@ viewsEmbeddedBeyond = views:embedded_beyond
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
+viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
@@ -211,6 +214,7 @@ walkDrive = presence:walk_drive
 walkOrderedUses = presence:walk_ordered_uses
 walkRound = presence:walk_round
 walkUses = presence:walk_uses
+wallsCuts = walls:cuts
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -279,6 +283,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
@@ -345,6 +350,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -388,6 +394,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
@@ -405,6 +412,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -473,6 +481,7 @@ graphics:category_overrides
 graphics:link_corner_radius
 graphics:link_load_lines
 graphics:link_routing
+graphics:link_sweep
 graphics:symbol_scale
 graphics:view_schematic_detail
 grids:arc
@@ -543,6 +552,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -585,6 +595,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
@@ -602,6 +613,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
