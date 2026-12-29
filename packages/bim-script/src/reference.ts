@@ -1330,9 +1330,9 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.importVelocityFrames",
-    summary: "Import external XYZ velocities for read-only playback in Thermal Loads. Use reads: { all: true } and a dedicated floor plan. Give 2 to 60 increasing times in seconds, one [vx, vy, vz] in model axes in m/s or null per cell, X fastest then Y then Z. The first centre is x0Mm, y0Mm. Use positive dxMm, dyMm and 1 to 8 increasing absolute elevations in zMm. Limit nx and ny to 24 each, 512 cells per frame and 4096 samples in total. Mask outside cells. The plan prints only the zero-based printFrame and printLayer. Reserve 18 mm below the grid on paper. Refresh with replacesRunId, a new runId, later UTC ranAt and the same space and grid. Changed watched inputs hide stale results. The caller supplies all samples.",
+    summary: "Import external XYZ velocities for read-only playback in Thermal & loads. Open Airflow playback and choose Show in 3D to orbit direction arrows at the sampled elevations. Use reads: { all: true } and a dedicated floor plan. Give 2 to 60 increasing times in seconds, one [vx, vy, vz] in model axes in m/s or null per cell, X fastest then Y then Z. The first centre is x0Mm, y0Mm. Use positive dxMm, dyMm and 1 to 8 increasing absolute elevations in zMm. Limit nx and ny to 24 each, 512 cells per frame and 4096 samples in total. Mask outside cells. The plan prints only the zero-based printFrame and printLayer. Reserve 18 mm below the grid on paper. Refresh with replacesRunId, a new runId, later UTC ranAt and the same space and grid. Changed watched inputs hide stale results. The caller supplies all samples.",
     topics: ["thermal", "CFD playback", "velocity frames", "airflow animation"],
-    searchPhrases: ["CFD playback", "velocity frames", "airflow animation", "time varying CFD", "play airflow", "velocity vectors", "scrub CFD", "openfoam time series", "vector playback", "airflow samples"],
+    searchPhrases: ["CFD playback", "velocity frames", "airflow animation", "time varying CFD", "play airflow", "velocity vectors", "scrub CFD", "openfoam time series", "vector playback", "airflow samples", "3D airflow", "orbit CFD", "3D velocity arrows"],
     signature: 'importVelocityFrames(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", grid: { x0Mm: number, y0Mm: number, dxMm: number, dyMm: number, nx: number, ny: number, zMm: number[] }, frames: { seconds: number, vectors: ([number, number, number] | null)[] }[], printFrame: number, printLayer: number, watchedIds?: string[], replacesRunId?: string }): void',
     example: kitExampleSource("sampled-airflow"),
   },
@@ -5897,7 +5897,9 @@ export interface ReviewResponse {
   readonly decidedOn: string; readonly choice: ReviewChoice; readonly delegationRef?: string;
 }
 export interface ReviewAssignmentEvidence { readonly arrivals?: readonly ReviewArrival[]; readonly responses?: readonly ReviewResponse[] }
-export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked";
+export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked" | "delegate-not-confirmed";
+/** A delegate's answer the host confirmed with its own approval record. A script cannot supply one. */
+export interface ConfirmedReviewDelegation { readonly responseId: string; readonly delegationRef: string; readonly approvalRef: string }
 export type ReviewHistoryEntry =
   | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
   | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };
@@ -5905,11 +5907,14 @@ export type ReviewAssignmentState = "not-required" | "awaiting-file" | "awaiting
 export interface ReviewAssignmentRow {
   readonly assignment: ReviewAssignment; readonly artifact: DeliverableArtifact | null; readonly state: ReviewAssignmentState;
   readonly arrival: ReviewArrival | null; readonly response: ReviewResponse | null;
-  readonly conflicting: readonly ReviewResponse[]; readonly history: readonly ReviewHistoryEntry[];
+  readonly conflicting: readonly ReviewResponse[]; readonly delegated: readonly ConfirmedReviewDelegation[];
+  readonly history: readonly ReviewHistoryEntry[];
 }
 export interface ReviewAssignmentsReport {
   readonly modelId: string; readonly modelRevision: number; readonly rows: readonly ReviewAssignmentRow[];
   readonly counts: Readonly<Record<ReviewAssignmentState, number>>;
+  /** False in a script: only a host can look up its own approval records, so a delegate reads "delegate-not-checked". */
+  readonly delegationsChecked: boolean;
 }
 export interface DesignFactKey { readonly subjectKind: string; readonly subjectId: string | null; readonly key: string; }
 export interface DesignFactPin {
@@ -9160,6 +9165,8 @@ export interface PartMaterialSpec extends Omit<RenderingProjectMaterialSpec, "id
 }
 /** What a person can do with a part while walking (\`PartBuilder.interaction\`). */
 export interface PartInteractionSpec {
+  /** Visual stream while a numeric control is positive. Both points use the part's own XYZ coordinates. */
+  readonly waterJet?: { readonly param: string; readonly from: readonly [Length, Length, Length]; readonly to: readonly [Length, Length, Length]; readonly diameter: Length; readonly flightSeconds: number };
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
@@ -9507,6 +9514,11 @@ export type GameWhen =
   /** A counter came into the range. \`score\` is one. */
   | { readonly kind: "counter"; readonly counter: string; readonly atLeast?: number; readonly atMost?: number }
   | { readonly kind: "pick"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "dribble"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "catch"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "turnover"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "through"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "miss"; readonly part: GamePart; readonly role?: string }
   | { readonly kind: "drop"; readonly part: GamePart; readonly role?: string; readonly place?: GameAt }
   | { readonly kind: "done"; readonly objective: string }
   /** \`role\` (left out: anyone playing) came \`within\` this of the role \`other\`. Default 1.2 m. \`sees\`: and \`other\` can see them. Again only once they have parted. */
@@ -9600,6 +9612,30 @@ export interface GameRoleSpec {
   readonly away?: boolean;
 }
 export interface GameItemSpec {
+  /** Aim with the camera and use the carried item to throw. All distances are lengths. */
+  readonly toss?: {
+    readonly target: GameAt;
+    readonly radius: Measure;
+    readonly release: Measure;
+    /** Additional launch angle above the line of sight, allowing a player to see the target. */
+    readonly loftDeg?: number;
+    readonly speedPerSecond: Measure;
+    readonly height: Measure;
+    /** Clear radius of the horizontal opening. */
+    readonly opening: Measure;
+    readonly edge?: Measure;
+    readonly bounce?: number;
+    readonly returnSeconds?: number;
+    /** Optional ball handling. Look down 18–55 degrees to bounce, level to pass, up to shoot.
+     * NPC receivers can pass back after replySeconds. Follow is a right palm path relative to the eyes on a shot. */
+    readonly handling?: {
+      readonly passSpeedPerSecond: Measure; readonly reach: Measure; readonly pushPerSecond: Measure;
+      readonly replySeconds?: number;
+      readonly follow?: readonly { readonly seconds: number; readonly ahead: Measure; readonly below: Measure; readonly side: Measure }[];
+    };
+    /** Vertical rebound surface behind the opening. Direction from target, east = 0, north = 90. */
+    readonly board?: { readonly directionDeg: number; readonly distance: Measure; readonly width: Measure; readonly bottom: Measure; readonly top: Measure };
+  };
   readonly part: GamePart;
   /** What people read. Default: the part's mark. */
   readonly name?: string;
@@ -12123,6 +12159,63 @@ export interface LoadScenariosResult {
 }
 export interface PlaceLoadScenariosOptions { readonly id?: string; readonly title?: string; readonly textSize?: Measure }
 /** Chapter 9 fill is separate from the current-carrying screen. Neither verifies final ampacity. */
+/** One currency. Per-metre material rates include no waste. Labor is on installed length. */
+export interface RacewayCostSpec {
+  readonly currency: string;
+  readonly rateSource: string;
+  readonly wastePct: number;
+  readonly ambientC: number;
+  readonly terminalC: 60 | 75;
+  readonly maxDropPct: number;
+  readonly circuits: readonly { readonly id: string; readonly loadA: number; readonly breakerA: number; readonly volts: number; readonly powerFactor: number }[];
+  readonly wire: readonly { readonly size: string; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly emt: readonly { readonly metric: number; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly alternatives: readonly {
+    readonly id: string;
+    /** Fixed fittings, support and hardware cost, then fixed installation and setup labor. */
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      /** Conduit lengths from model QTO. Supply any additional length such as fitting arcs separately. */
+      readonly segmentIds: readonly string[];
+      readonly extraLengthM?: number;
+      /** NEC metric designator, e.g. 16 for half-inch EMT. */
+      readonly metric: number;
+      readonly circuits: readonly { readonly id: string; readonly size: string }[];
+    }[];
+  }[];
+}
+
+export interface RacewayCostComparison {
+  readonly edition: string;
+  readonly basis: string;
+  readonly rateSource: string;
+  readonly currency: string;
+  readonly winner: string | null;
+  readonly alternatives: readonly {
+    readonly id: string;
+    readonly issues: readonly string[];
+    readonly total: MoneyAmount | null;
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      readonly metric: number;
+      readonly lengthM: number | null;
+      readonly currentCarrying: number;
+      readonly fill: "within_limit" | "over_limit" | "unverified";
+      readonly fillPct: number | null;
+      readonly circuits: readonly {
+        readonly id: string; readonly size: string; readonly adjustment: number;
+        readonly allowableA: number | null; readonly dropPct: number | null;
+      }[];
+    }[];
+    readonly lines: readonly {
+      readonly item: string; readonly lengthM: number; readonly purchaseM: number;
+      readonly material: MoneyAmount; readonly labor: MoneyAmount;
+    }[];
+  }[];
+}
+
 export type ConduitReview = {
   readonly segmentId: string;
   readonly linkIds: readonly string[];
@@ -12504,7 +12597,7 @@ export interface GasRegulatorParams {
   readonly vent?: "vent_limiter" | "vent_to_outdoors" | "none"; readonly capacityMbh?: number;
 }
 export interface PlacePlumbingAccessorySpec {
-  readonly segment: string; readonly kind?: PlumbingAccessoryKind; readonly family?: string; readonly partTypeId?: string;
+  readonly segment: string | RouteHandle; readonly kind?: PlumbingAccessoryKind; readonly family?: string; readonly partTypeId?: string;
   readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number;
   readonly regulator?: GasRegulatorParams; readonly nippleLength?: Measure | number;
   readonly params?: Readonly<Record<string, number | string>>; readonly mark?: string; readonly flip?: boolean; readonly id?: string;
@@ -12800,6 +12893,30 @@ export interface HotWaterLoopReview {
   readonly problems: readonly {
     readonly problem: "not_connected" | "no_return" | "return_open" | "no_pump" | "no_check_valve" | "too_far";
     readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface TrapArmSpec {
+  /** Placed fixtures' ids. Leave out to read every plumbing fixture. */
+  readonly fixtures?: readonly string[];
+}
+export interface TrapArmReview {
+  /** The code basis and table the limits come from. */
+  readonly limitSource: string;
+  /** Length, fall and vertical drop problems come first, followed by unknown results. */
+  readonly fixtures: readonly {
+    readonly id: string; readonly mark: string; readonly trapSize: Measure | null;
+    readonly ventedBy: "own" | "dry" | "wet" | "stack" | null;
+    /** Trap to vent, along the pipe drawn. Null when it can't be measured, and why says so. */
+    readonly length: Measure | null;
+    /** vent_pipe: only the level vent pipe after the fixture's own vent connector, so the status is never within. */
+    readonly measuredFrom: "drain_pipe" | "vent_pipe" | null;
+    readonly fall: Measure | null; readonly limit: Measure | null;
+    readonly status: "within" | "too_long" | "excessive_fall" | "drops_before_vent" | "no_limit" | "not_known";
+    readonly why: string | null;
+    readonly pipeIds: readonly string[];
+    readonly problems: readonly { readonly rule: string; readonly severity: "error" | "warning"; readonly message: string; readonly fix: string }[];
   }[];
   readonly notChecked: readonly string[];
 }
@@ -13115,7 +13232,7 @@ export interface PlaceDamperSpec {
   readonly typeId?: string; readonly mark?: string; readonly flip?: boolean; readonly id?: string;
 }
 export interface PlaceMechanicalAccessorySpec {
-  readonly segment: string; readonly typeId?: string; readonly partType?: PartTypeDefinition; readonly family?: string;
+  readonly segment: string | RouteHandle; readonly typeId?: string; readonly partType?: PartTypeDefinition; readonly family?: string;
   readonly params?: Readonly<Record<string, number | string>>;
   readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number;
   readonly mark?: string; readonly flip?: boolean; readonly id?: string;
@@ -13782,6 +13899,7 @@ export interface VentilationMultiZoneSpec {
   readonly zones?: readonly MultiZoneVentilationZoneSpec[];
 }
 export interface VentilationMultiZoneResult {
+  /** False when the calculation refused to run or \`issues\` has an error. Warnings leave it true. */
   readonly ok: boolean;
   readonly ev: number | null;
   readonly xs: number | null;
@@ -15328,6 +15446,36 @@ export interface StackedOption {
   readonly bands: readonly { readonly use: string; readonly storeys: number; readonly floorToFloor: Measure; readonly inset: Measure; readonly floorArea: Measure; readonly slabIds: readonly string[] }[];
   readonly target: { readonly area: Measure; readonly difference: Measure; readonly met: boolean } | null;
   readonly envelope: "inside" | "outside" | "unknown"; readonly breaches: readonly MassingFitBreachRead[]; readonly fit: MassingFit | null;
+}
+/** What civil.compareMassing compares: one to six options (group ids) on one parcel. proForma is your own cost.proForma assumptions, without groups. */
+export interface CompareMassingSpec {
+  readonly options: readonly string[]; readonly controls?: CivilYieldStudySpec["controls"]; readonly buildableZone?: string; readonly display?: "imperial" | "metric"; readonly target?: Measure;
+  readonly proForma?: Omit<ProFormaInput, "groups">;
+}
+export interface MassingComparisonRow {
+  readonly option: string; readonly label: string;
+  /** inside is a pass, outside a fail, unknown a check left open. */
+  readonly envelope: "inside" | "outside" | "unknown"; readonly state: "checked" | "not_checked" | "blocked";
+  readonly storeys: number | null; readonly height: Measure | null; readonly grossArea: Measure | null; readonly footprint: Measure | null;
+  /** Footprint over the parcel's area, in percent. */
+  readonly coveragePct: number | null;
+  readonly target: { readonly area: Measure; readonly difference: Measure | null; readonly met: boolean | null } | null;
+  readonly breachCount: number;
+  /** The breach furthest over its own limit; overShare 0.25 is 25% over. */
+  readonly worstBreach: { readonly control: "setbacks" | "height" | "coverage" | "far"; readonly message: string; readonly over: Measure | null; readonly overShare: number | null } | null;
+  /** From cost.proForma; null when not available. */
+  readonly units: number | null;
+  readonly cost: { readonly currency: string; readonly hardCost: MoneyAmount; readonly totalDevelopmentCost: MoneyAmount } | null;
+  /** Columns with no figure, each with the reason. */
+  readonly notAvailable: readonly { readonly column: "units" | "cost"; readonly reason: string }[];
+  readonly reasons: readonly string[]; readonly fit: MassingFit;
+}
+export interface MassingComparison {
+  readonly schema: "civil-massing-compare/1";
+  /** Every row read from this model revision. */
+  readonly basis: { readonly modelId: string; readonly revision: number };
+  readonly parcelId: string; readonly parcelName: string | null; readonly parcelArea: Measure | null; readonly display: "imperial" | "metric";
+  readonly rows: readonly MassingComparisonRow[];
 }
 /** Where a street extract came from. All three are printed with the streets. */
 export interface CivilStreetSource {
@@ -17311,6 +17459,8 @@ export interface ProFormaSource {
 }
 export interface ProFormaWarning {
   readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost";
+  /** The count left out by an unassigned_count or negative_count warning. */
+  readonly quantity?: "units" | "stalls";
   readonly message: string; readonly ids?: readonly string[];
 }
 export interface ProFormaAreaRow {
@@ -18984,6 +19134,8 @@ export interface IfcKeptSetsRead {
   readonly elementId: string; readonly ifcGlobalId: string | null;
   /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
   readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
+  /** Source-only warning if a run's flow changed or its flow at import is unknown. Otherwise null. */
+  readonly flowWarning: string | null;
 }
 /** A part whose shape is a mesh kept from its IFC file, as ifc.mesh reads it. Box, volume (mm³) and surface (mm²) in the part's own frame, millimetres. */
 export interface IfcMeshRead {
