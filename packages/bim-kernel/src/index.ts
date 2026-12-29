@@ -61,6 +61,7 @@ export * from "./change-orders";
 export * from "./changeset";
 export * from "./warm";
 export * from "./reference";
+export * from "./ifc-display-class";
 export * from "./reference-display";
 export * from "./drawing/sheet";
 export { rectangleLinework, type LineworkRectangle, type FlatLineworkSegment } from "./drawing/rectangle-linework";
@@ -78,7 +79,7 @@ export * from "./commands/batch";
 export * from "./schedules/schedule";
 export { phaseMembership } from "./schedules/phase";
 export * from "./schedules/definition";
-export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter } from "./schedules/filter-list";
+export { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, scheduleExclusions } from "./schedules/filter-list";
 // The schedule engine is on `@permitzip/bim-kernel/schedules` (round 13): schedules open on demand, so the first download leaves it out.
 export * from "./schedules/paper";
 export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidth, scheduleViewColumns, type ScheduleViewColumn } from "./schedules/view";
@@ -307,6 +308,7 @@ export { previewWallGapRepair, type WallGapEnd, type WallGapRepairPreview } from
 export * from "./surfaces";
 export * from "./placement/slab-edge-thickening";
 export * from "./hosting/wall-cuts";
+export { recessNotes, recessProblems, type RecessProblem } from "./hosting/recess-problems";
 export { flatSlabTopOffsetMm, footprintOverOpening, inSlabOpening, readableSlab, slabIsSloped, slabSlopeGradient, slabTop, slabTopAt, slabTopRange, type FootprintOverOpening, type SlabTop } from "./placement/slab-top";
 export * from "./blocks";
 export * from "./questions";
@@ -337,6 +339,7 @@ export * from "./drawing/deliverable-matrix";
 export * from "./drawing/deliverable-approval";
 export * from "./drawing/record-set";
 export * from "./drawing/phase-readiness";
+export * from "./drawing/review-assignment";
 // Authoring helpers for add-ons: field-provider writers and readers, form-schedule grids, room-outline geometry.
 export { pushTo } from "./collections";
 export { csvCells, csvLine, csvList, csvListItems, csvPlain, csvTable } from "./csv-cells";
