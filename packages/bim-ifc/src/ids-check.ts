@@ -170,7 +170,7 @@ function refs(token: StepToken | undefined): number[] {
  * (two sets or two properties with the same name in one place, a quantity set
  * with the requested name, a non-single value) is not checked.
  */
-function propertyIndex(step: StepFile) {
+function propertyIndex(step: StepFile, links: readonly ReadEntity[]) {
   const occurrenceSets = new Map<number, number[]>();
   const typeOf = new Map<number, number[]>();
   const resolve = (id: number): ReadEntity => {
@@ -178,7 +178,7 @@ function propertyIndex(step: StepFile) {
     if (!item) throw new NotCheckable("A door's property or type refers to a missing record.");
     return item;
   };
-  for (const entity of step.entities.values()) {
+  for (const entity of links) {
     const byType = entity.type === "IFCRELDEFINESBYTYPE";
     if (!byType && entity.type !== "IFCRELDEFINESBYPROPERTIES") continue;
     const index = byType ? typeOf : occurrenceSets;
@@ -304,29 +304,53 @@ export function readIfcForIds(ifc: Uint8Array | string, options: Pick<IfcIdsChec
   }
 }
 
+// The opaque file owns its parsed STEP data. Keep only applicable objects and
+// relationship records across rules, never the result of a particular rule.
+interface DoorIndex {
+  readonly doors: readonly ReadEntity[];
+  readonly links: readonly ReadEntity[];
+  readonly duplicate: boolean;
+  propertyOf?: ReturnType<typeof propertyIndex>;
+}
+const doorIndexes = new WeakMap<StepFile, DoorIndex>();
+
+function indexDoors(step: StepFile): DoorIndex {
+  const existing = doorIndexes.get(step);
+  if (existing) return existing;
+  const doors: ReadEntity[] = [];
+  const links: ReadEntity[] = [];
+  const idsSeen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entity of step.entities.values()) {
+    if (entity.type === "IFCRELDEFINESBYTYPE" || entity.type === "IFCRELDEFINESBYPROPERTIES") links.push(entity);
+    if (entity.type === IFC_ENTITY) doors.push(entity);
+    const guid = entity.args[0];
+    // A material or person can have a GUID-shaped name without being an IfcRoot.
+    if (guid?.kind !== "string" || !isIfcGuid(guid.value) || !isRootedEntity(entity.type)) continue;
+    if (idsSeen.has(guid.value)) duplicates.add(guid.value);
+    idsSeen.add(guid.value);
+  }
+  const duplicate = doors.some(({ args: [guid] }) => guid?.kind === "string" && duplicates.has(guid.value));
+  const index = { doors, links, duplicate };
+  doorIndexes.set(step, index);
+  return index;
+}
+
 /** Check one rule on a file already read. */
 function evaluate(step: StepFile, rule: IdsRule, limit: number): IfcIdsCheck {
   const findings: IdsFinding[] = [];
-  const idsSeen = new Set<string>();
-  const duplicates = new Set<string>();
   let checked = 0;
   let failed = 0;
   try {
-    const doorIds = new Set<string>();
-    const propertyOf = rule.facet === "property" ? propertyIndex(step) : undefined;
-    for (const entity of step.entities.values()) {
+    const index = indexDoors(step);
+    if (rule.facet === "property") index.propertyOf ??= propertyIndex(step, index.links);
+    const propertyOf = index.propertyOf;
+    for (const entity of index.doors) {
       const guid = entity.args[0];
-      // Only IfcRoot entities carry a GlobalId. A material or person whose first string looks like one is not a duplicate.
-      if (isRootedEntity(entity.type) && guid?.kind === "string" && isIfcGuid(guid.value)) {
-        if (idsSeen.has(guid.value)) duplicates.add(guid.value);
-        idsSeen.add(guid.value);
-      }
-      if (entity.type !== IFC_ENTITY) continue;
       const name = entity.args[2];
       if (guid?.kind !== "string" || !isIfcGuid(guid.value) || (name?.kind !== "string" && name?.kind !== "null")) {
         return notChecked("unreadable-ifc", "An applicable door's GlobalId or Name could not be read.");
       }
-      doorIds.add(guid.value);
       checked += 1;
       const reason = rule.facet === "attribute"
         ? name.kind === "string" && name.value === rule.expected ? undefined : name.kind === "null" ? "missing-name" : "different-name"
@@ -335,7 +359,7 @@ function evaluate(step: StepFile, rule: IdsRule, limit: number): IfcIdsCheck {
       failed += 1;
       if (findings.length < limit) findings.push({ globalId: guid.value, reason });
     }
-    if ([...doorIds].some((id) => duplicates.has(id))) return notChecked("unreadable-ifc", "A door GlobalId occurs more than once in the file.");
+    if (index.duplicate) return notChecked("unreadable-ifc", "A door GlobalId occurs more than once in the file.");
   } catch (error) {
     if (error instanceof NotCheckable) return notChecked("unsupported-ifc", error.message);
     return notChecked("unreadable-ifc", "The IFC contains data this STEP reader cannot verify.");

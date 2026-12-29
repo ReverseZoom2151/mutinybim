@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStep } from "@permitzip/bim-ifc";
+import { readIfcForIds, checkIdsOnIfc } from "@permitzip/bim-ifc/ids-check";
 import { checkPinnedIfcIds, MAX_PINNED_IDS_BYTES } from "../ifc-ids-check";
 import { issueSyntheticIfc } from "./ids-fixtures/issued-example";
 
@@ -248,4 +249,14 @@ describe("a literal text property requirement", () => {
     const enumerated = line.replace("IFCPROPERTYSINGLEVALUE(", "IFCPROPERTYENUMERATEDVALUE(").replace("IFCLABEL('NEW')", "(IFCLABEL('NEW'))");
     expect(checkStatus(encode(text.replace(line, () => enumerated)))).toMatchObject({ status: "not-checked", code: "unsupported-ifc", reason: expect.stringContaining("single value") });
   });
+});
+
+it("shares a parsed IFC across requirements without sharing answers or finding limits", () => {
+  const issued = issueSyntheticIfc(["Entrée & Est", "Other Door"]);
+  const file = readIfcForIds(issued.bytes);
+  if ("status" in file) throw Error(file.reason);
+  const other = ids.toString("utf8").replace(">Entrée &amp; Est<", ">Other Door<");
+  expect(checkIdsOnIfc(file, ids, { findingsLimit: 0 })).toMatchObject({ failed: 1, findings: [] });
+  expect(checkIdsOnIfc(file, other)).toMatchObject({ failed: 1, findings: [{ globalId: issued.report.globalIds["door-0"] }] });
+  expect(checkIdsOnIfc(file, ids)).toMatchObject({ failed: 1, findings: [{ globalId: issued.report.globalIds["door-1"] }] });
 });

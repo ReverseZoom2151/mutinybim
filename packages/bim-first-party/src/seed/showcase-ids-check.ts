@@ -109,6 +109,6 @@ export function showcaseIdsCheckSheet(): Command[] {
         { runs: [{ text: "Example: ifc-check-ids. It writes no file and makes no edit to the model it checks." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g944-ids-check", sheetId: SHEET, viewId: TABLE, center: { x: 160, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g944-ids-check", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 130 }, title: "none" },
   ];
 }
