@@ -8208,6 +8208,22 @@ export default defineScript({
     searchPhrases: ["put the massing fit on a sheet", "live massing table"],
   },
   {
+    name: "civil.compareMassing",
+    summary: "Compares one to six massing options on one parcel, each the slabs in a group of its own (what building.stackFloors writes), in one read and one table. Each row is the option's own civil.massingFit against the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot coverage (footprint over the parcel's area), pass or fail in the envelope (inside, outside, or unknown when a control is open) and the worst breach, the one furthest over its own limit (setbacks: the share of the floor outside). Units and cost come from cost.proForma on each option's group when you pass proForma with your own assumptions (without groups; the roof use is ignored for you); otherwise, or when an option has no modelled dwellings or priced floor area, they read not available with the reason, never zero. A group that isn't there is a blocked row with the reason, not dropped. No ranking and no score. Writes nothing.",
+    signature: "compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison",
+    example: kitExampleSource("massing-compare"),
+    topics: ["civil", "massing", "massing options", "compare massing", "option comparison", "side by side", "option table", "gross floor area", "storeys", "lot coverage", "envelope fit", "worst breach", "units", "pro forma", "not available", "C-138"],
+    searchPhrases: ["compare massing options", "which massing option fits the zoning", "table of massing options", "compare options gross area storeys coverage", "massing options side by side"],
+  },
+  {
+    name: "civil.placeMassingComparison",
+    summary: "Places the massing comparison on a sheet as one live table: a row per option with gross floor area, storeys, height, lot coverage, pass or fail and the worst breach, as civil.compareMassing works them, then every breach with by how much and where, and every open check. The block stores the parcel, the groups and the stated controls, never the figures, so an edit to any option's slabs, the parcel or its setback zone, or an undo, shows the next time the sheet draws or prints. Units and cost read not available on a sheet, with the reason: pro forma assumptions are a script's own and are not stored there. Returns the block's id.",
+    signature: "placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, \"proForma\">, options?: { id?: string; title?: string; textSize?: Measure }): string",
+    example: kitExampleSource("massing-compare"),
+    topics: ["civil", "massing", "massing options", "live sheet", "calculation block", "option table", "compare massing on a sheet", "C-138"],
+    searchPhrases: ["put the massing comparison on a sheet", "live massing options table"],
+  },
+  {
     name: "civil.featureLineExchange",
     summary: "Which grading feature lines an IFC export writes as true 3D curves (an IfcPolyline in an Axis / Curve3D representation, placed in its storey), with each curve's points, low and high heights and 3D length, and why any line has none. It reads the same face the export writes from, so the answer and the file agree point for point. A point counts only when its height is stated: an elevation, a grade from the point before, a height between two stated ones, or a surface that reaches it. A line with a point the plan only fills in to draw it, a point set on a missing surface, or fewer than two distinct points has no curve, and the reason names the point. Omit featureLineIds for every feature line (read civil.feature_line in reads.kinds, no level or zone filter), or pass [] for none; a named id not in the model comes back without a curve, saying so. Writes nothing.",
     signature: "featureLineExchange(ctx: ScriptContext, spec?: CivilFeatureLineExchangeSpec): CivilFeatureLineExchange",

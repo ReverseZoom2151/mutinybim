@@ -2151,6 +2151,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["building.stackFloors", "massing", "podium", "tower", "inset", "height cap", "breach", "zoning envelope", "C-121"],
   },
   {
+    name: "massing-compare",
+    title: "Massing options compared in one table (C-138)",
+    fixture: "showcase",
+    builds: "Compares the bar, the L and the podium with a tower on Lot M-1 in one read: gross floor area, storeys, height, lot coverage, pass or fail in the zoning envelope and the worst breach per option, with cost from cost.proForma on each option's group with placeholder assumptions and units not available (the options hold no dwellings). Places the same table on a new sheet as a live block that reads every option again each time the sheet draws or prints.",
+    topics: ["civil.compareMassing", "civil.placeMassingComparison", "massing", "massing options", "compare options", "option table", "side by side", "worst breach", "lot coverage", "pro forma", "zoning envelope", "C-138"],
+  },
+  {
     name: "feature-line-ifc-curves",
     title: "Grading feature lines as IFC 3D curves (C-112)",
     fixture: "showcase",
