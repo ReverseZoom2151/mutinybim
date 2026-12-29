@@ -10,6 +10,7 @@ import { submittalCoverage, type SubmittalCoverage, type SubmittalCoverageScope 
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
+  isLiveElement,
   componentCatalogDigest,
   reviewComponentRatings,
   type ComponentRatingQuery,
@@ -422,7 +423,6 @@ export type {
   TitleBlockSlot,
 };
 
-/** A schedule of one v1 category (the older list format). */
 /** One reference measurement as stored on its linked PDF page (`documents.referenceMeasurement`). */
 export interface ReferenceMeasurementReading {
   readonly id: string;
@@ -442,6 +442,7 @@ export interface ReferenceMeasurementReading {
   readonly reviewNote: string | null;
 }
 
+/** A schedule of one v1 category (the older list format). */
 export interface ScheduleSpec {
   readonly name: string;
   /** The element category it lists ("mechanical_equipment", "air_terminal", "plumbing_fixture", "lighting_fixture", "duct", "pipe", "sheet_list"…). */
@@ -3608,12 +3609,12 @@ export const documents = {
   referenceMeasurement(ctx: ScriptContext, underlayId: string, measurementId: string): ReferenceMeasurementReading | null {
     return onWorking(ctx, "documents.referenceMeasurement", (model) => {
       const page = model.elements[underlayId];
-      if (page?.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceMeasurement: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
+      if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceMeasurement: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
       const row = page.referenceMeasurements?.find((r) => r.id === measurementId);
       if (!row) return null;
       return {
-        id: row.id, label: row.label, kind: row.kind, quantity: row.quantity,
-        gross: row.gross ?? null, deducted: row.deducted ?? null,
+        id: row.id, label: row.label, kind: row.kind, quantity: { ...row.quantity },
+        gross: row.gross ? { ...row.gross } : null, deducted: row.deducted ? { ...row.deducted } : null,
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,

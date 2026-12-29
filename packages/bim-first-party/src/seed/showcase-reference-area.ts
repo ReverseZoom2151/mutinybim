@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { quantityHandoff, type Command, type DrawingUnderlay, type ModelState } from "@permitzip/bim-kernel";
+import { REFERENCE_AREA_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
+import type { Command, DrawingUnderlay, ModelState } from "@permitzip/bim-kernel";
 
 /**
  * G-929: an area taken from a calibrated PDF page as several outlines less the holes in them (#2344).
@@ -8,12 +9,12 @@ import { quantityHandoff, type Command, type DrawingUnderlay, type ModelState } 
  * Its two wings are drawn as two outlines and the shaft in the west wing as a deduction, in one
  * `record_reference_measurement` (the script kit's `documents.recordReferenceMeasurement` with `outlines` and
  * `deductions`). The kernel measures it: 120 m² + 80 m² gross, 6 m² deducted, 194 m² net. The review accepts it
- * against the page's saved digest. The table is the quantity handoff's own row for it, read from the seeded model.
+ * against the page's saved digest. The table is the quantity handoff's own row for it, read afresh on every draw.
  * Reference evidence never adds to the model's takeoff.
  */
 export const REFERENCE_AREA_SHEET = "sheet-g929-reference-area";
 export const REFERENCE_AREA_PLAN = "view-g929-reference-page";
-export const REFERENCE_AREA_TABLE = "sched-g929-reference-area";
+export const REFERENCE_AREA_TABLE = "block-g929-reference-area";
 export const REFERENCE_AREA_UNDERLAY = "underlay-g929-floor-plate";
 export const REFERENCE_AREA_MEASUREMENT = "g929-floor-plate-net";
 /** The saved digest of the linked floor plate page. */
@@ -43,27 +44,6 @@ const TEXTS = [
   { text: "EAST WING", x: 200, y: 80, height: 4 },
   { text: "10 M", x: 20, y: 8, height: 3 },
 ];
-
-const m2 = (value: number) => `${value.toFixed(2)} m²`;
-const COLUMNS = [{ key: "item", label: "ITEM" }, { key: "value", label: "VALUE" }] as const;
-
-/** The handoff row of the sheet's measurement, in words. */
-export function referenceAreaRows(model: ModelState): { item: string; value: string }[] {
-  const row = quantityHandoff(model, { observedDigests: new Map([[REFERENCE_AREA_UNDERLAY, REFERENCE_AREA_DIGEST]]) })
-    .pdfMeasurements.find((r) => r.underlayId === REFERENCE_AREA_UNDERLAY && r.id === REFERENCE_AREA_MEASUREMENT);
-  if (!row || row.gross === undefined || row.deducted === undefined) throw new Error("showcase: the G-929 reference area was not recorded with its deductions");
-  return [
-    { item: "Measurement", value: row.label },
-    { item: "Page", value: `${row.source.name ?? row.source.ref}, page ${row.source.page}` },
-    { item: "Scale", value: `1 page unit = ${row.calibration.mmPerUnit} mm` },
-    { item: "Outlines", value: String(1 + (row.otherOutlines?.length ?? 0)) },
-    { item: "Deductions", value: String(row.deductions?.length ?? 0) },
-    { item: "Outlines' area (gross)", value: m2(row.gross) },
-    { item: "Deducted", value: m2(row.deducted) },
-    { item: "Net area", value: m2(row.value) },
-    { item: "Review", value: `${row.status}${row.reviewNote ? `: ${row.reviewNote}` : ""}` },
-  ];
-}
 
 /** Sheet G-929: the linked page in its own plan, the measurement recorded on it, and the handoff row that comes back. */
 export function showcaseReferenceAreaPlate(model: ModelState, run: (m: ModelState, commands: readonly Command[]) => ModelState): ModelState {
@@ -106,34 +86,22 @@ export function showcaseReferenceAreaPlate(model: ModelState, run: (m: ModelStat
     },
   ] as Command[]);
   return run(measured, [
-    {
-      type: "create_view", viewId: REFERENCE_AREA_TABLE, name: "Reference area with deductions", viewType: "schedule",
-      props: {
-        discipline: "architecture",
-        scheduleV2: {
-          name: "REFERENCE AREA FROM THE PAGE (documents.recordReferenceMeasurement)",
-          source: { kind: "static", columns: COLUMNS.map((c) => ({ ...c })), rows: referenceAreaRows(measured) },
-          columns: COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
-          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
-          presentation: { kind: "list" },
-          display: { textSizeMm: 2.2, emptyText: "—" },
-          footerNotes: [
-            "The quantity handoff's row for the measurement, read from the saved model. It stays apart from the model's takeoff.",
-            "Each deduction lies wholly inside one outline. Outlines and deductions may not overlap or touch.",
-          ],
-        },
-      },
-    },
     { type: "create_sheet", sheetId: REFERENCE_AREA_SHEET, number: "G-929", name: "REFERENCE AREA LESS DEDUCTIONS", discipline: "general", group: "Coordination", sortOrder: 929 },
     {
       type: "create_text_note", itemId: "note-g929-reference-area", ownerId: REFERENCE_AREA_SHEET, at: { x: 45, y: 55 }, width: 600,
       paragraphs: [
         { runs: [{ text: "AN AREA FROM A PDF PAGE, IN PIECES AND LESS ITS HOLES", bold: true }] },
-        { runs: [{ text: "The linked floor plate page (plan, left) is synthetic. Its two wings are recorded as two outlines and the shaft as a deduction, in one reference measurement. The table is the quantity handoff's row for it: the outlines' area, what was cut out and the net." }] },
-        { runs: [{ text: "Run the reference-area-deductions script example to record the same measurement. Reference measurements never change the model's quantities." }] },
+        { runs: [{ text: "The linked floor plate page (plan, left) is synthetic. Its two wings are recorded as two outlines and the shaft as a deduction, in one reference measurement. The table reads the current quantity handoff, showing the outlines' area, what was cut out and the net." }] },
+        { runs: [{ text: "Run the reference-area-deductions script example to record the same measurement. This sheet reads the saved review. Verify the current PDF separately. Reference measurements never change the model's quantities." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g929-reference-page", sheetId: REFERENCE_AREA_SHEET, viewId: REFERENCE_AREA_PLAN, center: { x: 140, y: 200 }, scale: 192 },
-    { type: "place_viewport", viewportId: "vp-g929-reference-area", sheetId: REFERENCE_AREA_SHEET, viewId: REFERENCE_AREA_TABLE, center: { x: 330, y: 200 }, title: "none" },
+    {
+      type: "add_field_block", itemId: REFERENCE_AREA_TABLE, sheetId: REFERENCE_AREA_SHEET, at: { x: 270, y: 140 }, textSize: 2.6,
+      block: {
+        template: "Reference area", title: "REFERENCE AREA FROM THE PAGE", subjectId: REFERENCE_AREA_UNDERLAY,
+        calc: { template: REFERENCE_AREA_SHEET_ID, options: { measurementId: REFERENCE_AREA_MEASUREMENT } },
+      },
+    },
   ] as Command[]);
 }

@@ -6,16 +6,23 @@
  * the Showcase so the sheet and the script kit cannot drift apart.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { executeCommand, quantityHandoff, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, type DrawingUnderlay } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, executeCommand, quantityHandoff, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import {
-  REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY, referenceAreaRows,
+  REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY,
 } from "@permitzip/bim-first-party/seed";
-import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
-import { runScript, sliceModel } from "../src";
+import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { defineScript, documents, runScript, sliceModel } from "../src";
 import example from "../examples/reference-area-deductions";
 
 installFirstPartyAddOns();
 const showcase = withShowcaseFixture();
+
+function print(model: ModelState) {
+  const sheet = cutTo(model, [REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY, "vp-g929-reference-page", "note-g929-reference-area"]);
+  const scene = buildSheetSceneFor(sheet, REFERENCE_AREA_SHEET, { projectName: "MutinyBIM Showcase" });
+  expect(sheetProof(sheet, REFERENCE_AREA_SHEET).findings).toEqual([]);
+  return sceneToSvg(scene).replace(/\u00a0/g, " ");
+}
 
 it("G-929's table is the handoff row of two wings less the shaft, accepted against the page's digest", () => {
   const model = showcase();
@@ -30,13 +37,30 @@ it("G-929's table is the handoff row of two wings less the shaft, accepted again
   expect(handed?.gross).toBeCloseTo(200);
   expect(handed?.deducted).toBeCloseTo(6);
   expect(handed?.value).toBeCloseTo(194);
-  const table = model.elements[REFERENCE_AREA_TABLE];
-  const rows = (table as { props?: { scheduleV2?: { source?: { rows?: unknown } } } } | undefined)?.props?.scheduleV2?.source?.rows;
-  expect(rows).toEqual(referenceAreaRows(model));
-  expect(rows).toEqual(expect.arrayContaining([
-    { item: "Outlines' area (gross)", value: "200.00 m²" }, { item: "Deducted", value: "6.00 m²" }, { item: "Net area", value: "194.00 m²" },
-    { item: "Review", value: "accepted: Wings and shaft checked against the page's dimensions." },
-  ]));
+  expect(model.elements[REFERENCE_AREA_TABLE]).toMatchObject({
+    kind: "drawing_item", shape: "field_block",
+    block: { subjectId: REFERENCE_AREA_UNDERLAY, calc: { options: { measurementId: REFERENCE_AREA_MEASUREMENT } } },
+  });
+  const svg = print(model);
+  expect(quantityHandoff(model).pdfMeasurements.find((r) => r.id === REFERENCE_AREA_MEASUREMENT)?.status).toBe("unverified");
+  for (const text of ["REFERENCE AREA FROM THE PAGE", "200.00 m²", "6.00 m²", "194.00 m²", "SHAFT", "unverified", "saved review accepted", "Wings and shaft checked"]) {
+    expect(svg).toContain(text);
+  }
+});
+
+it("reprints the current review on G-929 without re-seeding the page", () => {
+  const model = showcase();
+  const omitted = withUpgradePolicy(() => true, () => executeCommand(model, {
+    type: "review_reference_measurement", underlayId: REFERENCE_AREA_UNDERLAY, measurementId: REFERENCE_AREA_MEASUREMENT,
+    review: "omitted", note: "Shaft under review.",
+  }));
+  if (!omitted.ok) throw new Error(omitted.error.message);
+  expect(omitted.model.elements[REFERENCE_AREA_TABLE]).toEqual(model.elements[REFERENCE_AREA_TABLE]);
+  const svg = print(omitted.model);
+  expect(svg).toContain("omitted");
+  expect(svg).toContain("Shaft under review.");
+  expect(svg).not.toContain("accepted");
+  expect(svg).not.toContain("Wings and shaft checked");
 });
 
 it("the example records the same area as one pending measurement", async () => {
@@ -60,4 +84,24 @@ it("marks the accepted row stale when the page is rescaled", () => {
   const handed = quantityHandoff(rescaled.model, { observedDigests: new Map([[REFERENCE_AREA_UNDERLAY, REFERENCE_AREA_DIGEST]]) })
     .pdfMeasurements.find((r) => r.id === REFERENCE_AREA_MEASUREMENT);
   expect(handed?.status).toBe("stale");
+  const svg = print(rescaled.model);
+  expect(svg).toContain("stale");
+  expect(svg).not.toContain("accepted");
+});
+
+it("keeps a script's changes to returned measures out of the working model", async () => {
+  const script = defineScript({
+    kind: "layout", reads: { ids: [REFERENCE_AREA_UNDERLAY] }, parameters: {},
+    run(ctx) {
+      const read = () => documents.referenceMeasurement(ctx, REFERENCE_AREA_UNDERLAY, REFERENCE_AREA_MEASUREMENT);
+      const row = read();
+      if (!row?.gross || !row.deducted) throw new Error("missing measured areas");
+      for (const area of [row.quantity, row.gross, row.deducted]) Object.assign(area, { value: 1 });
+      const fresh = read();
+      ctx.report("Reread areas", [fresh?.quantity.value, fresh?.gross?.value, fresh?.deducted?.value]);
+    },
+  });
+  const result = await runScript(script, { slice: sliceModel(showcase(), script.manifest.reads), values: {}, scriptHash: "sha256:g929-read" });
+  if (result.kind !== "edits") throw new Error("missing script result");
+  expect(result.report?.[0]?.value).toEqual([194, 200, 6]);
 });
