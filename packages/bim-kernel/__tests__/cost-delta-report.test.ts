@@ -70,6 +70,35 @@ describe("pricedDeltaToCostReport", () => {
     ]);
   });
 
+  it("keeps a detailed estimate's explicit lineMap keys, so two lines mapped to one budget line add up against it", () => {
+    const lineMap = {
+      "+184 ft of busway": { category: "26 Electrical", line: "power distribution" },
+      "+1 ea switchboard to demolish": { category: "26 Electrical", line: "power distribution" },
+    };
+    const estimate = pricedDeltaToCostReport(priced, { id: "pco-001-owner", revision: "1", kind: "detail_estimate", scope, lineMap });
+    expect(estimate.report.lines.filter((l) => l.category === "26 Electrical").map((l) => l.line)).toEqual(["power distribution", "power distribution"]);
+    const budget: CostReport = { id: "pco-001-budget", revision: "1", kind: "approved_budget", scope, lines: [
+      { category: "26 Electrical", line: "power distribution", sourceLine: "Budget!A2", amount: usd(7_728_000 + 450_000) },
+    ] };
+    const result = reconcileCheckedCostReports({ report: budget, digest: costReportDigest(budget) }, estimate, { roundingTolerance: usd(0) });
+    expect(result.lines.filter((l) => l.category === "26 Electrical").map((l) => [l.line, l.status])).toEqual([["power distribution", "match"]]);
+  });
+
+  it("numbers a repeated label past one the change order already uses, so every budget row keys once", () => {
+    const slabs = priceQuantityDeltas(
+      ["slabs", "slabs", "slabs #2"].map((label, i) => delta("26 25 00", "qto.length", "ft", 10 + i, label)),
+      PackSet.create([]), book.id, "owner-1", [book],
+    );
+    const pinned = pricedDeltaToCostReport(slabs, { id: "pco", revision: "1", kind: "approved_budget", scope });
+    expect(pinned.report.lines.map((l) => [l.line, l.sourceLine])).toEqual([
+      ["slabs", "owner-estimate:line 1"], ["slabs #3", "owner-estimate:line 2"], ["slabs #2", "owner-estimate:line 3"],
+    ]);
+    expect(checkCostReport(pinned.report, { roundingTolerance: usd(0) }).status).toBe("clean");
+    const estimate = pricedDeltaToCostReport(slabs, { id: "pco-gc", revision: "A", kind: "detail_estimate", scope });
+    expect(reconcileCheckedCostReports(pinned, estimate, { roundingTolerance: usd(0) }).lines.map((l) => [l.line, l.status]))
+      .toEqual(expect.arrayContaining([["slabs", "match"], ["slabs #2", "match"], ["slabs #3", "match"]]));
+  });
+
   it("numbers repeated labels apart, and refuses a currency the report doesn't use", () => {
     const twice = priceQuantityDeltas([deltas[2]!, { ...deltas[2]!, delta: 2 }], PackSet.create([]), book.id, "owner-1", [book]);
     const pinned = pricedDeltaToCostReport(twice, { id: "pco", revision: "1", kind: "detail_estimate", scope });

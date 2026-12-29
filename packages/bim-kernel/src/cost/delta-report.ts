@@ -9,7 +9,7 @@ export interface PricedDeltaReportInput {
   /** Which side of a reconciliation this pricing is: the approved budget for the change, or a detailed estimate of it. */
   readonly kind: CostReport["kind"];
   readonly scope: CostReportScope;
-  /** Optional map from a priced line's `label` to `{ category, line }`, so the lines key the same as the report they are compared with. */
+  /** Optional map from a priced line's `label` to `{ category, line }`, so the lines key the same as the report they are compared with. On a `detail_estimate`, lines mapped to the same key keep it and add up. */
   readonly lineMap?: Readonly<Record<string, PricedTakeoffLineMapping>>;
 }
 
@@ -40,15 +40,28 @@ export function pricedDeltaToCostReport(priced: PricedDelta, input: PricedDeltaR
   if (priced.source.currency !== input.scope.currency) {
     throw new Error(`The change order is priced in ${priced.source.currency}, not ${input.scope.currency}. Match currencies before converting it to a cost report.`);
   }
-  const seenLine = new Map<string, number>();
-  const lines: CostReportLine[] = priced.lines.map((row, index) => {
+  const keyOf = (category: string, line: string) => `${category}\u0000${line}`;
+  const bases = priced.lines.map((row) => {
     const mapped = input.lineMap?.[row.label];
-    const category = mapped?.category ?? clean(row.group);
-    const baseLine = mapped?.line ?? clean(row.label);
-    const pairKey = `${category}\u0000${baseLine}`;
-    const occurrence = (seenLine.get(pairKey) ?? 0) + 1;
-    seenLine.set(pairKey, occurrence);
-    const line = occurrence === 1 ? baseLine : `${baseLine} #${occurrence}`;
+    return { row, mapped, category: mapped?.category ?? clean(row.group), line: mapped?.line ?? clean(row.label) };
+  });
+  // A detailed estimate adds its rows up by key, so a line the caller mapped keeps its key even when
+  // repeated. Any other repeat is numbered apart, past every key the change order already uses.
+  const keepsKey = (mapped: PricedTakeoffLineMapping | undefined) => mapped?.line !== undefined && input.kind === "detail_estimate";
+  const used = new Set(bases.map((b) => keyOf(b.category, b.line)));
+  const taken = new Set<string>();
+  const nextNumber = new Map<string, number>();
+  const lines: CostReportLine[] = bases.map(({ row, mapped, category, line: baseLine }, index) => {
+    const pairKey = keyOf(category, baseLine);
+    let line = baseLine;
+    if (!keepsKey(mapped) && taken.has(pairKey)) {
+      let n = nextNumber.get(pairKey) ?? 2;
+      while (used.has(keyOf(category, `${baseLine} #${n}`))) n++;
+      line = `${baseLine} #${n}`;
+      nextNumber.set(pairKey, n + 1);
+      used.add(keyOf(category, line));
+    }
+    taken.add(keyOf(category, line));
     return {
       category,
       line,
