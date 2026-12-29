@@ -7354,24 +7354,34 @@ export interface AssetDesignBasis {
   readonly zones: readonly { readonly id: string; readonly label: string; readonly x0: string; readonly x1: string; readonly y0: string; readonly y1: string; readonly floor: number; readonly top: number; readonly reference: AssetBasisReference }[];
   readonly members: readonly { readonly id: string; readonly label: string; readonly a: AssetBasisNode; readonly b: AssetBasisNode; readonly section?: { readonly width: number; readonly depth: number }; readonly reference: AssetBasisReference }[];
   readonly sections: readonly { readonly id: string; readonly axis: "x" | "y"; readonly station: string }[];
-  /** Floors and flat or shed covers, each outlined by grid-station corners listed once (not closed). */
+  /** Floors and flat, shed or multi-plane covers, each outlined by grid-station corners listed once (not closed). */
   readonly envelopes?: readonly AssetEnvelope[];
 }
 export interface AssetEnvelopeCorner { readonly x: string; readonly y: string }
 /** A shed cover rises rise per unit run toward the positive or negative end of axis. */
 export interface AssetEnvelopeGrade { readonly axis: "x" | "y"; readonly toward: "positive" | "negative"; readonly rise: number }
-/** Heights from model zero, in the basis unit. A floor gives its top; a cover its underside (a shed cover's along its low edge). */
+/** One convex roof plane of a multi-plane cover, by grid-station corners. Flat without a grade; graded up from its own low edge. */
+export interface AssetEnvelopePlane { readonly id: string; readonly outline: readonly AssetEnvelopeCorner[]; readonly grade?: AssetEnvelopeGrade }
+/**
+ * Heights from model zero, in the basis unit. A floor gives its top; a cover its underside (a shed cover's along its low edge).
+ * A multi-plane cover (a gable, hip or valley roof) lists convex planes that tile its outline exactly; each plane starts at the
+ * same underside along its own low edge, and neighbouring planes must meet at the same height.
+ */
 export type AssetEnvelope = { readonly id: string; readonly label: string; readonly outline: readonly AssetEnvelopeCorner[]; readonly thickness: number; readonly reference: AssetBasisReference } & (
   | { readonly surface: "floor"; readonly top: number }
   | { readonly surface: "flat_cover"; readonly underside: number }
-  | { readonly surface: "shed_cover"; readonly underside: number; readonly grade: AssetEnvelopeGrade });
+  | { readonly surface: "shed_cover"; readonly underside: number; readonly grade: AssetEnvelopeGrade }
+  | { readonly surface: "multi_plane_cover"; readonly underside: number; readonly planes: readonly AssetEnvelopePlane[] });
 export type AssetEnvelopeBody =
   | { readonly kind: "floor"; readonly topMm: number; readonly thicknessMm: number }
-  | { readonly kind: "cover"; readonly undersideMm: number; readonly thicknessMm: number; readonly grade: (AssetEnvelopeGrade & { readonly lowMm: number }) | null };
+  | { readonly kind: "cover"; readonly undersideMm: number; readonly thicknessMm: number; readonly grade: (AssetEnvelopeGrade & { readonly lowMm: number }) | null }
+  | { readonly kind: "planes"; readonly undersideMm: number; readonly thicknessMm: number; readonly planes: readonly { readonly id: string; readonly outlineMm: readonly { readonly x: number; readonly y: number }[]; readonly grade: (AssetEnvelopeGrade & { readonly lowMm: number }) | null }[] };
+/** Why an envelope stays reference only: provisional, a concave single-plane cover, a notched plane, or planes that meet at a step. */
+export type AssetEnvelopeReferenceReason = "provisional" | "concave_cover" | "concave_plane" | "plane_step";
 /** One floor or cover as previewed. body is null when it stays reference only; referenceOnly says why. */
-export interface GeneratedAssetEnvelope { readonly id: string; readonly label: string; readonly surface: "floor" | "flat_cover" | "shed_cover"; readonly outlineMm: readonly { readonly x: number; readonly y: number }[]; readonly planAreaMm2: number; readonly reference: AssetBasisReference; readonly body: AssetEnvelopeBody | null; readonly referenceOnly: { readonly reason: "provisional" | "concave_cover"; readonly detail: string; readonly dimensions: AssetEnvelopeBody } | null }
-/** Where a section crosses an envelope: one run per stretch inside its outline, with underside and top heights (mm) at each end. */
-export interface AssetEnvelopeCut { readonly envelopeId: string; readonly referenceOnly: "provisional" | "concave_cover" | null; readonly from: { readonly alongMm: number; readonly height: { readonly bottomMm: number; readonly topMm: number } | null }; readonly to: { readonly alongMm: number; readonly height: { readonly bottomMm: number; readonly topMm: number } | null } }
+export interface GeneratedAssetEnvelope { readonly id: string; readonly label: string; readonly surface: AssetEnvelope["surface"]; readonly outlineMm: readonly { readonly x: number; readonly y: number }[]; readonly planAreaMm2: number; readonly reference: AssetBasisReference; readonly body: AssetEnvelopeBody | null; readonly referenceOnly: { readonly reason: AssetEnvelopeReferenceReason; readonly detail: string; readonly dimensions: AssetEnvelopeBody } | null }
+/** Where a section crosses an envelope: one run per stretch inside its outline (per plane, with planeId, for a placeable multi-plane cover), with underside and top heights (mm) at each end. */
+export interface AssetEnvelopeCut { readonly envelopeId: string; readonly planeId?: string; readonly referenceOnly: AssetEnvelopeReferenceReason | null; readonly from: { readonly alongMm: number; readonly height: { readonly bottomMm: number; readonly topMm: number } | null }; readonly to: { readonly alongMm: number; readonly height: { readonly bottomMm: number; readonly topMm: number } | null } }
 export interface GeneratedAssetBasis {
   readonly schema: "reusable-asset-basis/v1"; readonly key: string; readonly revision: string; readonly name: string; readonly basisSha256: string; readonly sha256: string; readonly sourceUnit: AssetDesignBasis["unit"]; readonly modelUnit: "mm";
   readonly frame: { readonly mode: "local"; readonly registered: false; readonly controls: readonly never[] } | { readonly mode: "registered"; readonly registered: true; readonly originMm: AssetBasisPoint; readonly rotationDeg: number; readonly toleranceMm: number; readonly sourceDigest: string; readonly controls: readonly { readonly id: string; readonly actualSharedMm: AssetBasisPoint; readonly expectedSharedMm: AssetBasisPoint; readonly residualMm: number }[] };

@@ -31,18 +31,21 @@ const datum = z.discriminatedUnion("mode", [
     controls: z.array(z.object({ id, local: point, sharedMm: point }).strict()).min(3).max(30),
   }).strict(),
 ]);
-const envelope = { id, label: name, outline: z.array(z.object({ x: id, y: id }).strict()).min(3).max(64), reference, thickness: amount.positive() };
+const outline = z.array(z.object({ x: id, y: id }).strict()).min(3).max(64);
+const envelope = { id, label: name, outline, reference, thickness: amount.positive() };
+const grade = z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().finite().positive().max(10) }).strict();
 const envelopes = z.array(z.discriminatedUnion("surface", [
   z.object({ ...envelope, surface: z.literal("floor"), top: amount }).strict(),
   z.object({ ...envelope, surface: z.literal("flat_cover"), underside: amount }).strict(),
-  z.object({ ...envelope, surface: z.literal("shed_cover"), underside: amount,
-    grade: z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().finite().positive().max(10) }).strict(),
-  }).strict(),
+  z.object({ ...envelope, surface: z.literal("shed_cover"), underside: amount, grade }).strict(),
+  // Several roof planes, such as a gable or hip: convex planes that tile `outline`, each flat or graded from the same underside.
+  z.object({ ...envelope, surface: z.literal("multi_plane_cover"), underside: amount,
+    planes: z.array(z.object({ id, outline, grade: grade.optional() }).strict()).min(2).max(24) }).strict(),
 ])).max(40);
 const basisSchema = z.object({
   assetId: id, revision: id, name, unit: z.enum(["mm", "m", "in", "ft"]),
   datum, grid, zones: z.array(zone).min(1).max(200), members: z.array(member).max(800),
-  /** Floors and flat or shed covers outlined by grid-station corners. Optional; a basis without it is unchanged. */
+  /** Floors and flat, shed or multi-plane covers outlined by grid-station corners. Optional; a basis without it is unchanged. */
   envelopes: envelopes.optional(),
   sections: z.array(z.object({ id, axis: z.enum(["x", "y"]), station: id }).strict()).max(24),
 }).strict();
@@ -192,7 +195,8 @@ export function generateAssetBasis(input: unknown) {
       reference: item.reference, geometry, body: geometry ? "specified" as const : "reference-line-only" as const };
   });
   const envelopeRows = (basis.envelopes ?? []).map((row) => generateAssetEnvelope(key, row, (axis, name) => lookup(axis, name).atMm, mm));
-  const envelopeExtents = envelopeRows.flatMap(({ body, outlineMm }) => body ? outlineMm.flatMap((corner) => {
+  // A multi-plane cover reaches its highest point at a plane corner, such as a ridge end.
+  const envelopeExtents = envelopeRows.flatMap(({ body, outlineMm }) => body ? (body.kind === "planes" ? body.planes.flatMap((plane) => plane.outlineMm) : outlineMm).flatMap((corner) => {
     const height = assetEnvelopeHeight(body, corner);
     return [p(corner.x, corner.y, height.bottomMm), p(corner.x, corner.y, height.topMm)];
   }) : []);
