@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CREATE_MAX_BASE_OFFSET_MM, ELEMENT_LABEL_MAX_LENGTH, PLACEMENT_MAX_OFFSET_MM, lengthText, explicitGroupMemberIds, isReadonlyArray, insetPlanOutline, planOutlineProblem, polygonAreaAndCentroid, unitSystemOf, type Command, type Vec2 } from "@permitzip/bim-kernel";
-import { schematicProForma, type ProFormaInput } from "@permitzip/bim-pack-development";
+import { schematicProForma, type ProFormaInput, type ProFormaSource } from "@permitzip/bim-pack-development";
 import { measure, measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 
@@ -276,8 +276,6 @@ const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (develop
 const COST_NOT_GIVEN = "No cost is read: pass proForma with your own assumptions to price each option with cost.proForma.";
 const COST_NO_AREA = "The pro forma found no floor area with a use it prices (proForma.uses) in this option.";
 const UNITS_PARTIAL = "Not every modelled dwelling unit in the option is counted, so the count would be short:";
-/** `schematicProForma`'s `unassigned_count` warning for dwelling units (the same code also covers stalls). */
-const UNASSIGNED_DWELLINGS = /^\d+ dwelling units? could not be given a use/;
 const costUnpriced = (uses: readonly string[]) =>
   `The option has floor area with ${uses.length === 1 ? "a use" : "uses"} the pro forma gives no hardCost (${uses.join(", ")}), so its cost would leave that area out. Give ${uses.length === 1 ? "it" : "each"} a hardCost in proForma.uses (a zero rate is taken as given).`;
 
@@ -341,7 +339,7 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
       } else {
         const modelled = report.sources.filter((s) => s.quantity === "units" && s.source === "model");
         // The pro forma leaves out a dwelling it can't give a use, with a warning: a partial count is no count.
-        const unassigned = report.warnings.find((w) => w.code === "unassigned_count" && UNASSIGNED_DWELLINGS.test(w.message));
+        const unassigned = report.warnings.find((w) => w.code === "unassigned_count" && w.quantity === "units");
         if (unassigned) notAvailable.push({ column: "units", reason: `${UNITS_PARTIAL} ${unassigned.message}` });
         else if (modelled.length === 0) notAvailable.push({ column: "units", reason: UNITS_NOT_MODELLED });
         else units = modelled.reduce((sum, s) => sum + (s.count ?? 0), 0);
@@ -349,21 +347,15 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
         const unpriced = report.total.byUse.filter((l) => measureIn(l.gsf, "mm2") > 0 && proForma?.uses[l.use]?.hardCost === undefined).map((l) => l.use);
         // Floors without a matching use never reach byUse. A missing unit or stall count only
         // affects this cost column if the hard cost itself is priced by that count.
+        const needsCount = (use: string, quantity: ProFormaSource["quantity"] | undefined) => {
+          const rate = proForma?.uses[use]?.hardCost;
+          return rate !== undefined && rate.amount.minor !== 0 && ((quantity === "units" && rate.per === "unit") || (quantity === "stalls" && rate.per === "stall"));
+        };
         const omitted = report.warnings.find((w) => {
-          if (w.code !== "unassigned_count" && w.code !== "negative_count") {
-            return w.code === "unmapped_occupancy" || w.code === "missing_occupancy" || w.code === "zero_area";
-          }
-          const per = UNASSIGNED_DWELLINGS.test(w.message) ? "unit" : "stall";
-          return report.total.byUse.some(({ use }) => {
-            const rate = proForma?.uses[use]?.hardCost;
-            return rate?.per === per && rate.amount.minor !== 0;
-          });
+          if (w.code === "unassigned_count" || w.code === "negative_count") return report.total.byUse.some(({ use }) => needsCount(use, w.quantity));
+          return w.code === "unmapped_occupancy" || w.code === "missing_occupancy" || w.code === "zero_area";
         });
-        const missing = report.sources.find((s) => {
-          if (s.source !== "none" || !s.use) return false;
-          const rate = proForma?.uses[s.use]?.hardCost;
-          return rate && rate.amount.minor !== 0 && ((s.quantity === "units" && rate.per === "unit") || (s.quantity === "stalls" && rate.per === "stall"));
-        });
+        const missing = report.sources.find((s) => s.source === "none" && s.use && needsCount(s.use, s.quantity));
         if (omitted) notAvailable.push({ column: "cost", reason: omitted.message });
         else if (missing) notAvailable.push({ column: "cost", reason: `The hard cost for ${missing.use} needs a count of ${missing.quantity}.` });
         else if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });

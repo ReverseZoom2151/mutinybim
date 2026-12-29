@@ -267,6 +267,21 @@ describe("massing options in the kit (#2290)", () => {
       });
     });
 
+    it("keeps dwelling counts independent of a missing parking count", async () => {
+      await run((ctx) => {
+        const mixed = twoOptions(ctx);
+        ctx.edit({ type: "set_element_values", elementIds: [mixed.bands[1]!.slabIds[0]!], values: { "development.unit_type": "2BR" } });
+        ctx.edit({ type: "set_element_values", elementIds: [mixed.roofId!], values: { "development.parking_stalls": 3 } });
+        const [row] = civil.compareMassing(ctx, "lot", { options: ["mixed"], controls, proForma: priced({
+          retail: { hardCost: { amount: usd(210), per: "ft2" } },
+          residential: { hardCost: { amount: usd(200000), per: "unit" } },
+        }) }).rows;
+        expect(row!.units).toBe(1);
+        expect(row!.cost!.hardCost.minor).toBe((6_000 * 210 + 200000) * 100);
+        expect(row!.notAvailable).toEqual([]);
+      });
+    });
+
     it("leaves the units out, saying why, when some modelled dwellings could not be given a use", async () => {
       let cmp: ReturnType<typeof civil.compareMassing> | undefined;
       await run((ctx) => {
