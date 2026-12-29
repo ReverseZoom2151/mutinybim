@@ -72,6 +72,7 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { editElementValues, type EditStep, type ScriptExportRequest } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-parts";
@@ -245,6 +246,11 @@ export interface MechanicalSystemDesignSpec {
   readonly sizing?: DuctSizingCriteriaSpec | null;
   readonly fittingDefaults?: SetSystemDesignCmd["fittingDefaults"];
 }
+
+const SYSTEM_DESIGN_OPTIONS = knownOptionKeys<MechanicalSystemDesignSpec>({
+  name: true, altitude: true, temperatureF: true, temperatureC: true, material: true,
+  frictionMethod: true, insulation: true, existing: true, sizing: true, fittingDefaults: true,
+});
 
 /** How many ducts a `sizeDucts` report line names before it counts the rest. */
 const MAX_DUCTS_NAMED = 10;
@@ -863,9 +869,6 @@ export interface VentilationRecirculationCheck {
 
 function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, systemKind: SystemKind, flip: boolean): { readonly typeId: string; readonly definition: PartTypeDefinition } {
   const { size } = segment;
-  const meta = DAMPER_LABELS[kind];
-  const L = meta.lengthMm;
-  const halfL = L / 2;
 
   if (size.shape === "round") {
     const z = segmentAxis(segment).z;
@@ -874,6 +877,8 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
     return roundDamperType(kind, size.diameter, systemKind, direction);
   }
 
+  const meta = DAMPER_LABELS[kind];
+  const end = (sign: -1 | 1) => ({ param: "length", scale: sign * 0.5 });
   const w = size.shape === "rect" || size.shape === "oval" ? size.width : 300;
   const h = size.shape === "rect" || size.shape === "oval" ? size.height : 300;
   const wIn = Math.round((w / MM_PER_IN) * 10) / 10;
@@ -890,18 +895,18 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
       { name: "height", label: "Height", kind: "length", unit: "mm", min: 50 },
       { name: "damper_kind", label: "Damper kind", kind: "text" },
     ],
-    typeValues: { length: L, width: w, height: h, damper_kind: kind },
+    typeValues: { length: meta.lengthMm, width: w, height: h, damper_kind: kind },
     instanceParams: [],
     connectors: [
-      { id: "in", label: "Inlet", domain: "duct", systemKind, position: [-halfL, 0, 0], direction: [-1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "in" },
-      { id: "out", label: "Outlet", domain: "duct", systemKind, position: [halfL, 0, 0], direction: [1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "out" },
+      { id: "in", label: "Inlet", domain: "duct", systemKind, position: [end(-1), 0, 0], direction: [-1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "in" },
+      { id: "out", label: "Outlet", domain: "duct", systemKind, position: [end(1), 0, 0], direction: [1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "out" },
     ],
     geometry: [
       { kind: "box", center: [0, 0, 0], size: [{ param: "length" }, { param: "width" }, { param: "height" }] },
     ],
     symbol: [
       { kind: "rect", center: [0, 0], size: [{ param: "length" }, { param: "width" }] },
-      { kind: "line", from: [-halfL, { param: "width", scale: -0.5 }], to: [halfL, { param: "width", scale: 0.5 }] },
+      { kind: "line", from: [end(-1), { param: "width", scale: -0.5 }], to: [end(1), { param: "width", scale: 0.5 }] },
     ],
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: "1" },
@@ -1484,6 +1489,12 @@ export const mechanical = {
    * (`set_run_insulation`, scope system) unless `existing: "keep"`.
    */
   setSystemDesign(ctx: ScriptContext, systemRef: string, spec: MechanicalSystemDesignSpec): { readonly systemId: string } {
+    assertKnownOptions(spec, SYSTEM_DESIGN_OPTIONS, "mechanical.setSystemDesign");
+    const { existing: existingDucts = "apply" } = spec;
+    if (existingDucts !== "apply" && existingDucts !== "keep") {
+      throw new ScriptRunError('For mechanical.setSystemDesign, set existing to "apply" to change insulation on ducts already drawn or "keep" to leave them alone.');
+    }
+
     const systemId = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
       const existing = m.elements[systemRef];
       if (existing?.kind === "mep_system" && existing.domain === "duct") return existing.id;
@@ -1525,18 +1536,18 @@ export const mechanical = {
 
     const slice = sliceOf(ctx);
     const existedBefore = slice !== undefined && slice.elements[systemId] !== undefined;
-    const missingRunKinds =
-      !slice || slice.complete
-        ? []
-        : (["run_segment", "run_fitting"] as const).filter((k) => !slice.reads.kinds?.includes(k));
+    const missingRunKinds = slice ? (["run_segment", "run_fitting"] as const).filter((k) => !sliceHoldsAll(slice, k)) : [];
+    const readMore = slice?.areaOnly
+      ? "run without a level or zone filter"
+      : `add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds`;
 
-    if (insulation !== undefined && spec.existing !== "keep" && existedBefore && missingRunKinds.length > 0) {
+    if (insulation !== undefined && existingDucts === "apply" && existedBefore && missingRunKinds.length > 0) {
       const sysName = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
         const sys = m.elements[systemId];
         return sys?.kind === "mep_system" ? sys.name : systemId;
       });
       throw new ScriptRunError(
-        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. Add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds, or pass existing: "keep" to change only the default for new runs.`,
+        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. To change them, ${readMore}, or pass existing: "keep" to change only the default for new runs.`,
       );
     }
 
@@ -1562,9 +1573,9 @@ export const mechanical = {
       });
       const what = wanted ? insulationLabel(wanted).toLowerCase() : "no insulation";
       const pieces = `${drawn.count} duct piece${drawn.count === 1 ? "" : "s"}`;
-      if (spec.existing === "keep") {
+      if (existingDucts === "keep") {
         if (existedBefore && missingRunKinds.length > 0) {
-          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds and leave out existing: "keep".`);
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, ${readMore} and leave out existing: "keep".`);
         } else {
           ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Its ${pieces} already drawn were left as they are${drawn.differ > 0 ? ` (${drawn.differ} not insulated that way)` : ""}; to change them, leave out existing: "keep".`);
         }
@@ -2775,7 +2786,7 @@ export const mechanical = {
   },
 
   /**
-   * Rectangular duct laid flat for the sheet metal shop: straight duct split
+   * Rectangular and opted-in straight round duct laid flat: straight duct split
    * into joints, and flat-sided transitions, each with its mark, quantity,
    * gauge, blank size, area and weight. The gauge, joint length, seam and
    * connector sizes are yours to give; none is assumed. Whatever can't be laid
