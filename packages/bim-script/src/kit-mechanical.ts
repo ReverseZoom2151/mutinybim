@@ -1,3 +1,4 @@
+import { resolveStationMm, runPiece, type RunPieceRef } from "./run-piece";
 import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
@@ -11,12 +12,11 @@ import {
   kindValue,
   insertPartOnRun,
   insulationLabel,
-  len3,
-  lengthText,
   loadPointsOfPart,
   MARK_MAX_LENGTH,
   parameterUnitForKind,
   paramsOfDims,
+  paramValue,
   partConnectionTypeLoad,
   partConnectionTypeName,
   partNode,
@@ -31,7 +31,6 @@ import {
   siteBarometricPressurePa,
   siteOf,
   storedField,
-  sub3,
   unitSystemOf,
   upstreamPath,
   upstreamRunSegments,
@@ -49,7 +48,6 @@ import {
   type RunSize,
   type SheetTableGraphics,
   type SystemKind,
-  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import type { ProvisionSet, ProvisionSetInput, RunResult } from "@permitzip/bim-calc";
 import {
@@ -61,6 +59,7 @@ import {
   SPACE_GAIN_PARAM,
   designHumidity,
   selectionBasisParam,
+  unitSelectionTarget,
   compareNativeDesignDayRuns,
   thermalLoadBag,
   roomLoadIsSaved,
@@ -72,6 +71,7 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { editElementValues, type EditStep, type ScriptExportRequest } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-parts";
@@ -129,29 +129,6 @@ function resolveDuctSystem(model: ModelState, ref: string): MepSystem {
   );
   if (byName) return byName;
   throw new ScriptRunError(`No duct system "${ref}" found in the working model. Route a duct on that system first or pass its system id.`);
-}
-
-function resolveStationMm(
-  seg: RunSegment,
-  spec: { readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number },
-  what: string,
-  units: UnitSystem,
-): number {
-  const totalMm = len3(sub3(seg.end, seg.start));
-  if (spec.at !== undefined) return lengthMm(spec.at, `${what} station (at)`);
-  if (spec.fromEnd !== undefined) {
-    const dist = lengthMm(spec.fromEnd, `${what} offset from end (fromEnd)`);
-    const station = Math.round((totalMm - dist) * 1000) / 1000;
-    if (!(station > 0 && station < totalMm)) {
-      throw new ScriptRunError(`${what} fromEnd (${lengthText(dist, units)}) falls outside segment ${seg.id} (length ${lengthText(totalMm, units)}).`);
-    }
-    return station;
-  }
-  const frac = spec.fraction ?? 0.5;
-  if (!(Number.isFinite(frac) && frac > 0 && frac < 1)) {
-    throw new ScriptRunError(`${what} fraction must be strictly between 0 and 1 (got ${frac}).`);
-  }
-  return Math.round(totalMm * frac * 1000) / 1000;
 }
 
 function sameRunSize(a: RunSize, b: RunSize): boolean {
@@ -245,6 +222,11 @@ export interface MechanicalSystemDesignSpec {
   readonly sizing?: DuctSizingCriteriaSpec | null;
   readonly fittingDefaults?: SetSystemDesignCmd["fittingDefaults"];
 }
+
+const SYSTEM_DESIGN_OPTIONS = knownOptionKeys<MechanicalSystemDesignSpec>({
+  name: true, altitude: true, temperatureF: true, temperatureC: true, material: true,
+  frictionMethod: true, insulation: true, existing: true, sizing: true, fittingDefaults: true,
+});
 
 /** How many ducts a `sizeDucts` report line names before it counts the rest. */
 const MAX_DUCTS_NAMED = 10;
@@ -444,8 +426,8 @@ export interface PlaceDamperSpec {
 }
 
 export interface PlaceMechanicalAccessorySpec {
-  /** Straight duct or pipe segment id. */
-  readonly segment: string;
+  /** The straight duct or pipe piece: its segment id (`route.segment(n)`), or the route's handle or id when the run has one straight piece. Runs drawn earlier in the script count. */
+  readonly segment: RunPieceRef;
   /** Inline part type id (inserted via `insertPartOnRun`), or omit when passing a pipe fitting `family`. */
   readonly typeId?: string;
   /** Optional part type definition if `typeId` is not yet in the model or built-in library. */
@@ -588,7 +570,7 @@ export interface UnitSelectionSpec {
     readonly maxRelativeHumidityPct?: number;
     /** Where that limit comes from, printed beside it: "owner's questionnaire", or "assumed". */
     readonly maxRelativeHumiditySource?: string;
-    /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
+    /** Humidity that calls for subcooling or hot gas reheat. When saving, an omitted value uses the unit's existing setpoint if present. Otherwise it defaults to `maxRelativeHumidityPct`, else `relativeHumidityPct`. */
     readonly humiditySetpointPct?: number;
     /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
     readonly uaBtuhPerF?: number;
@@ -863,9 +845,6 @@ export interface VentilationRecirculationCheck {
 
 function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, systemKind: SystemKind, flip: boolean): { readonly typeId: string; readonly definition: PartTypeDefinition } {
   const { size } = segment;
-  const meta = DAMPER_LABELS[kind];
-  const L = meta.lengthMm;
-  const halfL = L / 2;
 
   if (size.shape === "round") {
     const z = segmentAxis(segment).z;
@@ -874,6 +853,8 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
     return roundDamperType(kind, size.diameter, systemKind, direction);
   }
 
+  const meta = DAMPER_LABELS[kind];
+  const end = (sign: -1 | 1) => ({ param: "length", scale: sign * 0.5 });
   const w = size.shape === "rect" || size.shape === "oval" ? size.width : 300;
   const h = size.shape === "rect" || size.shape === "oval" ? size.height : 300;
   const wIn = Math.round((w / MM_PER_IN) * 10) / 10;
@@ -890,18 +871,18 @@ function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, syst
       { name: "height", label: "Height", kind: "length", unit: "mm", min: 50 },
       { name: "damper_kind", label: "Damper kind", kind: "text" },
     ],
-    typeValues: { length: L, width: w, height: h, damper_kind: kind },
+    typeValues: { length: meta.lengthMm, width: w, height: h, damper_kind: kind },
     instanceParams: [],
     connectors: [
-      { id: "in", label: "Inlet", domain: "duct", systemKind, position: [-halfL, 0, 0], direction: [-1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "in" },
-      { id: "out", label: "Outlet", domain: "duct", systemKind, position: [halfL, 0, 0], direction: [1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "out" },
+      { id: "in", label: "Inlet", domain: "duct", systemKind, position: [end(-1), 0, 0], direction: [-1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "in" },
+      { id: "out", label: "Outlet", domain: "duct", systemKind, position: [end(1), 0, 0], direction: [1, 0, 0], shape: "rect", width: { param: "width" }, height: { param: "height" }, endType: "mechanical.slip", flowDirection: "out" },
     ],
     geometry: [
       { kind: "box", center: [0, 0, 0], size: [{ param: "length" }, { param: "width" }, { param: "height" }] },
     ],
     symbol: [
       { kind: "rect", center: [0, 0], size: [{ param: "length" }, { param: "width" }] },
-      { kind: "line", from: [-halfL, { param: "width", scale: -0.5 }], to: [halfL, { param: "width", scale: 0.5 }] },
+      { kind: "line", from: [end(-1), { param: "width", scale: -0.5 }], to: [end(1), { param: "width", scale: 0.5 }] },
     ],
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: "1" },
@@ -1484,6 +1465,12 @@ export const mechanical = {
    * (`set_run_insulation`, scope system) unless `existing: "keep"`.
    */
   setSystemDesign(ctx: ScriptContext, systemRef: string, spec: MechanicalSystemDesignSpec): { readonly systemId: string } {
+    assertKnownOptions(spec, SYSTEM_DESIGN_OPTIONS, "mechanical.setSystemDesign");
+    const { existing: existingDucts = "apply" } = spec;
+    if (existingDucts !== "apply" && existingDucts !== "keep") {
+      throw new ScriptRunError('For mechanical.setSystemDesign, set existing to "apply" to change insulation on ducts already drawn or "keep" to leave them alone.');
+    }
+
     const systemId = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
       const existing = m.elements[systemRef];
       if (existing?.kind === "mep_system" && existing.domain === "duct") return existing.id;
@@ -1525,18 +1512,18 @@ export const mechanical = {
 
     const slice = sliceOf(ctx);
     const existedBefore = slice !== undefined && slice.elements[systemId] !== undefined;
-    const missingRunKinds =
-      !slice || slice.complete
-        ? []
-        : (["run_segment", "run_fitting"] as const).filter((k) => !slice.reads.kinds?.includes(k));
+    const missingRunKinds = slice ? (["run_segment", "run_fitting"] as const).filter((k) => !sliceHoldsAll(slice, k)) : [];
+    const readMore = slice?.areaOnly
+      ? "run without a level or zone filter"
+      : `add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds`;
 
-    if (insulation !== undefined && spec.existing !== "keep" && existedBefore && missingRunKinds.length > 0) {
+    if (insulation !== undefined && existingDucts === "apply" && existedBefore && missingRunKinds.length > 0) {
       const sysName = onWorking(ctx, "mechanical.setSystemDesign", (m) => {
         const sys = m.elements[systemId];
         return sys?.kind === "mep_system" ? sys.name : systemId;
       });
       throw new ScriptRunError(
-        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. Add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds, or pass existing: "keep" to change only the default for new runs.`,
+        `mechanical.setSystemDesign insulates every duct already drawn on ${sysName}, but this script's reads don't include all of them. To change them, ${readMore}, or pass existing: "keep" to change only the default for new runs.`,
       );
     }
 
@@ -1562,9 +1549,9 @@ export const mechanical = {
       });
       const what = wanted ? insulationLabel(wanted).toLowerCase() : "no insulation";
       const pieces = `${drawn.count} duct piece${drawn.count === 1 ? "" : "s"}`;
-      if (spec.existing === "keep") {
+      if (existingDucts === "keep") {
         if (existedBefore && missingRunKinds.length > 0) {
-          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, add ${missingRunKinds.map((k) => `"${k}"`).join(" and ")} to reads.kinds and leave out existing: "keep".`);
+          ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Ducts already drawn were left as they are; to change them, ${readMore} and leave out existing: "keep".`);
         } else {
           ctx.report("mechanical.setSystemDesign", `${drawn.name}: new runs get ${what}. Its ${pieces} already drawn were left as they are${drawn.differ > 0 ? ` (${drawn.differ} not insulated that way)` : ""}; to change them, leave out existing: "keep".`);
         }
@@ -2062,10 +2049,7 @@ export const mechanical = {
    */
   placeAccessory(ctx: ScriptContext, spec: PlaceMechanicalAccessorySpec): PlaceMechanicalAccessoryResult {
     const resolved = onWorking(ctx, "mechanical.placeAccessory", (m) => {
-      const seg = m.elements[spec.segment];
-      if (seg?.kind !== "run_segment") {
-        throw new ScriptRunError(`"${spec.segment}" is not a straight run segment in the working model.`);
-      }
+      const seg = runPiece(ctx, m, spec.segment, "mechanical.placeAccessory");
       const atMm = resolveStationMm(seg, spec, "mechanical.placeAccessory", unitSystemOf(m));
 
       if (spec.family && !spec.typeId) {
@@ -2489,29 +2473,36 @@ export const mechanical = {
       fan_w: spec.fan.watts,
       fan_position: spec.fan.position,
     } satisfies Partial<Record<SelectionBasisKey, number | string>>;
-    const setpoint = spec.room.humiditySetpointPct;
+    // The schematic reads the placed unit's control setting when it solves the saved load again.
+    const { unit, saveToUnit } = spec;
+    const override = spec.room.humiditySetpointPct;
+    const found = saveToUnit
+      ? onWorking(ctx, "mechanical.selectUnit:unit", (m) => {
+          const part = unitSelectionTarget(m, unit);
+          if (typeof part === "string" || part.kind !== "part") return null;
+          const type = m.elements[part.typeId];
+          if (type?.kind !== "part_type") return null;
+          const stored = paramValue(type.definition, part.values, DEHUMIDIFICATION_SETPOINT_PARAM);
+          return { id: part.id, params: new Set(type.definition.instanceParams.map((p) => p.name)), setpoint: typeof stored === "number" ? stored : undefined };
+        })
+      : null;
+    const setpoint = override ?? found?.setpoint;
     const res = ctx.calc({
       calc: "mech.unit_selection",
-      inputs: { unit: spec.unit, ...cooling, ...(setpoint !== undefined ? { humidity_setpoint_pct: setpoint } : {}), ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}), ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}), ...(heating ? { heating } : {}) },
+      inputs: { unit, ...cooling, ...(setpoint !== undefined ? { humidity_setpoint_pct: setpoint } : {}), ...(spec.fan.stageWatts ? { stage_fan_w: spec.fan.stageWatts } : {}), ...(spec.tablePressure ? { table_pressure: spec.tablePressure } : {}), ...(heating ? { heating } : {}) },
     });
     const detail = res.ok ? res.run.detail : null;
     if (!isSelectionDetail(detail)) {
       const summary = res.ok ? (res.run.issues[0]?.message ?? "The selection check returned nothing.") : res.reason;
       return { ok: false, verdict: "not_verified", summary, source: null, checks: [], states: [], stages: [], balance: null, dehumidification: null, heating: null, issues: [summary] };
     }
-    if (spec.saveToUnit) {
-      const found = onWorking(ctx, "mechanical.selectUnit:unit", (m) => {
-        const own = m.elements[spec.unit];
-        const part = own?.kind === "part" ? own : elementsOfKind(m.elements, "part").find((p) => p.mark === spec.unit);
-        const type = part ? m.elements[part.typeId] : undefined;
-        return part && type?.kind === "part_type" ? { id: part.id, params: new Set(type.definition.instanceParams.map((p) => p.name)) } : null;
-      });
-      if (!found) throw new ScriptRunError(`mechanical.selectUnit: saveToUnit needs a placed unit; "${spec.unit}" is not one.`);
+    if (saveToUnit) {
+      if (!found) throw new ScriptRunError(`mechanical.selectUnit: saveToUnit needs a placed unit; "${unit}" is not one.`);
       // Every value is written, an unused one cleared, so none is left from an earlier load.
       const values: Record<string, number | string | null> = Object.fromEntries(SELECTION_BASIS_PARAM_DEFS.map((d) => [d.name, null]));
       for (const [key, v] of Object.entries(cooling)) values[selectionBasisParam(key as SelectionBasisKey)] = typeof v === "number" ? Math.round(v * 1000) / 1000 : v;
-      if (setpoint !== undefined && found.params.has(DEHUMIDIFICATION_SETPOINT_PARAM)) values[DEHUMIDIFICATION_SETPOINT_PARAM] = setpoint;
-      if (!found.params.has(selectionBasisParam("room_db_f"))) throw new ScriptRunError(`mechanical.selectUnit: the type of "${spec.unit}" can't keep a design load. Save the type again with PartBuilder.coolingCapacityTables.`);
+      if (override !== undefined && found.params.has(DEHUMIDIFICATION_SETPOINT_PARAM)) values[DEHUMIDIFICATION_SETPOINT_PARAM] = override;
+      if (!found.params.has(selectionBasisParam("room_db_f"))) throw new ScriptRunError(`mechanical.selectUnit: the type of "${unit}" can't keep a design load. Save the type again with PartBuilder.coolingCapacityTables.`);
       ctx.edit({ type: "set_parameters", id: found.id, scope: "instance", values });
     }
     return { ok: true, ...detail };
@@ -2775,7 +2766,7 @@ export const mechanical = {
   },
 
   /**
-   * Rectangular duct laid flat for the sheet metal shop: straight duct split
+   * Rectangular and opted-in straight round duct laid flat: straight duct split
    * into joints, and flat-sided transitions, each with its mark, quantity,
    * gauge, blank size, area and weight. The gauge, joint length, seam and
    * connector sizes are yours to give; none is assumed. Whatever can't be laid

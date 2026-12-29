@@ -72,6 +72,8 @@ export interface BranchCreateSpec {
   readonly fromRevision?: number;
 }
 
+const CREATE_OPTIONS = knownOptionKeys<BranchCreateSpec>({ name: true, from: true, fromRevision: true });
+
 export interface BranchRebaseSpec {
   /**
    * `"parent"` (default): the branch it was started from. `"main"`: for a branch started from Main, or one whose
@@ -272,7 +274,8 @@ export const branches = {
 
   /**
    * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
-   * when none exist). `proposal` is a pending merge (`null`: none; absent: the
+   * when none exist). `mine` marks branches started by you or your assistant when known.
+   * `proposal` is a pending merge (`null`: none; absent: the
    * host can't tell). Approval decisions are separate. An approved proposal can still be open.
    * A branch proposed for review may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
    * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each
@@ -405,6 +408,7 @@ export const branches = {
    */
   create(ctx: ScriptContext, spec: BranchCreateSpec): void {
     const name = validateBranchText(spec?.name, "Branch name", 80);
+    assertKnownOptions(spec, CREATE_OPTIONS, "branches.create");
     const from = spec.from !== undefined ? validateBranchText(spec.from, "from", 80) : undefined;
     if (spec.fromRevision !== undefined) {
       if (typeof spec.fromRevision !== "number" || !Number.isInteger(spec.fromRevision) || spec.fromRevision < 0) {

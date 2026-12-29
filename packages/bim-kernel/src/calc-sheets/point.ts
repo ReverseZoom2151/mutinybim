@@ -9,9 +9,11 @@ import type { CalcSheetEvaluation, CalcSheetSpec, CalcTableSource } from "./type
 import { QUANTITY_CHANGE_SHEET } from "./quantity-change";
 import { COMMISSIONING_CHECKLIST_SHEET } from "./commissioning-checklist";
 import { INSTALL_PROGRESS_SHEET } from "./install-progress";
+import { INSTALL_STATUS_KEY_SHEET } from "./install-status-key";
 import { BID_PACKAGES_SHEET } from "./bid-packages";
 import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
 import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
+import { REFERENCE_AREA_SHEET } from "./reference-area";
 import { GATE_COMPARISON_SHEET } from "./gate-comparison";
 
 /**
@@ -78,7 +80,13 @@ export function calcSheetSpecProblems(spec: CalcSheetSpec): string[] {
     if (known.has(key)) out.push(`${spec.title}: ${what} ${key} is defined twice`);
     known.add(key);
   };
-  for (const i of spec.inputs) define(i.key, "input");
+  for (const i of spec.inputs) {
+    define(i.key, "input");
+    const digits = i.maximumFractionDigits;
+    if (digits !== undefined && (!Number.isInteger(digits) || digits < 0 || digits > 20)) {
+      out.push(`${spec.title}: input ${i.key} needs an integer from 0 to 20 for maximumFractionDigits`);
+    }
+  }
   for (const l of spec.lookups) {
     for (const ref of [l.row.input, l.column.input]) if (!known.has(ref)) out.push(`${spec.title}: lookup ${l.key} reads ${ref}, which isn't an input`);
     define(l.key, "lookup");
@@ -96,9 +104,11 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [QUANTITY_CHANGE_SHEET.id, QUANTITY_CHANGE_SHEET],
   [COMMISSIONING_CHECKLIST_SHEET.id, COMMISSIONING_CHECKLIST_SHEET],
   [INSTALL_PROGRESS_SHEET.id, INSTALL_PROGRESS_SHEET],
+  [INSTALL_STATUS_KEY_SHEET.id, INSTALL_STATUS_KEY_SHEET],
   [BID_PACKAGES_SHEET.id, BID_PACKAGES_SHEET],
   [INSTALL_SEQUENCE_SHEET.id, INSTALL_SEQUENCE_SHEET],
   [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
+  [REFERENCE_AREA_SHEET.id, REFERENCE_AREA_SHEET],
   [GATE_COMPARISON_SHEET.id, GATE_COMPARISON_SHEET],
 ]);
 

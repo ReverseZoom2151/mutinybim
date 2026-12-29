@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { isNecEdition, necCite, type NecEdition, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type ConductorSize, CONDUIT_TABLE9_RACEWAY, defineCalc, type CalcContext, type CalcIssue, type CalcValue, q, round } from "@permitzip/bim-calc";
+import { wirewayExample, wirewayFill, wirewayReference } from "./wireway-fill";
 import { boxFillInput, boxFillOutput } from "./box-fill";
+import { BOX_FILL_REFERENCES } from "./box-fill-references";
 import { demandInput, demandLoad } from "./demand";
-import { conductorAmpacity, conduitFill, conduitLabel, effectiveImpedance, equipmentGround, voltageDrop } from "./nec";
+import { conductorAmpacity, conduitFill, conduitLabel, effectiveImpedance, equipmentGround, meetsVoltageDropTarget, voltageDrop } from "./nec";
 import { motorCircuit, motorCircuitInput } from "./motor";
 import { CIRCUIT_SYSTEMS, sizeCircuit, sizeCircuitInput } from "./size-circuit";
 import { serviceSize, serviceSizeInput } from "./service-size";
@@ -31,7 +33,7 @@ const temp = z.union([z.literal(60), z.literal(75), z.literal(90)]);
 
 export const sizeCircuitCalc = defineCalc({
   id: "nec.size_circuit",
-  version: "1.2.0",
+  version: "1.2.1",
   domain: "electrical",
   title: "Size a branch circuit or feeder (NEC)",
   summary:
@@ -120,7 +122,7 @@ const vdInput = z
 
 export const voltageDropCalc = defineCalc({
   id: "nec.voltage_drop",
-  version: "1.1.0",
+  version: "1.1.1",
   domain: "electrical",
   title: "Voltage drop (NEC Chapter 9 Table 9)",
   summary: "Effective impedance Ze = R x PF + XL x sin(arccos PF) from Chapter 9 Table 9 (75°C, by raceway), then 2 x I x Ze x L single-phase or √3 x I x Ze x L three-phase; percent of the nominal voltage, against the design target.",
@@ -147,7 +149,7 @@ export const voltageDropCalc = defineCalc({
         { key: "voltage_drop_pct", label: "Voltage drop", value: round(vd.pct, 2), unit: "pct", cite },
       ],
       steps: [{ label: "Voltage drop", detail: `${phases === 3 ? "√3" : "2"} x ${input.load_a} A x ${round(z9.ze, 4)} Ω/kft x ${input.length_ft} ft${input.parallel_sets > 1 ? ` / ${input.parallel_sets} sets` : ""} = ${round(vd.volts, 2)} V = ${round(vd.pct, 2)}% of ${input.voltage_v} V`, cite }],
-      issues: vd.pct > target + 1e-9 ? [{ severity: "warning", message: `${round(vd.pct, 2)}% is over the ${target}% design target.`, cite: [] }] : [],
+      issues: !meetsVoltageDropTarget(vd.pct, target) ? [{ severity: "warning", message: `${round(vd.pct, 2)}% is over the ${target}% design target.`, cite: [] }] : [],
       detail: { ...z9, ...vd },
     };
   },
@@ -224,6 +226,24 @@ export const conduitFillCalc = defineCalc({
   },
 });
 
+export const wirewayFillCalc = defineCalc({
+  id: "nec.wireway_fill", version: "1.0.0", domain: "electrical",
+  title: "Metal wireway or auxiliary gutter fill",
+  summary: "Check one clear rectangular section under NEC 376 or 366. Count all conductors for 20% and include extra splice or tap area for 75%. Flag over 30 current-carrying conductors. Check pull space, bend room, ampacity and listing separately.",
+  codeFamily: "nec", needsModel: false,
+  input: z.object({
+    enclosure: z.enum(["metal_wireway", "sheet_metal_auxiliary_gutter"]),
+    clear_height_in: z.number().min(0.01).max(1000),
+    clear_depth_in: z.number().min(0.01).max(1000),
+    conductors: z.array(z.object({ size, insulation: z.enum(["THHN", "XHHW-2"]), count: z.number().int().min(1).max(1000) }).strict()).min(1).max(100),
+    current_carrying: z.number().int().nonnegative(),
+    additional_splice_area_in2: z.number().nonnegative().max(1e6).describe("Extra occupied area beyond the conductors. Use zero for no splices or taps."),
+    target_pct: z.number().min(0.01).max(20).optional().describe("Optional tighter conductor fill target (%)."),
+  }).strict().refine(row => row.current_carrying <= row.conductors.reduce((n, c) => n + c.count, 0), "Current-carrying count exceeds the inventory."),
+  example: { ...wirewayExample, conductors: [...wirewayExample.conductors] }, references: [wirewayReference],
+  run: (input, ctx) => wirewayFill(nec(ctx), input),
+});
+
 export const boxFillCalc = defineCalc({
   id: "nec.box_fill",
   version: "1.1.0",
@@ -246,12 +266,13 @@ export const boxFillCalc = defineCalc({
     equipment_grounds: [{ size: "12", count: 2 }],
     terminal_blocks: [],
   },
+  references: BOX_FILL_REFERENCES,
   run: (input, ctx) => boxFillOutput(nec(ctx), input),
 });
 
 export const motorCircuitCalc = defineCalc({
   id: "nec.motor_circuit",
-  version: "1.0.0",
+  version: "1.0.1",
   domain: "electrical",
   title: "Size a motor branch circuit (NEC Article 430)",
   summary:
@@ -305,7 +326,7 @@ export const faultCurrentCalc = defineCalc({
   run: (input) => faultCurrent(input),
 });
 
-export const ELECTRICAL_CALCS = [sizeCircuitCalc, demandLoadCalc, conductorAmpacityCalc, voltageDropCalc, egcCalc, conduitFillCalc, boxFillCalc, motorCircuitCalc, serviceSizeCalc, ...PHOTOMETRIC_CALCS] as const;
+export const ELECTRICAL_CALCS = [sizeCircuitCalc, demandLoadCalc, conductorAmpacityCalc, voltageDropCalc, egcCalc, conduitFillCalc, wirewayFillCalc, boxFillCalc, motorCircuitCalc, serviceSizeCalc, ...PHOTOMETRIC_CALCS] as const;
 
 /** Calcs that run only where the preview flag is on (bim_run_calc reads it). */
 export const PREVIEW_ELECTRICAL_CALCS = [faultCurrentCalc] as const;

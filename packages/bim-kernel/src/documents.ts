@@ -262,7 +262,7 @@ export interface ReferenceDisplay {
   readonly transparencyPct?: number;
   /** Draw beneath the view's own work, greyed: screened linework on paper, faint in 3D. Absent: off. */
   readonly underlay?: boolean;
-  /** Per IFC category ("IFCWALL", "IFCDOOR"…). Absent categories follow the model. */
+  /** Per IFC category ("IFCWALL", "IFCDOOR"…). It covers the classes that name the same thing (`ifc-display-class.ts`); one of those set on its own is an exception. Absent categories follow the model. */
   readonly categories?: Readonly<Record<string, ReferenceCategoryDisplay>>;
   /** Drawings: the pen for what the cut passes through (walls). Absent: wide. */
   readonly cutPen?: LineWeight;
@@ -357,10 +357,10 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * Property groups a `view_template` can control and lock across all bound views.
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
- * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`
+ * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
- * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -378,17 +378,17 @@ export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
 export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
-  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId"],
+  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -414,8 +414,7 @@ export interface ResolvedViewProps {
   readonly lockedGroups: ReadonlySet<ViewTemplateLockKey>;
 }
 
-/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
-export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+const KERNEL_VIEW_KEYS = [
   "viewTemplateId",
   "level",
   "markerLevelId",
@@ -434,7 +433,9 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "discipline",
   "hiddenCategories",
   "hiddenElementIds",
+  "halftoneElementIds",
   "detailSource",
+  "showClearanceOutlines",
   "showClearanceLabels",
   "hideDeviceMarks",
   "gridHeads",
@@ -461,6 +462,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "cutFill",
   "embeddedBeyond",
   "graphicStyleSetId",
+  "graphicsProfile",
   "section",
   "profile",
   "chart",
@@ -484,13 +486,22 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lastReviewedRevision",
   "camera3d",
   "cropBox3d",
+  "walkProfile",
   "walkCourse",
   "walkGame",
   "atmosphere",
   "flythrough",
   "workingFor",
   "locked",
-]);
+] as const satisfies readonly (keyof ViewProps)[];
+
+type MissingViewKey = Exclude<keyof ViewProps, keyof ViewGraphicsHints | (typeof KERNEL_VIEW_KEYS)[number]>;
+/** Fails to compile when `ViewProps` gains a kernel key this list lacks. Add-ons declare theirs on `ViewGraphicsHints`. */
+const exhaustive: MissingViewKey extends never ? true : MissingViewKey = true;
+void exhaustive;
+
+/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
+export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set(KERNEL_VIEW_KEYS);
 
 function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -707,9 +718,13 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenCategories?: readonly ViewCategory[];
   /** Individual element ids hidden in this view only; cleared by removing them from the list. Stored only when peers advertise `views:hidden_elements`. */
   readonly hiddenElementIds?: readonly string[];
+  /** Individual element ids drawn halftone (greyed) in this view only, whatever their category or discipline says; a hidden one stays hidden. Stored only when peers advertise `views:halftone_elements`. */
+  readonly halftoneElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
-  /** Plans: draw text labels inside clearance zones (dashed outlines always draw). Absent: on. */
+  /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
+  readonly showClearanceOutlines?: boolean;
+  /** Show text inside visible part clearance zones. Absent: on. */
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
@@ -786,6 +801,8 @@ export interface ViewProps extends ViewGraphicsHints {
    * Carried by view templates in the `detail_level` group, like `cutPattern`.
    */
   readonly graphicStyleSetId?: string;
+  /** A graphics profile (`<add-on>.<name>`) whose paper line widths a detail view draws with (`drawing/graphics-profile.ts`). Absent: as always. */
+  readonly graphicsProfile?: string;
   readonly section?: SectionCut;
   /** Profile views only: station-elevation plot definition and differential H:V scales. */
   readonly profile?: ProfileViewSpec;
@@ -900,6 +917,8 @@ export function viewportHasTitle(title: ViewportTitle | undefined): boolean {
 /** Peers that store per-view hidden element lists (`ViewProps.hiddenElementIds`). */
 export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
 export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
+/** Peers that store per-view halftone element lists (`ViewProps.halftoneElementIds`). */
+export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {

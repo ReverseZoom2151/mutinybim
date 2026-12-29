@@ -1,7 +1,7 @@
 import { decodeGradingRecord, gradingSurfaceQuery, GRADING_SURFACE_KIND } from "./surfaces";
-import { footprintRise } from "./swept-footprint";
+import { footprintCoverage, type OverhangProbe } from "./swept-footprint";
 import { z } from "zod";
-import { asElementId, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
+import { asElementId, elementKindTable, isLiveElement, kernelKindRow, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { querySurfaceElevations } from "@permitzip/bim-pack/runtime";
 import type { DesignVehicleSpec, SweptPathResult } from "./swept-path";
 
@@ -38,7 +38,7 @@ export const sweptPathTerrainSchema = sweptPathLimitsSchema.extend({
 export type SweptPathTerrainOptions = Readonly<z.infer<typeof sweptPathTerrainSchema>>;
 
 type ConflictKind = "grade_exceeded" | "cross_slope_exceeded" | "high_centred"
-  | "front_overhang_strike" | "rear_overhang_strike" | "off_surface" | "ambiguous_surface";
+  | "front_overhang_strike" | "rear_overhang_strike" | "overhang_clearance_unproven" | "off_surface" | "ambiguous_surface" | "sampled_support_budget";
 
 export interface SweptPathTerrainConflict {
   readonly kind: ConflictKind;
@@ -47,13 +47,16 @@ export interface SweptPathTerrainConflict {
   readonly surfaceId: string;
   /** Negative vertical shortfall. Missing or conflicting ground has no measurable margin. */
   readonly marginMm: number | null;
+  /** World-plan location of a real clipped-face overhang strike, when supplied. */
+  readonly witnessAt?: Vec2;
 }
 
 interface BodyReport {
   /** Signed worst track, positive forward or left respectively. */
   readonly gradePct: number;
   readonly crossSlopePct: number;
-  /** Minimum vertical margins at the solved pose. Null when the limit or end does not apply. */
+  /** Vertical margins at the solved pose. Civil overhangs use a conservative full-width bound for clear results,
+   * or a real strike witness; non-Civil surfaces remain sampled. Null when the limit or end does not apply, or clearance is unproven. */
   readonly breakOverMarginMm: number | null;
   readonly approachMarginMm: number | null;
   readonly departureMarginMm: number | null;
@@ -83,6 +86,7 @@ export interface SweptPathTerrainResult {
 
 type Dimensions = Pick<DesignVehicleSpec, "widthFt" | "trackWidthFt" | "wheelbaseFt" | "frontOverhangFt" | "rearOverhangFt">;
 type Support = (point: Vec2) => number;
+type GroundSample = { readonly status: "supported"; readonly elevationMm: number } | { readonly status: "off_surface" | "ambiguous_surface" | "unsupported_surface" };
 const worst = (a: number, b: number) => Math.abs(a) >= Math.abs(b) ? a : b;
 
 // Rotate the overhang line with the vehicle pitch. Beyond vertical there is no
@@ -100,10 +104,10 @@ function overhangHeight(run: number, pitch: number, degrees: number): number {
  */
 function checkBody(
   dims: Dimensions, rear: Vec2, heading: number, hitch: Support | undefined, last: boolean,
-  limits: SweptPathLimits, sample: (path: Vec2[]) => (number | null)[],
+  limits: SweptPathLimits, sample: (path: Vec2[]) => GroundSample[],
   terrain: ReturnType<typeof gradingSurfaceQuery>,
-  flag: (kind: ConflictKind, marginMm: number) => void,
-): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" {
+  flag: (kind: ConflictKind, marginMm: number | null, witnessAt?: Vec2) => void,
+): { report: BodyReport; support: Support; wheelGapMm: number } | "off_surface" | "ambiguous_surface" | "sampled_support_budget" {
   const length = dims.wheelbaseFt * FT;
   const track = trackWidthMmOf(dims);
   const frontEnd = dims.frontOverhangFt * FT;
@@ -128,7 +132,12 @@ function checkBody(
   const edge = dims.widthFt * FT / 2;
   for (const y of [-edge, edge]) positions.push({ x: -rearEnd, y }, { x: length + frontEnd, y });
   const path = positions.map(({ x, y }) => point(x, y));
-  const z = sample(path);
+  const samples = sample(path);
+  if (samples.some(p => p.status === "ambiguous_surface")) return "ambiguous_surface";
+  const coverageProblem = samples.some(p => p.status === "unsupported_surface") ? "sampled_support_budget" : "off_surface";
+  // Exhausted exact-support budgets are uncovered slots, not heights or
+  // clear verdicts. Preserve measurable axle conflicts if another probe is missing.
+  const z = samples.map(p => p.status === "supported" ? p.elevationMm : null);
   // Each probe keeps its own slot, even if the terrain ends between two wheels.
   const axle = (x: number, support?: Support) => {
     const i = offsets.indexOf(x) * 3;
@@ -140,7 +149,7 @@ function checkBody(
     return { mid: (left + right) / 2, slope: (left - right) / track };
   };
   const r = axle(0), f = axle(length, hitch);
-  if (!r || !f) return "off_surface";
+  if (!r || !f) return coverageProblem;
   const support = (p: Vec2) => {
     const dx = p.x - rear.x, dy = p.y - rear.y;
     const t = (dx * c + dy * s) / length;
@@ -164,18 +173,49 @@ function checkBody(
       departure = Math.min(departure, start + overhangHeight(-x, -pitch, limits.departureAngleDeg) - ground);
     }
   }
-  const peak = terrain ? footprintRise(terrain, rear, heading, length, edge, rearEnd, frontEnd, support) : 0;
+  const pitchAt = (y: number) => (f.mid + y * f.slope - r.mid - y * r.slope) / length;
+  const frontPitch = Math.min(pitchAt(-edge), pitchAt(edge));
+  const rearPitch = Math.min(-pitchAt(-edge), -pitchAt(edge));
+  // The angle line increases monotonically with pitch up to vertical.
+  // Its least pitch across the width defines an affine lower envelope.
+  // On equal-cross-slope supports it is exact. Otherwise, a negative
+  // lower envelope alone is not a strike and must not produce a PASS.
+  const overhang = (nose: boolean, degrees: number, minPitch: number): OverhangProbe => {
+    const base = (y: number) => nose ? f.mid + y * f.slope : r.mid + y * r.slope;
+    const run = (x: number) => nose ? x - length : -x;
+    const allowed = (x: number, y: number, pitch: number) => {
+      if (Math.atan(pitch) + degrees * Math.PI / 180 >= Math.PI / 2) return Infinity;
+      return base(y) + overhangHeight(Math.max(0, run(x)), pitch, degrees);
+    };
+    return { actual: (x, y) => allowed(x, y, nose ? pitchAt(y) : -pitchAt(y)),
+      lower: (x, y) => allowed(x, y, minPitch) };
+  };
+  const peak = terrain ? footprintCoverage(terrain, rear, heading, length, edge, rearEnd, frontEnd, support, {
+    ...(!hitch && limits.approachAngleDeg !== undefined ? { front: overhang(true, limits.approachAngleDeg, frontPitch) } : {}),
+    ...(last && limits.departureAngleDeg !== undefined ? { rear: overhang(false, limits.departureAngleDeg, rearPitch) } : {}),
+  }) : { rise: 0, front: { lower: Infinity, actual: Infinity, at: null }, rear: { lower: Infinity, actual: Infinity, at: null } };
   // Ambiguous ground prevents a reliable support check. A gap away from the
   // wheels leaves coverage incomplete but preserves known axle measurements.
   if (peak === "ambiguous_surface") return peak;
   if (limits.maxGradePct !== undefined) flag("grade_exceeded", (limits.maxGradePct / 100 - Math.abs(grade)) * length);
   if (limits.maxCrossSlopePct !== undefined) flag("cross_slope_exceeded", (limits.maxCrossSlopePct / 100 - Math.abs(cross)) * track);
-  if (missingProbe || peak === null) return "off_surface";
-  rise = Math.max(rise, peak);
+  if (missingProbe || peak === null) return coverageProblem;
+  rise = Math.max(rise, peak.rise);
   const clearance = limits.groundClearanceMm === undefined ? null : limits.groundClearanceMm - rise;
   if (clearance !== null) flag("high_centred", clearance);
-  flag("front_overhang_strike", approach);
-  flag("rear_overhang_strike", departure);
+  const frontAt = peak.front.actual <= approach ? peak.front.at : null;
+  const rearAt = peak.rear.actual <= departure ? peak.rear.at : null;
+  approach = Math.min(approach, peak.front.actual);
+  departure = Math.min(departure, peak.rear.actual);
+  flag("front_overhang_strike", approach, frontAt ?? undefined);
+  flag("rear_overhang_strike", departure, rearAt ?? undefined);
+  // An inconclusive angle does not invalidate the measured wheel supports.
+  // Keep them available to the trailer and suppress only the unproven margin.
+  const frontUnproven = approach >= -1e-6 && peak.front.lower < -1e-6;
+  const rearUnproven = departure >= -1e-6 && peak.rear.lower < -1e-6;
+  if (frontUnproven || rearUnproven) flag("overhang_clearance_unproven", null);
+  if (approach >= -1e-6) approach = Math.min(approach, peak.front.lower);
+  if (departure >= -1e-6) departure = Math.min(departure, peak.rear.lower);
   return {
     support,
     // Coplanar corners have equal left-right rises at both axles. The
@@ -183,8 +223,8 @@ function checkBody(
     wheelGapMm: hitch ? 0 : Math.abs((f.slope - r.slope) * track),
     report: {
       gradePct: grade * 100, crossSlopePct: cross * 100, breakOverMarginMm: clearance,
-      approachMarginMm: Number.isFinite(approach) ? approach : null,
-      departureMarginMm: Number.isFinite(departure) ? departure : null,
+      approachMarginMm: !frontUnproven && Number.isFinite(approach) ? approach : null,
+      departureMarginMm: !rearUnproven && Number.isFinite(departure) ? departure : null,
     },
   };
 }
@@ -213,16 +253,23 @@ export function evaluateSweptPathTerrain(
   // before walking the stations. Neither can provide a usable wheel height.
   const rejected = !terrain && selected && String(selected.kind) === GRADING_SURFACE_KIND ? decodeGradingRecord(selected) : null;
   const ambiguous = rejected && !rejected.ok && rejected.overlappingFaces;
-  // The kernel batch preserves uncovered slots and visits only the selected surface.
-  const sample = (path: Vec2[]) => querySurfaceElevations(elements, path, {
-    elementId, includeSlope: false,
-  }).map(p => p?.elevationMm ?? null);
+  // The same live-record and registered surface face gate as the kernel
+  // sampler, without consulting its tolerant Civil height to decide support.
+  // Other registered surface kinds retain their existing batch sampler.
+  const civil = !!selected && String(selected.kind) === GRADING_SURFACE_KIND;
+  const registered = isLiveElement(selected) && !!(elementKindTable().row(selected.kind)?.surfaceQuery ?? kernelKindRow(selected.kind)?.surfaceQuery);
+  const sample = (path: Vec2[]): GroundSample[] => civil
+    ? path.map(p => registered && terrain ? terrain.sampledSupportAt(p.x, p.y) : { status: "off_surface" })
+    : querySurfaceElevations(elements, path, { elementId, includeSlope: false }).map(p =>
+      p ? { status: "supported", elevationMm: p.elevationMm } : { status: "off_surface" });
 
   let peakWheelMismatch: SweptPathTerrainResult["peakWheelMismatch"] = null;
   const stations = result.poses.map((pose): Station => {
     const { stationMm, trailerCorners } = pose;
-    const flag = (body: SweptPathTerrainConflict["body"]) => (kind: ConflictKind, marginMm: number) => {
-      if (marginMm < -1e-6) conflicts.push({ stationMm, body, surfaceId, kind, marginMm });
+    let unproven = false;
+    const flag = (body: SweptPathTerrainConflict["body"]) => (kind: ConflictKind, marginMm: number | null, witnessAt?: Vec2) => {
+      if (marginMm === null) unproven = true;
+      if (marginMm === null || marginMm < -1e-6) conflicts.push({ stationMm, body, surfaceId, kind, marginMm, ...(witnessAt ? { witnessAt } : {}) });
     };
     const tractorCheck = ambiguous ? "ambiguous_surface" : checkBody(vehicle, pose.rearAxle, pose.headingRad, undefined, !vehicle.trailer, limits, sample, terrain, flag("tractor"));
     const tractor = typeof tractorCheck === "string" ? null : tractorCheck;
@@ -248,7 +295,7 @@ export function evaluateSweptPathTerrain(
     if (!covered) conflicts.push({
       stationMm, body: tractor ? "trailer" : "tractor", surfaceId, kind: unavailable, marginMm: null,
     });
-    return { stationMm, evaluated: covered && configured, tractor: tractor?.report ?? null, ...(vehicle.trailer ? { trailer } : {}) };
+    return { stationMm, evaluated: covered && configured && !unproven, tractor: tractor?.report ?? null, ...(vehicle.trailer ? { trailer } : {}) };
   });
   const incomplete = !stations.length || stations.some(p => !p.evaluated);
   const status = conflicts.some(c => c.marginMm !== null) ? "CONFLICT" : incomplete ? "NOT_EVALUATED" : "PASS";

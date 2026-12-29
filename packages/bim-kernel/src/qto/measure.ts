@@ -15,7 +15,9 @@ import { activeClassRegistry } from "../registry";
 import { segmentAxisLengthMm } from "../routing/geometry";
 import { spaceAreaM2 } from "../spaces/space-geometry";
 import type { BimElement, Wall } from "../types";
-import { hostVoidsOf, netWallFaceM2 } from "../hosting/voids";
+import { withElementReads } from "../elements/reads";
+import { hostVoidsOf, netWallFaceM2, wallVolumeM3 } from "../hosting/voids";
+import { wallCutsOf } from "../hosting/wall-cuts";
 import { BOUNDARY_MEASURES, boundaryQuantities, boundaryQuantityReads } from "./boundary";
 import { hostedIds } from "./hosted";
 import { MEASURE_RULE_POINT, type MeasureDef, type MeasureRuleDef } from "./types";
@@ -100,7 +102,8 @@ const WALL_RULE: MeasureRuleDef = {
     COUNT,
     MASS_UNIT,
   ],
-  reads: (el, elements) => [...hostedIds(elements, el.id)],
+  // Whether a recess is cut depends on the wall's material and type: a glazed wall has none.
+  reads: (el, elements) => [...hostedIds(elements, el.id), ...(el.kind === "wall" && el.cuts ? withElementReads(elements, (read) => wallCutsOf(read, el)).reads.ids : [])],
   measure(el, elements) {
     if (el.kind !== "wall") return {};
     const path = el.placement?.kind === "path" ? elementPlacementOf(elements, el)?.placement : undefined;
@@ -108,11 +111,11 @@ const WALL_RULE: MeasureRuleDef = {
     const out: Record<string, number> = { "qto.length": length, "qto.count": 1 };
     const gross = wallFaceAreaM2(el, length);
     if (gross !== null) {
-      const net = netWallFaceM2(el, hostVoidsOf(elements, el.id), gross, length * MM_PER_M);
+      const voids = hostVoidsOf(elements, el.id);
       out["qto.area_gross"] = gross;
-      out["qto.area_net"] = net;
-      const t = num(el.thickness);
-      if (t !== null && t > 0) out["qto.volume"] = (net * t) / MM_PER_M;
+      out["qto.area_net"] = netWallFaceM2(el, voids, gross, length * MM_PER_M);
+      const volume = wallVolumeM3(elements, el, voids, gross, length * MM_PER_M);
+      if (volume !== null) out["qto.volume"] = volume;
     }
     withUnitMass(out, elements, el, 1);
     return out;
@@ -424,6 +427,8 @@ export interface ElementMeasure {
   readonly sizeGroup: string | null;
   /** Records the measure read beyond the element (its type, hosted openings). */
   readonly reads: readonly string[];
+  /** The rule threw, so `values` is empty because nobody knows them, not because there is nothing to measure. */
+  readonly failed?: true;
 }
 
 interface Cached {
@@ -492,13 +497,15 @@ export function measureElement(elements: Elements, el: BimElement, set: PackSet 
   if (rule) {
     let values: Record<string, number> = {};
     let sizeGroup: string | null = null;
+    let failed = true;
     try {
       values = finiteValues(rule.measure(el, elements), rule, el);
+      failed = false;
       sizeGroup = rule.sizeGroup?.(el, elements) ?? null;
     } catch (err) {
       console.error("[qto] a measure rule threw; the element reads as unmeasured", { ruleId: rule.id, elementId: el.id, err });
     }
-    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads) };
+    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads), ...(failed ? { failed } : {}) };
   }
   cache.set(el, { set, measure, readRecords: reads.map((id) => [id, elements[id]] as const) });
   return measure;
