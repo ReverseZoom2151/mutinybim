@@ -1484,6 +1484,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(counts.byLevel.map(([level]) => level)).toEqual(["Level 1"]);
   }, 120_000);
 
+  it("raceway-cost agrees with E-104 after the electrical code is recorded", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["raceway-cost"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.[0]?.value).toMatchObject({ winner: "split", edition: "2023" });
+    expect(result.report?.[1]?.value).toMatchObject([
+      { id: "bundled", total: null },
+      { id: "upsized", total: { minor: 4390, currency: "USD" } },
+      { id: "split", total: { minor: 3764, currency: "USD" } },
+    ]);
+    expect(JSON.stringify(result.model.elements["note-hp1-contact"])).toContain("split wins");
+  }, 120_000);
+
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["service-runs"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -4528,8 +4542,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(out.findings?.length).toBeGreaterThan(0);
     const notes = out.findings?.filter(f => f.severity === "info");
     expect(notes).toEqual([expect.objectContaining({ message: expect.stringContaining("beside its landing"), elements: expect.arrayContaining([door?.id]) })]);
+    const rolling = ofKind(r.model, "opening").find((o) => field<string>(o, "mark") === "DC-2");
+    const panel = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "DC-P1");
+    expect(rolling).toBeDefined();
+    expect(panel).toBeDefined();
+    const warnings = out.findings?.filter(f => f.severity === "warning");
+    expect(warnings).toEqual([{
+      severity: "warning",
+      elements: [rolling?.id, panel?.id],
+      message: expect.stringMatching(/Door DC-2.*rolling door approach.*coordination check/),
+    }]);
     for (const f of out.findings ?? []) {
-      if (f === notes?.[0]) continue;
+      if (f === notes?.[0] || f === warnings?.[0]) continue;
       expect(f).toMatchObject({ severity: "error" });
       expect(f.elements).toContain(door?.id);
       expect(f.message).toMatch(/Door DC-1 \(exterior\).*landing.*assumed 2021 IBC 1010\.1\.5\/VCC 44 in\.; set code_basis/);
