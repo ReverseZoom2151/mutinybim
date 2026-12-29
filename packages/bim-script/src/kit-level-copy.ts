@@ -233,6 +233,7 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
     return plan.copies.map((c, i) => {
       const dzMm = heights[i] ?? 0;
       let stretched: readonly string[] = [];
+      let mountedParts = c.mountedParts;
       if (dzMm !== 0) {
         const at = `building.copyToLevels levels[${i}].dzMm`;
         const copied = new Set(Object.values(c.ids));
@@ -253,9 +254,15 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
         if (stationary) throw new ScriptRunError(`${at} cannot stretch ${stationary}. Include the run it meets or omit dzMm.`);
         stretched = set.stretchIds;
         trial = result.model;
+        // The copy plan predates the height edit. Report the actual offsets from the previewed model.
+        mountedParts = c.mountedParts.map((row) => {
+          const part = trial.elements[row.copyId];
+          if (part?.kind !== "part") throw new ScriptRunError(`${at} could not read the mounted copy ${row.copyId}.`);
+          return { ...row, offsetMm: part.offsetMm };
+        });
         moves.push(move.data);
       }
-      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings, mountedParts: c.mountedParts, wallEnds: c.wallEnds };
+      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings, mountedParts, wallEnds: c.wallEnds };
     });
   });
   ctx.edit(command);

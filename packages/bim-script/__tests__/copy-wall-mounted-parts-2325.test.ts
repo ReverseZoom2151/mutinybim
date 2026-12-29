@@ -34,7 +34,7 @@ async function run(m: ModelState, body: (ctx: ScriptContext) => void): Promise<M
 const empty: ModelState = { modelId: "copy-wall-mounted", revision: 0 as Revision, settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
 
 describe("building.copyToLevels with wall-mounted parts (#2325)", () => {
-  it("mounts the chosen parts on the wall's copy, as the result says", async () => {
+  it.each([0, 250, -100])("reports mounted parts at the applied height (change of %d mm)", async (dzMm) => {
     let wallId = "";
     const setup = await run(empty, (ctx) => {
       const l1 = building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
@@ -46,7 +46,7 @@ describe("building.copyToLevels with wall-mounted parts (#2325)", () => {
     });
     let result: CopyToLevelsResult | undefined;
     const next = await run(setup, (ctx) => {
-      result = building.copyToLevels(ctx, { ids: [wallId, "rec-1k-1", "rec-1k-2"], levels: ["Level 2"], fromToken: "1k", marks: "renumber" });
+      result = building.copyToLevels(ctx, { ids: [wallId, "rec-1k-1", "rec-1k-2"], levels: [dzMm === 0 ? "Level 2" : { level: "Level 2", dzMm: units.mm(dzMm) }], fromToken: "1k", marks: "renumber" });
     });
     const up = result?.copies[0];
     const wallCopy = up?.ids[wallId];
@@ -58,6 +58,7 @@ describe("building.copyToLevels with wall-mounted parts (#2325)", () => {
     for (const p of up?.mountedParts ?? []) {
       const copy = next.elements[p.copyId] as PartInstance;
       const src = setup.elements[p.sourceId] as PartInstance;
+      expect(p.offsetMm).toBeCloseTo(src.offsetMm + dzMm);
       expect(copy.host).toEqual({ ...src.host, elementId: p.hostId });
       expect(copy.host?.kind === "wall_face" && copy.host.stationMm).toBe(p.stationMm);
       expect([copy.levelId, copy.offsetMm, copy.position, copy.rotationDeg]).toEqual(["L2", p.offsetMm, src.position, src.rotationDeg]);
