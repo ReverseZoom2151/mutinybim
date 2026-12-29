@@ -122,3 +122,28 @@ it("does not duplicate a hatched list onto a peer that cannot preserve it", () =
   expect(() => run(m, copy, (f) => f !== VIEW_HATCHED_ELEMENTS_FEATURE)).toThrow(/Hatching individual/);
   expect(run(m, copy, () => true).elements.copy).toMatchObject({ props: { hatchedElementIds: ["box-a"] } });
 });
+
+it("hatches a see-through element in a shaded view as in hidden line", () => {
+  // Box A made of glass: in a style that fills, glass hides nothing behind it, but its own faces still show.
+  const glassType: PartTypeDefinition = {
+    ...boxType,
+    typeName: "1 m glass",
+    materials: [{ id: "part.glass", name: "Glass", color: "#88aacc", opacity: 0.4 }],
+    geometry: [{ kind: "box", center: [0, 0, 500], size: [1000, 1000, 1000], material: "part.glass" }],
+  };
+  const all = () => true;
+  let model: ModelState = { modelId: "hatched-glass", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  model = run(model, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+  model = run(model, { type: "place_part", partId: "box-a", typeId: "pt-glass", partType: glassType, position: { x: 0, y: 0 }, levelId: "lvl-1", mark: "A" }, all);
+  model = run(model, {
+    type: "create_3d_view", viewId: "v3", name: "Glass box",
+    cropBox: { center: { x: 0, y: 0, z: 500 }, halfSize: { x: 2000, y: 2000, z: 1000 }, rotationDeg: 0 },
+    lookFrom: "south_west", projection: "orthographic", showCropBox: false,
+  });
+  model = setView(model, { hatchedElementIds: ["box-a"] });
+  const line = hatchOf(model, "box-a").count;
+  expect(line).toBeGreaterThan(10);
+  for (const visualStyle of ["shaded", "shaded_edges", "realistic"]) {
+    expect(hatchOf(setView(model, { visualStyle }), "box-a").count).toBeGreaterThan(10);
+  }
+});

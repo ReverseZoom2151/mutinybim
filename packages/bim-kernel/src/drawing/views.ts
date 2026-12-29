@@ -3432,7 +3432,8 @@ function drawProjected(p: Painter, projected: readonly ProjectedSolid[], tones: 
   }
 
   drawing(p);
-  if (display.hatched && hidesEdges(style) && !p.noHiddenLines) drawFaceHatch(p, hidingFaces, display.hatched, index, toneOf, projector);
+  // Every face in sight is hatched, glass too (it hides nothing, but it shows); only the hiding ones cover the strokes.
+  if (display.hatched && hidesEdges(style) && !p.noHiddenLines) drawFaceHatch(p, faces, display.hatched, index, toneOf, projector);
   if (contextIndex && drawsEdges(style) && !p.noHiddenLines) {
     const ci = contextIndex;
     p.dash = undefined;
