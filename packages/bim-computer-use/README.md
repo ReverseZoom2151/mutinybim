@@ -77,6 +77,18 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Adverse-case fixture (#3513)
+
+`src/fixture` holds a plain offline test page for driver tests, one scenario
+per load: a stale target, two controls with one name, a covered target, a
+target behind a modal, a hidden tab, a disabled button, an approval button in a
+covered stack, and secret fields with fake values. Each scenario has a fixed
+expected answer for an action on its target. The page reports what reached each
+control to a loopback server: raw pointer events, real clicks, input and submit.
+A test reads those counters from the server, never from the driver. The server
+has no route that returns them. `fixture-live.test.ts` loads every scenario in a
+fresh-profile local browser. It is skipped like the other live suite.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
