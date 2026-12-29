@@ -163,6 +163,32 @@ describe("asset basis floors and covers", () => {
     expect(again.report?.[0]?.value).toMatch(/already|grid line/);
   });
 
+  it("joins the four native hip planes at both ridge ends above a raised level", async () => {
+    const grade = (axis: "x" | "y", toward: "positive" | "negative") => ({ axis, toward, rise: axis === "x" ? 0.125 : 0.1 });
+    const initial = base();
+    const out = await place(initial, basis([{
+      id: "hip", label: "Hip roof", surface: "multi_plane_cover", underside: 4, thickness: 0.2, reference: specified,
+      outline: corners(["x0", "y0"], ["x3", "y0"], ["x3", "y2"], ["x0", "y2"]),
+      planes: [
+        { id: "south", outline: corners(["x0", "y0"], ["x3", "y0"], ["x2", "y1"], ["x1", "y1"]), grade: grade("y", "positive") },
+        { id: "east", outline: corners(["x3", "y0"], ["x3", "y2"], ["x2", "y1"]), grade: grade("x", "negative") },
+        { id: "north", outline: corners(["x3", "y2"], ["x0", "y2"], ["x1", "y1"], ["x2", "y1"]), grade: grade("y", "negative") },
+        { id: "west", outline: corners(["x0", "y2"], ["x0", "y0"], ["x1", "y1"]), grade: grade("x", "positive") },
+      ],
+    }]));
+    if (out.kind !== "edits") throw new Error("expected a hip preview");
+    const final = out.batches.reduce(apply, initial);
+    for (const [x, end] of [[4000, "west"], [8000, "east"]] as const) {
+      for (const id of ["south", "north", end]) {
+        const roof = asRoof(final.elements[`cover-case-envelope-hip-plane-${id}`]!);
+        if (!roof) throw new Error(`missing native ${id} roof`);
+        const plane = roofPlane(roof)!;
+        const underside = LEVEL_Z + roof.baseOffsetMm + (x - plane.low.x) * plane.rise.x + (5000 - plane.low.y) * plane.rise.y;
+        expect(underside).toBeCloseTo(4500, 6);
+      }
+    }
+  });
+
   it("lists the envelope cut on the section the preview returns", () => {
     const cut = generateAssetBasis(basis([floor, shed])).sections[0]!.envelopeCuts!;
     expect(cut.map((row) => [row.envelopeId, row.from.height?.topMm, row.to.alongMm])).toEqual([

@@ -8,6 +8,7 @@ import { partDefinition } from "../parts";
 import { elementsOfKind } from "../store";
 import { elementLevel } from "../surfaces/faces";
 import type { ModelState } from "../types";
+import { planeCover } from "./asset-envelope";
 import { compareGeneratedAssetBases, type GeneratedAssetBasis } from "./asset-basis";
 
 type EditStep = EditBatchCommand["commands"][number];
@@ -111,7 +112,7 @@ function envelopeCommands(envelope: Envelope, levelId: string, levelElevationMm:
   if (body.kind === "planes") {
     // One native flat or shed roof per declared plane. Their shared edges meet at a ridge, hip or valley.
     return body.planes.map((plane): CreateElement => {
-      const { kind, values } = coverSpec({ kind: "cover", undersideMm: body.undersideMm, thicknessMm: body.thicknessMm, grade: plane.grade }, levelElevationMm);
+      const { kind, values } = coverSpec(planeCover(body, plane), levelElevationMm);
       return { type: "create_element", elementId: assetPlaneElementId(envelope.id, plane.id), levelId, kind,
         label: `${envelope.label} ${plane.id}`, placement: area(plane.outlineMm), size, values };
     });

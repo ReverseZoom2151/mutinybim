@@ -262,6 +262,16 @@ describe("floors and covers from grid-station outlines", () => {
       ]);
     });
 
+    it("includes both plane heights in the bounds when a ridge is within the join tolerance", () => {
+      // The north side rises 0.4 mm higher at the shared ridge, within the 0.5 mm tolerance.
+      const south = gable.planes[0]!, north = { ...gable.planes[1]!, grade: down("y", 0.10008) };
+      for (const planes of [[south, north], [north, south]]) {
+        const result = generateAssetBasis(withEnvelopes([{ ...gable, planes }]));
+        expect(result.bounds.max.z).toBeCloseTo(4700.4);
+        expect(result.sections[0]?.envelopeCuts?.find((cut) => cut.planeId === "north")?.from.height?.topMm).toBeCloseTo(4700.4);
+      }
+    });
+
     it("places a four-plane hip whose hips and ridge meet at one height", () => {
       const r = generateAssetBasis(withEnvelopes([hip]));
       const body = r.envelopes![0]!.body;

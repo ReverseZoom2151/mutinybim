@@ -155,6 +155,11 @@ export function generateAssetEnvelope(assetKey: string, input: AssetEnvelopeInpu
   return { ...common, referenceOnly: null, body: dimensions };
 }
 
+/** The same placed plane for its native body, section cuts and extrema. */
+export function planeCover(body: Extract<AssetEnvelopeBody, { kind: "planes" }>, plane: AssetEnvelopePlane) {
+  return { kind: "cover" as const, undersideMm: body.undersideMm, thicknessMm: body.thicknessMm, grade: plane.grade };
+}
+
 /** The underside and top of an envelope body above one plan point, from model zero. */
 export function assetEnvelopeHeight(body: AssetEnvelopeBody, p: Vec2): { readonly bottomMm: number; readonly topMm: number } {
   if (body.kind === "floor") return { bottomMm: rounded(body.topMm - body.thicknessMm), topMm: body.topMm };
@@ -203,8 +208,7 @@ export function assetEnvelopeSection(envelope: GeneratedAssetEnvelope, axis: Axi
   const base = { envelopeId: envelope.id, referenceOnly: envelope.referenceOnly?.reason ?? null };
   if (body?.kind === "planes") {
     return body.planes.flatMap((plane) => ringRuns(plane.outlineMm, axis, stationMm).map(([a, b]) => {
-      const height = (at: number) => ({ alongMm: at, height: assetEnvelopeHeight({ kind: "cover", undersideMm: body.undersideMm,
-        thicknessMm: body.thicknessMm, grade: plane.grade }, point(at)) });
+      const height = (at: number) => ({ alongMm: at, height: assetEnvelopeHeight(planeCover(body, plane), point(at)) });
       return { ...base, planeId: plane.id, from: height(a), to: height(b) };
     })).sort((r, q) => r.from.alongMm - q.from.alongMm);
   }
