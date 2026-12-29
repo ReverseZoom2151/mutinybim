@@ -12,6 +12,10 @@ export {
   isLoopbackHostname, LAUNCH_FLAGS, launchArgs, normalizeAllowedHost, onCertificateError, onDownload, onNewTarget, RUNNER_METHODS,
 } from "./guards";
 export { ACTIONS, checkAction, createPolicy, DEFAULT_LIMITS, READ_ONLY_ACTIONS, type ActionName, type Mode, type Policy, type PolicyLimits } from "./policy";
+export {
+  ACTION_EFFECTS, checkEffects, chooseMethod, createEffectSetting, dispatchOnce, EFFECT_DECLARATIONS, EFFECT_VERBS, INPUT_METHODS,
+  type ActionEffect, type DispatchOutcome, type EffectDecision, type EffectRefusal, type EffectSetting, type EffectVerb, type InputMethod, type InputSetting,
+} from "./effects";
 export { CaptureRegistry, type CaptureFrame, type CaptureId } from "./capture";
 export { redactTraceRecord, redactUrl, scrubSecrets } from "./redact";
 export { createPrivateFolder, sddlIsPrivate } from "./private-folder";
