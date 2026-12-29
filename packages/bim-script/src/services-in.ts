@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  areaConvexPieces, ceilingHeightAtPoint, ceilingPlanPieces, ceilingThicknessMm, clipPolygonToConvex, connectionPartName, elementsOfKind, hostVoidsOf, isConvexRing, isLiveElement,
-  planHostHoles, pointInPolygon, readableSlab, signedPolygonArea, serviceLinkName, sizeLabel, sizeHeight, sizeWidth, runOuterSize, slabTopElevationMm, systemKindLabel, unitSystemOf,
+  areaConvexPieces, ceilingHeightAtPoint, ceilingPlanPieces, ceilingThicknessMm, clipConvexHalfPlane, clipPolygonToConvex, connectionPartName, elementsOfKind, hostVoidsOf, isConvexRing, isLiveElement,
+  planHostHoles, pointInPolygon, readableSlab, signedPolygonArea, serviceLinkName, sizeLabel, sizeHeight, sizeWidth, runOuterSize, slabTopElevationMm, systemKindLabel, uncoveredPolygonPieces, unitSystemOf,
   type BimElement, type Ceiling, type ModelState, type ServiceLink, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
-import { aabbOfPoints, aabbOverlap, growAabb, visitConvexEdges, boxConvex, distance, elementShape, elementName, loftConvex, wallHeightsAt, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
+import { aabbOfPoints, aabbOverlap, growAabb, visitClippedEdges, boxConvex, distance, elementShape, elementName, loftConvex, wallHeightsAt, type Aabb, type Convex, type P3 } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
@@ -195,22 +195,10 @@ interface Zone {
   readonly ceilingId: string | null;
   readonly face: ServicesInResult["zone"]["face"];
   /** The zone as convex pieces: one for a wall or a box, one per convex piece of a floor's or a ceiling's plan. */
-  readonly pieces: readonly ZonePiece[];
+  readonly pieces: readonly Convex[];
   readonly box: Aabb;
   /** Distance behind the face, for a point (not for a box zone). */
   readonly depth: ((p: P3) => number) | null;
-}
-
-interface ZonePiece {
-  readonly convex: Convex;
-  /** The piece in its host's own terms, for clipping a body to it. Null for a box zone. */
-  readonly frame: ZoneFrame | null;
-}
-
-interface ZoneFrame {
-  coords(p: P3): readonly [number, number, number];
-  readonly lo: readonly [number, number, number];
-  readonly hi: readonly [number, number, number];
 }
 
 function saved(elements: Elements, id: unknown): BimElement | undefined {
@@ -268,14 +256,7 @@ function wallZone(elements: Elements, levels: (name: string) => number | null, w
   const across = (p: P3) => (p.x - wall.start.x) * left.x + (p.y - wall.start.y) * left.y;
   return {
     kind: openingId ? "opening" : "wall", wallId: wall.id, openingId, floorId: null, ceilingId: null, face,
-    pieces: [{
-      convex: loftConvex(r0, r1),
-      frame: {
-        coords: (p) => [(p.x - wall.start.x) * u.x + (p.y - wall.start.y) * u.y, across(p), p.z],
-        lo: [a0, c0, z0],
-        hi: [a1, c1, z1],
-      },
-    }],
+    pieces: [loftConvex(r0, r1)],
     box: aabbOfPoints([...r0, ...r1]),
     depth: (p) => Math.max(0, side * (faceAt - across(p))),
   };
@@ -302,24 +283,25 @@ function clippedPieces(pieces: readonly (readonly Vec2[])[], region: Vec2[] | nu
   return out;
 }
 
-/**
- * A plate-like zone (a floor slab, an opening through one, a ceiling and the space over it): each convex plan
- * piece carried from `lower` to `upper`, both planes that may slope. The frame is the piece's own box in model
- * terms, so a body is clipped to the box round the piece when its depth is taken.
- */
-function plateZone(head: Pick<Zone, "kind" | "wallId" | "openingId" | "floorId" | "ceilingId" | "face" | "depth">, rings: readonly (readonly Vec2[])[],
-  lower: (p: Vec2) => number, upper: (p: Vec2) => number): Zone {
-  if (rings.length === 0) fail("the zone has no plan area: the region misses it, or it is all openings.");
-  const pieces: ZonePiece[] = [];
+interface Plate {
+  readonly ring: readonly Vec2[];
+  readonly upper: (p: Vec2) => number;
+}
+
+/** Each convex plan piece has its own upper bound. Both faces may slope. */
+function plateZone(head: Pick<Zone, "kind" | "wallId" | "openingId" | "floorId" | "ceilingId" | "face" | "depth">,
+  plates: readonly Plate[], lower: (p: Vec2) => number): Zone {
+  if (plates.length === 0) fail("the zone has no plan area: the region misses it, or it is all openings.");
+  const pieces: Convex[] = [];
   const all: P3[] = [];
-  for (const ring of rings) {
+  for (const { ring, upper } of plates) {
     const ccw = signedPolygonArea(ring) > 0 ? ring : [...ring].reverse();
     const r0 = ccw.map((q) => ({ x: q.x, y: q.y, z: lower(q) }));
     const r1 = ccw.map((q) => ({ x: q.x, y: q.y, z: upper(q) }));
     if (r0.some((p, i) => !((r1[i] as P3).z > p.z))) fail("the zone has no height: its top is not above its bottom.");
-    const box = aabbOfPoints([...r0, ...r1]);
-    pieces.push({ convex: loftConvex(r0, r1), frame: { coords: (p) => [p.x, p.y, p.z], lo: [box.min.x, box.min.y, box.min.z], hi: [box.max.x, box.max.y, box.max.z] } });
-    all.push(...r0, ...r1);
+    const piece = loftConvex(r0, r1, { preserveDirections: true });
+    pieces.push(piece);
+    for (const p of piece.points) all.push(p);
   }
   return { ...head, pieces, box: aabbOfPoints(all) };
 }
@@ -344,42 +326,57 @@ function floorZone(model: ModelState, spec: Extract<ServicesInSpec, { floor: str
   if (behind < 0) fail("behind can't be negative.");
   const lower = face === "top" ? (p: Vec2) => bottom(p) - behind : bottom;
   const upper = face === "top" ? top : (p: Vec2) => top(p) + behind;
+  const plates = (rings: Vec2[][]) => rings.map((ring) => ({ ring, upper }));
   if (spec.openingAt !== undefined) {
     if (spec.region !== undefined) fail("give openingAt or region, not both.");
     const at = { x: lengthMm(spec.openingAt?.x, "openingAt.x"), y: lengthMm(spec.openingAt?.y, "openingAt.y") };
     const hits = holes.filter((hole) => hole.length >= 3 && pointInPolygon(at, hole));
     if (hits.length === 0) fail(`no opening in floor ${slab.id} at that point. It has ${holes.length} opening${holes.length === 1 ? "" : "s"}; building.planArea(ctx, id).holes lists their corners.`);
     if (hits.length > 1) fail(`more than one opening in floor ${slab.id} at that point. Give a point inside only one.`);
-    return plateZone(head("floor_opening"), clippedPieces(areaConvexPieces(hits[0] as Vec2[]), null), lower, upper);
+    return plateZone(head("floor_opening"), plates(clippedPieces(areaConvexPieces(hits[0] as Vec2[]), null)), lower);
   }
-  return plateZone(head("floor"), clippedPieces(areaConvexPieces(slab.outline, holes), regionRing(spec.region)), lower, upper);
+  return plateZone(head("floor"), plates(clippedPieces(areaConvexPieces(slab.outline, holes), regionRing(spec.region))), lower);
 }
 
-/**
- * The underside of the lowest floor slab over a ceiling's plan, above `overMm`: where the space over the ceiling ends.
- * A sloped slab gives its highest underside over the ceiling, so none of the space under it is left out. Null when no slab covers it.
- */
-function slabAbove(model: ModelState, rings: readonly (readonly Vec2[])[], overMm: number): number | null {
-  let best: number | null = null;
+/** Partition by actual slab coverage, keeping the nearest overhead underside at each point.
+ * The next storey limits only the remaining uncovered pieces, including holes in slabs. */
+function ceilingPlates(model: ModelState, id: string, rings: Vec2[][], top: (p: Vec2) => number): Plate[] {
+  let parts: { ring: Vec2[]; upper?: Plate["upper"] }[] = rings.map((ring) => ({ ring }));
   for (const stored of elementsOfKind(model.elements, "slab")) {
     if (!isLiveElement(stored)) continue;
     const slab = readableSlab(stored, "drawing");
     if (!slab || slab.outline.length < 3 || !(slab.thickness > 0)) continue;
-    let under = -Infinity;
-    for (const ring of rings) {
-      const ccw = signedPolygonArea(ring) > 0 ? ring : [...ring].reverse();
-      const overlap = clipPolygonToConvex(slab.outline, ccw);
-      if (overlap.length < 3 || Math.abs(signedPolygonArea(overlap)) <= 1) continue;
-      for (const p of overlap) under = Math.max(under, slabTopElevationMm(model, slab, p) - slab.thickness);
-    }
-    if (Number.isFinite(under) && under > overMm && (best === null || under < best)) best = under;
+    const under = (p: Vec2) => slabTopElevationMm(model, slab, p) - slab.thickness;
+    if (!slab.outline.some((p) => under(p) > top(p))) continue;
+    const footprint = areaConvexPieces(slab.outline, planHostHoles(model.elements, slab))
+      .map((ring) => signedPolygonArea(ring) > 0 ? ring : [...ring].reverse());
+    parts = parts.flatMap((part) => {
+      const covered: Vec2[][] = [];
+      for (const piece of footprint) {
+        let ring = clipPolygonToConvex(part.ring, piece);
+        if (!ring.some((p) => under(p) > top(p))) continue;
+        ring = clipConvexHalfPlane(ring, (p) => under(p) - top(p));
+        const previous = part.upper;
+        if (previous) ring = clipConvexHalfPlane(ring, (p) => previous(p) - under(p));
+        if (ring.length >= 3 && Math.abs(signedPolygonArea(ring)) > 1) covered.push(ring);
+      }
+      if (!covered.length) return [part];
+      const rest = uncoveredPolygonPieces(part.ring, covered);
+      if (!rest) fail(`cannot determine which parts of ceiling ${id} are below floor ${slab.id}. Give an explicit above distance.`);
+      return [...covered.map((ring) => ({ ring, upper: under })), ...clippedPieces(rest, null).map((ring) => ({ ...part, ring }))];
+    });
   }
-  return best;
+  return parts.map(({ ring, upper }) => {
+    if (upper) return { ring, upper };
+    const next = nextLevelAbove(model.elements, ring.reduce((z, p) => Math.max(z, top(p)), -Infinity));
+    if (next === null) fail(`there is no floor or level above ceiling ${id}. Say how far above it to look with above.`);
+    return { ring, upper: () => next };
+  });
 }
 
 /** The next storey level above a height, or null. */
 function nextLevelAbove(elements: Elements, overMm: number): number | null {
-  const next = elementsOfKind(elements, "level").filter((l) => l.buildingStory !== false && Number.isFinite(l.elevationMm) && l.elevationMm > overMm)
+  const next = elementsOfKind(elements, "level").filter((l) => isLiveElement(l) && l.buildingStory !== false && Number.isFinite(l.elevationMm) && l.elevationMm > overMm)
     .reduce((m, l) => Math.min(m, l.elevationMm), Infinity);
   return Number.isFinite(next) ? next : null;
 }
@@ -395,21 +392,19 @@ function ceilingZone(model: ModelState, spec: Extract<ServicesInSpec, { ceiling:
   const underside = (p: Vec2) => base + ceilingHeightAtPoint(ceiling, p);
   const rings = clippedPieces(ceilingPlanPieces(ceiling).map((piece) => piece.ring), regionRing(spec.region));
   const thickness = ceilingThicknessMm(ceiling);
-  let upper: (p: Vec2) => number;
+  const top = (p: Vec2) => underside(p) + thickness;
+  let plates: Plate[];
   if (spec.above !== undefined) {
     const above = lengthMm(spec.above, "above");
     if (above < 0) fail("above can't be negative.");
-    upper = (p) => underside(p) + thickness + above;
+    plates = rings.map((ring) => ({ ring, upper: (p: Vec2) => top(p) + above }));
   } else {
-    const highest = Math.max(...rings.flat().map((p) => underside(p) + thickness));
-    const next = slabAbove(model, rings, highest) ?? nextLevelAbove(elements, highest);
-    if (next === null) fail(`there is no floor or level above ceiling ${ceiling.id}. Say how far above it to look with above.`);
-    upper = () => next;
+    plates = ceilingPlates(model, ceiling.id, rings, top);
   }
   return plateZone({
     kind: "ceiling", wallId: null, openingId: null, floorId: null, ceilingId: ceiling.id, face: "bottom",
     depth: (p) => Math.max(0, p.z - underside(p)),
-  }, rings, underside, upper);
+  }, plates, underside);
 }
 
 function zoneOf(model: ModelState, levels: (name: string) => number | null, spec: ServicesInSpec): Zone {
@@ -423,7 +418,7 @@ function zoneOf(model: ModelState, levels: (name: string) => number | null, spec
     const lo = point(spec.box?.min, "min"), hi = point(spec.box?.max, "max");
     if (!(hi.x > lo.x && hi.y > lo.y && hi.z > lo.z)) fail("box.max must be past box.min on x, y and z.");
     const box = { min: lo, max: hi };
-    return { kind: "box", wallId: null, openingId: null, floorId: null, ceilingId: null, face: null, pieces: [{ convex: boxConvex(box), frame: null }], box, depth: null };
+    return { kind: "box", wallId: null, openingId: null, floorId: null, ceilingId: null, face: null, pieces: [boxConvex(box)], box, depth: null };
   }
   const face = spec.face ?? "left";
   if (face !== "left" && face !== "right") fail('face is "left" or "right" of the wall\'s start-to-end line.');
@@ -498,40 +493,13 @@ function isService(elements: Elements, el: BimElement): boolean {
   return el.kind === "part" && partCategory(elements, el) !== "generic";
 }
 
-/**
- * The least depth from the face of the part of a body inside the zone (grown by the margin): each edge of
- * the body clipped to the zone in the wall's terms, depth taken at the clipped ends. A long run that
- * reaches the face elsewhere along the wall doesn't read as shallow inside a small region. Falls back to
- * the body's own corners when no edge crosses the zone (a body wrapping round it).
- */
-function depthInZone(zone: Zone, frame: ZoneFrame | null, piece: Convex, grow: number): number {
-  const depthOf = zone.depth;
-  if (!depthOf) return Infinity;
-  const pts = piece.points;
-  const corners = () => pts.reduce((m, p) => Math.min(m, depthOf(p)), Infinity);
-  if (!frame) return corners();
-  const lo = frame.lo.map((v) => v - grow), hi = frame.hi.map((v) => v + grow);
+/** Include both the service edges clipped to the search volume and the zone edges inside a wider service. */
+function depthInZone(depthOf: (p: P3) => number, zone: Convex, piece: Convex, grow: number): number {
   let best = Infinity;
-  const complete = visitConvexEdges(piece, (i, j) => {
-    const p = pts[i], q = pts[j];
-    if (!p || !q) return;
-    const a = frame.coords(p), b = frame.coords(q);
-    let t0 = 0, t1 = 1;
-    for (const axis of [0, 1, 2] as const) {
-      const l = lo[axis] ?? -Infinity, h = hi[axis] ?? Infinity, pa = a[axis], d = b[axis] - pa;
-      if (Math.abs(d) < 1e-9) {
-        if (pa < l || pa > h) t1 = -1;
-        continue;
-      }
-      const u0 = (l - pa) / d, u1 = (h - pa) / d;
-      t0 = Math.max(t0, Math.min(u0, u1));
-      t1 = Math.min(t1, Math.max(u0, u1));
-    }
-    if (t0 > t1) return;
-    const point = (t: number): P3 => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t });
-    best = Math.min(best, depthOf(point(t0)), depthOf(point(t1)));
-  });
-  return complete && Number.isFinite(best) ? best : corners();
+  const consider = (p: P3) => { best = Math.min(best, depthOf(p)); };
+  visitClippedEdges(piece, zone, grow, consider);
+  visitClippedEdges(zone, piece, 0, consider);
+  return best;
 }
 
 const mmOut = (v: number): Measure => measure("length", Math.round(v * 10) / 10, "mm");
@@ -640,10 +608,10 @@ export function servicesIn(ctx: ScriptContext, spec: ServicesInSpec): ServicesIn
       let depth = Infinity;
       for (const piece of pieces) {
         for (const zp of zone.pieces) {
-          const d = distance(zp.convex, piece);
+          const d = distance(zp, piece);
           if (d > marginMm) continue;
           gap = Math.min(gap, d);
-          if (zone.depth) depth = Math.min(depth, depthInZone(zone, zp.frame, piece, marginMm));
+          if (zone.depth) depth = Math.min(depth, depthInZone(zone.depth, zp, piece, marginMm));
         }
       }
       if (!Number.isFinite(gap)) continue;

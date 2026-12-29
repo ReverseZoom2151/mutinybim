@@ -129,3 +129,58 @@ it("refuses zones it can't read", async () => {
     expect(mm(checks.servicesIn(ctx, { ceiling: open }).zone.max.z)).toBe(3048);
   });
 });
+
+const plan = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+function coveredCeiling(ctx: ScriptContext, hole: boolean) {
+  const l1 = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+  const l2 = building.level(ctx, { name: "Level 2", elevation: units.mm(4000) });
+  const rect = (width: number) => [plan(0, 0), plan(width, 0), plan(width, 3000), plan(0, 3000)];
+  const floor = building.floor(ctx, { level: l2, points: rect(hole ? 4000 : 2000), thickness: units.mm(200) });
+  if (hole) building.floorOpening(ctx, { floor, center: plan(3000, 1500), width: units.mm(1000), depth: units.mm(2000) });
+  const ceiling = building.ceiling(ctx, { level: l1, outline: rect(4000), height: units.mm(2700) });
+  const duct = (x: number) => routes.along(ctx, {
+    level: l1, domain: "duct", size: routes.round(units.mm(100)), height: units.mm(3900), insulation: null,
+    system: { id: "sa", kind: "supply_air", name: "Supply air" }, points: [plan(x, 1000), plan(x, 2000)],
+  }).segment(1);
+  const covered = duct(1000), uncovered = duct(3000);
+  return { ceiling, covered, uncovered };
+}
+
+it("looks through an opening in the floor above the ceiling up to the next level", async () => {
+  await run((ctx) => {
+    const { ceiling, uncovered } = coveredCeiling(ctx, true);
+    const r = checks.servicesIn(ctx, { ceiling, region: { from: plan(2600, 600), to: plan(3400, 2400) } });
+    expect(mm(r.zone.max.z)).toBe(4000);
+    expect(ids(r.items)).toEqual([uncovered]);
+    expect(ids(checks.servicesIn(ctx, { ceiling }).items)).toEqual([uncovered]);
+  });
+});
+
+it("uses the slab underside only over the ceiling it covers", async () => {
+  await run((ctx) => {
+    const { ceiling, uncovered } = coveredCeiling(ctx, false);
+    const r = checks.servicesIn(ctx, { ceiling, region: { from: plan(0, 0), to: plan(1900, 3000) } });
+    expect(mm(r.zone.max.z)).toBe(3800);
+    expect(r.items).toEqual([]);
+    expect(ids(checks.servicesIn(ctx, { ceiling }).items)).toEqual([uncovered]);
+  });
+});
+
+it("measures a sloping conduit only where it is inside the triangular slab", async () => {
+  await run((ctx) => {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: units.mm(4000) });
+    const floor = building.floor(ctx, { level: l2, points: [plan(0, 0), plan(2000, 0), plan(0, 2000)], thickness: units.mm(200) });
+    const conduit = routes.along(ctx, {
+      level: l1, height: units.mm(3860), domain: "conduit", riseStyle: "vertices",
+      size: routes.conduit(inch(0.75), "emt"), system: { id: "offset-power", kind: "power" },
+      points: [{ ...plan(738.756, 1000), height: units.mm(3860) }, { ...plan(1261.244, 1000), height: units.mm(4000) }],
+    }).segment(1);
+    const found = checks.servicesIn(ctx, { floor, margin: units.mm(0) });
+    expect(ids(found.items)).toEqual([conduit]);
+    // The centreline meets x + y = 2000 at 3930 mm. Only the last 12 mm or so is the conduit radius.
+    expect(mm(found.items[0]!.depthFromFace)).toBeGreaterThan(55);
+    expect(mm(found.items[0]!.depthFromFace)).toBeLessThan(62);
+  });
+});

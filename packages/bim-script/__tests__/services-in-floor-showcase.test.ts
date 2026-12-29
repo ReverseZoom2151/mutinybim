@@ -11,7 +11,7 @@ import {
   createShowcaseDemoModel, showcaseInUnits, FLOOR_CEILING_SERVICES_CEILING, FLOOR_CEILING_SERVICES_FLOOR, FLOOR_CEILING_SERVICES_OPENING_AT, FLOOR_CEILING_SERVICES_REGION,
   FLOOR_CEILING_SERVICES_SHEET, RECORDED_FLOOR_CEILING_NOT_CHECKED, RECORDED_FLOOR_CEILING_SERVICES, type FloorCeilingServiceRow,
 } from "@permitzip/bim-first-party/seed";
-import { buildSheetSceneFor, CEILINGS_FEATURE, sceneToSvg } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, CEILINGS_FEATURE, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { checks, defineScript, runScript, sliceModel, units, type ServicesInResult } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { measureIn } from "@permitzip/bim-units";
@@ -74,7 +74,20 @@ it("matches the Showcase G-954 table: the floor, the riser opening and the ceili
   expect(RECORDED_FLOOR_CEILING_NOT_CHECKED).toEqual(notChecked);
   const page = sceneToSvg(buildSheetSceneFor(showcaseInUnits(model, "metric"), FLOOR_CEILING_SERVICES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
   expect(page).toContain("SERVICES IN THE FLOOR AND THE CEILING");
-  for (const words of [">RISER OPENING<", ">CEILING<", "DCW-RISER-S2", "SAN-WC3-F1"]) expect(page).toContain(words);
-  expect(page).toContain("DN25");
+  for (const words of [">CEILING<", "SAN-WC3-F1"]) expect(page).toContain(words);
+  // These cells wrap. Both riser rows must print the complete opening name and copper size.
+  const labels = Array.from(page.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g), (match) => match[1]).join(" ");
+  for (const id of ["DCW-RISER-S2", "DCW-RISER-S3"]) {
+    expect(labels).toContain(`RISER OPENING ${id} PIPE DOMESTIC COLD WATER DN25 COPPER 0 mm`);
+  }
   expect(page).toContain("HP-1-9");
+});
+
+it.each(["imperial", "metric"] as const)("prints G-954 with full service values and separate views in %s", (units) => {
+  const model = showcaseInUnits(createShowcaseDemoModel("proof-services-in-floor"), units);
+  const options = { projectName: "MutinyBIM Showcase" };
+  const scene = buildSheetSceneFor(model, FLOOR_CEILING_SERVICES_SHEET, options);
+  expect(scene.titleBlockFits?.find((fit) => fit.field === "sheet_title")).toBeUndefined();
+  const proof = sheetProof(model, FLOOR_CEILING_SERVICES_SHEET, options);
+  expect(proof.findings.filter((f) => f.kind === "value_mismatch" || f.kind === "viewport_overlap" || f.kind === "viewport_overhang")).toEqual([]);
 });

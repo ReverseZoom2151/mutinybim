@@ -126,11 +126,11 @@ const ZONE_WORDS: Readonly<Record<FloorCeilingServiceRow["zone"], string>> = {
   ceiling: "CEILING",
 };
 const G954_COLUMNS = [
-  { key: "zone", label: "READ", widthMm: 34 },
+  { key: "zone", label: "READ", widthMm: 25 },
   { key: "id", label: "ELEMENT", widthMm: 32 },
   { key: "kind", label: "KIND", widthMm: 24 },
   { key: "what", label: "CARRIES / ITEM", widthMm: 30 },
-  { key: "size", label: "SIZE", widthMm: 16 },
+  { key: "size", label: "SIZE", widthMm: 25 },
   { key: "depth", label: "DEPTH FROM FACE", widthMm: 24 },
   { key: "circuit", label: "CIRCUIT", widthMm: 16 },
 ];
@@ -155,7 +155,7 @@ export function showcaseFloorCeilingServicesSheet(model: ModelState): Command[] 
   const x = 2 * FT, south = 17 * FT, north = 27 * FT;
   return [
     {
-      type: "create_view", viewId: G954_VIEW, name: "Restroom 102 and the floor over it, looking east", viewType: "section",
+      type: "create_view", viewId: G954_VIEW, name: "Restroom 102, looking east", viewType: "section",
       crop: { min: { x: 0, y: 6 * FT }, max: { x: north - south, y: 14 * FT } },
       props: {
         scale: 32, discipline: "plumbing",
@@ -184,7 +184,7 @@ export function showcaseFloorCeilingServicesSheet(model: ModelState): Command[] 
         },
       },
     },
-    { type: "create_sheet", sheetId: FLOOR_CEILING_SERVICES_SHEET, number: "G-954", name: "WHAT IS IN THE FLOOR AND THE CEILING", discipline: "general", group: "General", sortOrder: 954, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: FLOOR_CEILING_SERVICES_SHEET, number: "G-954", name: "FLOOR & CEILING SERVICES", discipline: "general", group: "General", sortOrder: 954, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g954-floor-ceiling-services", ownerId: FLOOR_CEILING_SERVICES_SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
@@ -195,7 +195,7 @@ export function showcaseFloorCeilingServicesSheet(model: ModelState): Command[] 
         { runs: [{ text: "The read never says a circuit is off. That is a site fact. Linked models are not read yet." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g954-restroom-floor", sheetId: FLOOR_CEILING_SERVICES_SHEET, viewId: G954_VIEW, center: { x: 103, y: 150 } },
+    { type: "place_viewport", viewportId: "vp-g954-restroom-floor", sheetId: FLOOR_CEILING_SERVICES_SHEET, viewId: G954_VIEW, center: { x: 90, y: 150 }, scale: 32 },
     { type: "place_viewport", viewportId: "vp-g954-floor-ceiling-services", sheetId: FLOOR_CEILING_SERVICES_SHEET, viewId: G954_TABLE, center: { x: 252, y: 150 }, title: "none" },
   ];
 }
