@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { constructionStages } from "../construction/members";
-import { gridCrossings, nearestGridCrossing } from "../datums/grid-location";
+import { gridAnchorOf, gridCrossings, nearestGridCrossing } from "../datums/grid-location";
 import { shownOnSheets, type ShownOnSheet } from "../drawing/sheets-showing";
 import { fieldProviderRegistry } from "../fields/providers";
-import { planAnchorOf } from "../fields/providers/level-room";
 import { familyOf, levelOf, liveStageIdOf, markOf, roomOf, roomText, typeNameOf } from "../fields/providers/spatial";
 import type { ConstructionStageElement } from "../qto/types";
 import { buildClassIndex } from "../registry/recognition";
@@ -317,7 +316,7 @@ export function checklist(elements: Elements, template: ChecklistTemplate, regis
     }
     const stageId = liveStageIdOf(elements, el);
     if (stages && (stageId === null || !stages.has(stageId))) continue;
-    const at = planAnchorOf(elements, el);
+    const at = gridAnchorOf(elements, el);
     const grid = at ? nearestGridCrossing(elements, at)?.name ?? null : null;
     if (grids) {
       if (!at) {

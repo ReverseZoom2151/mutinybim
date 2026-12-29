@@ -211,3 +211,55 @@ describe("checklist schedule stage and grid filters (#2286)", () => {
     expect(def.columns.find((c) => c.id === "grid")).toMatchObject({ expression: `coalesce({grid_location}, "${CHECKLIST_NO_GRID}")` });
   });
 });
+
+describe("grid location of loads and on arc ends (#2286, review)", () => {
+  const seg = (id: string, start: { x: number; y: number }, end: { x: number; y: number }) => el({
+    id, kind: "run_segment", domain: "duct", levelId: "L1", systemId: "sys", size: { shape: "round", diameter: 200 },
+    start: { ...start, z: 2700 }, end: { ...end, z: 2700 }, flow: 0, branches: [], links: {},
+  });
+  const load = (id: string, extra: Record<string, unknown>) => el({ id, kind: "load_point", connectionType: "", values: {}, mark: id.toUpperCase(), ...extra });
+
+  it("places a load anchored at a point by its stored position", () => {
+    const els = model([load("lp-1", { anchor: { kind: "point", levelId: "L1", position: { x: 300, y: 200 } } })]);
+    expect(gridLocationOf(els, els["lp-1"]!)?.name).toBe("1/A");
+    const list = checklist(els, { name: "Loads", filter: { classes: ["mep.load_point"], grids: ["1/A"] }, items: ["Checked"] });
+    expect(list.elements.map((e) => e.elementId)).toEqual(["lp-1"]);
+    expect(list.problems).toEqual([]);
+  });
+
+  it("places a load on a device where the device stands", () => {
+    const els = model([load("lp-2", { anchor: { kind: "part", partId: "fd-3" } })]);
+    expect(gridLocationOf(els, els["lp-2"]!)?.name).toBe("2/A");
+  });
+
+  it("moves an open schedule's load row when only its host run moves", () => {
+    const els = model([seg("s-1", { x: 3000, y: 5500 }, { x: 5600, y: 5500 }), load("lp-3", { host: { elementId: "s-1", port: "end" } })]);
+    expect(gridLocationOf(els, els["lp-3"]!)?.name).toBe("2/B");
+    const atA: ChecklistTemplate = { name: "Loads", filter: { classes: ["mep.load_point"], grids: ["1/A"] }, items: ["Checked"] };
+    const atB: ChecklistTemplate = { name: "Loads", filter: { classes: ["mep.load_point"], grids: ["2/B"] }, items: ["Checked"] };
+    const sessionA = openScheduleWithFallback(state(els), checklistScheduleDefinition(els, atA), { viewId: "a", revision: 1 as Revision });
+    const sessionB = openScheduleWithFallback(state(els), checklistScheduleDefinition(els, atB), { viewId: "b", revision: 1 as Revision });
+    expect(sessionA.rows().elementIds).toEqual([]);
+    expect(sessionB.rows().elementIds).toEqual(["lp-3"]);
+    // The run moves; the load record itself is untouched.
+    const moved = { ...els, "s-1": seg("s-1", { x: 3000, y: 200 }, { x: 300, y: 200 }) };
+    sessionA.apply({ model: state(moved), revision: 2, changedIds: ["s-1"] });
+    sessionB.apply({ model: state(moved), revision: 2, changedIds: ["s-1"] });
+    expect(sessionA.rows().elementIds).toEqual(checklist(moved, atA).elements.map((e) => e.elementId));
+    expect(sessionA.rows().elementIds).toEqual(["lp-3"]);
+    expect(sessionB.rows().elementIds).toEqual([]);
+  });
+
+  it("takes a crossing at the drawn end of a part arc, and nothing past it", () => {
+    // A quarter arc A of radius 1000 from (1000, 0) to (0, 1000), crossed at its start by straight line 1.
+    const arc = el({
+      id: "g-arc", kind: "grid", levelId: "L1", label: "A", start: { x: 1000, y: 0 }, end: { x: 0, y: 1000 },
+      placement: { kind: "path", levelId: "L1", start: { x: 1000, y: 0 }, segments: [{ kind: "arc", to: { x: 0, y: 1000 }, bulge: Math.tan(Math.PI / 8) }], offsetMm: 0, lateral: "center" },
+    });
+    const line = grid("g-1", "1", { x: -2000, y: 0 }, { x: 3000, y: 0 });
+    const els: Record<string, BimElement> = Object.fromEntries([arc, line, part("p-end", { x: 1000, y: 0 }), part("p-past", { x: 866, y: -500 })].map((e) => [e.id, e]));
+    expect(gridCrossings(els).map((c) => c.name)).toEqual(["1/A"]);
+    expect(gridLocationOf(els, els["p-end"]!)?.name).toBe("1/A");
+    expect(gridLocationOf(els, els["p-past"]!)).toBeNull();
+  });
+});

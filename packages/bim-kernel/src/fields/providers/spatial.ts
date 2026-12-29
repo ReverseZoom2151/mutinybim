@@ -279,10 +279,11 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
         classes,
         valueType: "text",
         writer: locked(GRIDS),
-        deps: { elementKinds: ["grid"] },
+        // A load stands at its run end or device: reread it when only that moves.
+        deps: { elementKinds: ["grid"], trackedKinds: ["run_segment", "run_fitting", "part"] },
         group: "Location",
         description: "The grid crossing nearest where it stands, named by its two grid lines (1/A). Lines cross where they are drawn. Empty with no crossing grid lines.",
-        read: read((els, el) => gridLocationOf(els, el)?.name ?? null),
+        read: (el, ctx) => gridLocationOf(ctx.elements, el, ctx.trackRead)?.name ?? null,
       },
       { path: "count", label: "Count", classes, valueType: "quantity", kind: "count", unit: "ea", aggregation: "sum", writer: locked("Each row counts once."), group: "Quantities", read: () => 1 },
     );

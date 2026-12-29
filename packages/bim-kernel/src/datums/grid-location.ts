@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readingKinds } from "../elements/reads";
 import { planAnchorOf } from "../fields/providers/level-room";
+import { loadAnchorOf } from "../requirements/anchor";
 import { elementsOfKind, isLiveElement } from "../store";
 import type { BimElement, Vec2 } from "../types";
-import { gridArcMeetings, gridCurveLength, gridCurveNearest, gridCurveOf, type GridCurve } from "./grid-curve";
+import { gridArcFractionAt, gridArcMeetings, gridCurveLength, gridCurveOf, type GridCurve } from "./grid-curve";
 
 /**
  * Where an element is on the grid (#2286): the grid crossing nearest its
@@ -65,8 +66,8 @@ function alongside(c: GridCurve, q: Vec2): boolean {
     return s >= -ON_LINE_MM / len && s <= 1 + ON_LINE_MM / len;
   }
   if (c.full) return true;
-  const { t } = gridCurveNearest(c, q);
-  return t > 0 && t < 1;
+  // On the sweep, its drawn ends included; past them, not.
+  return gridArcFractionAt(c, q) !== null;
 }
 
 interface Crossing extends GridCrossingPoint {
@@ -123,9 +124,34 @@ export function nearestGridCrossing(model: Elements, at: Vec2): GridCrossingPoin
   return best && { name: best.name, labels: best.labels, point: best.point };
 }
 
+/**
+ * The plan point an element's grid location is read from. A load stands where
+ * its anchor says: its stored point, the device it serves, or its run end.
+ * `trackRead` hears the other record it read (the run or the device), so an
+ * open schedule rereads the load when only that record moves.
+ */
+export function gridAnchorOf(model: Elements, el: BimElement, trackRead?: (id: string) => void): Vec2 | null {
+  if (el.kind !== "load_point") return planAnchorOf(model, el);
+  const anchor = loadAnchorOf(el);
+  switch (anchor.kind) {
+    case "point":
+      return { x: anchor.position.x, y: anchor.position.y };
+    case "part": {
+      trackRead?.(anchor.partId);
+      const device = model[anchor.partId];
+      return device?.kind === "part" && isLiveElement(device) ? planAnchorOf(model, device) : null;
+    }
+    case "run_end":
+      trackRead?.(anchor.hostId);
+      return planAnchorOf(model, el);
+    default:
+      return null;
+  }
+}
+
 /** An element's grid location: the crossing nearest the plan point it stands at, or null (no plan point, or no crossing grid lines). */
-export function gridLocationOf(model: Elements, el: BimElement): GridCrossingPoint | null {
+export function gridLocationOf(model: Elements, el: BimElement, trackRead?: (id: string) => void): GridCrossingPoint | null {
   if (el.kind === "grid") return null;
-  const at = planAnchorOf(model, el);
+  const at = gridAnchorOf(model, el, trackRead);
   return at ? nearestGridCrossing(model, at) : null;
 }
