@@ -1928,6 +1928,7 @@ describe("createShowcaseDemoModel", () => {
       "M-153",
       "M-154",
       "M-156",
+      "M-157",
       "M-201",
       "M-202",
       "M-203",
@@ -3006,6 +3007,10 @@ describe("createShowcaseDemoModel", () => {
         // One note: which chiller supply milestones have their documents and an accepted review (showcase-contract-milestones-g951.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DOCUMENTS MISSING");
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g951-contract-milestones")).toBe(true);
+      } else if (sh.number === "M-157") {
+        // One note: SUB-26-01's two revisions compared line by line (showcase-submittal-revisions-m157.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NOT YET VALID");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-m157-submittal-revisions")).toBe(true);
       } else if (sh.number === "M-156") {
         // One note: SUB-26-01's lines against the selection and ratings (showcase-submittal-lines-m156.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OUTSIDE TESTED RANGE");

@@ -557,6 +557,7 @@ documents.checklistSchedule :: checklistSchedule(ctx: ScriptContext, input: Chec
 documents.codeReferences :: codeReferences(ctx: ScriptContext, options?: { readonly discipline?: string; readonly elementId?: string }): readonly CodeReferenceSummary[]
 documents.commissioningChecklist :: commissioningChecklist(ctx: ScriptContext, options: CommissioningChecklistReadOptions): CommissioningChecklist
 documents.commissioningChecklistBlock :: commissioningChecklistBlock(spec: CommissioningChecklistBlockSpec): CommissioningChecklistBlock
+documents.compareSubmittalRevisions :: compareSubmittalRevisions(ctx: ScriptContext, spec: SubmittalRevisionCompareInput): SubmittalRevisionComparison
 documents.compareUnderlayLinework :: compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison
 documents.componentCatalogDigest :: componentCatalogDigest(catalog: ComponentCatalog): string
 documents.componentFootprints :: componentFootprints(ctx: ScriptContext, viewId: string, spec: ComponentFootprintsSpec): void

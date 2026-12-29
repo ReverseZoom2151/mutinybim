@@ -17645,6 +17645,45 @@ export interface SubmittalLineReview {
   readonly totals: { readonly lines: number; readonly matchesSelection: number; readonly notInSelection: number; readonly selectionNotInBill: number; readonly meets: number; readonly doesNotMeet: number; readonly outsideTestedRange: number; readonly noRating: number; readonly notChecked: number; readonly coverDisagrees: number };
   readonly limits: readonly string[];
 }
+/** documents.compareSubmittalRevisions: one document of a package and the dates its issuer says it is valid between (YYYY-MM-DD, both ends inclusive). */
+export interface SubmittalDocumentDates { readonly id: string; readonly label?: string; readonly validFrom?: string; readonly validUntil?: string; }
+/** One revision's package: the submittal record, its revision label (absent: the record's own), the bill lines, an optional cover and its documents. */
+export interface SubmittalRevisionSide {
+  readonly submittalId: string; readonly revision?: string; readonly lines: readonly SubmittalBillLine[];
+  readonly cover?: { readonly summary?: string; readonly lines?: readonly SubmittalCoverLine[] }; readonly documents?: readonly SubmittalDocumentDates[];
+}
+/** documents.compareSubmittalRevisions input (#2346). One selection, catalog and condition for both revisions; selection defaults to what the current record is offered for. */
+export interface SubmittalRevisionCompareInput {
+  readonly previous: SubmittalRevisionSide; readonly current: SubmittalRevisionSide; readonly reviewDate: string;
+  readonly selection?: { readonly partIds?: readonly string[]; readonly typeIds?: readonly string[] };
+  readonly catalog?: PinnedComponentCatalog; readonly condition?: ComponentConditions;
+}
+export type SubmittalLineChange = "added" | "removed" | "changed" | "unchanged";
+export type SubmittalChangeEffect = "improves" | "worsens" | "mixed" | "neutral";
+export type SubmittalDocumentStatus = "valid" | "expired" | "not_yet_valid" | "no_dates";
+export interface SubmittalLineFieldChange { readonly field: "partIds" | "typeId" | "variantId" | "quantity" | "need"; readonly previous: string; readonly current: string; }
+/** How a line stands on one revision. */
+export interface SubmittalLineStanding { readonly selection: "matches_selection" | "not_in_selection"; readonly rating: SubmittalLineRating; readonly words: string; }
+export interface SubmittalLineDelta {
+  readonly id: string; readonly label: string; readonly change: SubmittalLineChange; readonly fields: readonly SubmittalLineFieldChange[];
+  readonly previous: SubmittalLineStanding | null; readonly current: SubmittalLineStanding | null;
+  readonly effect: SubmittalChangeEffect; readonly meaning: readonly string[];
+}
+export interface SubmittalDocumentReading { readonly validFrom: string | null; readonly validUntil: string | null; readonly atReviewDate: SubmittalDocumentStatus; }
+export interface SubmittalDocumentDelta { readonly id: string; readonly label: string; readonly change: SubmittalLineChange; readonly previous: SubmittalDocumentReading | null; readonly current: SubmittalDocumentReading | null; }
+/** documents.compareSubmittalRevisions: two revisions of one submittal, line by line, and document dates at the review date. Reads only. */
+export interface SubmittalRevisionComparison {
+  readonly previous: { readonly submittalId: string; readonly revision: string }; readonly current: { readonly submittalId: string; readonly revision: string };
+  readonly link: "same_record" | "supersedes"; readonly reviewDate: string;
+  readonly selection: { readonly partIds: readonly string[]; readonly typeIds: readonly string[]; readonly from: "submittal" | "script" };
+  readonly lines: readonly SubmittalLineDelta[];
+  readonly nowBilled: readonly SubmittalSelectionNotInBill[]; readonly noLongerBilled: readonly SubmittalSelectionNotInBill[];
+  readonly coverDisagrees: { readonly previous: number; readonly current: number };
+  readonly documents: readonly SubmittalDocumentDelta[];
+  readonly reviews: { readonly previous: SubmittalLineReview; readonly current: SubmittalLineReview };
+  readonly totals: { readonly added: number; readonly removed: number; readonly changed: number; readonly unchanged: number; readonly improves: number; readonly worsens: number; readonly nowBilled: number; readonly noLongerBilled: number; readonly documentsNotValid: number };
+  readonly limits: readonly string[];
+}
 /** A question or determination a finding links to: \`cited\` in its decision's reason, \`linked\` by a typed link, or a determination that \`answers\` a cited question. */
 export interface FindingRecordLink { readonly kind: "question" | "determination"; readonly id: string; readonly label: string; readonly status: string; readonly how: "cited" | "linked" | "answers"; }
 export interface FindingTraceDecision {

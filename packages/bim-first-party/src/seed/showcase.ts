@@ -78,6 +78,7 @@ import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-dat
 import { showcaseBillOfMaterials } from "./showcase-bill-of-materials";
 import { showcaseSubmittalCoverageRecords, showcaseSubmittalCoverageSheet } from "./showcase-submittal-coverage";
 import { showcaseSubmittalLinesSheet } from "./showcase-submittal-lines";
+import { showcaseSubmittalRevisionsSheet } from "./showcase-submittal-revisions";
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
 import { showcaseRunBillOfMaterials } from "./showcase-run-bill-of-materials";
 import { showcaseAssetRegister } from "./showcase-asset-register";
@@ -8735,6 +8736,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSubmittalCoverageSheet(m));
   // M-156: SUB-26-01's bill lines against the selection and the catalog ratings (#2346).
   m = runCmds(m, showcaseSubmittalLinesSheet(m));
+  // M-157: SUB-26-01's Rev 0 and Rev 1 bills compared line by line (#2346).
+  m = runCmds(m, showcaseSubmittalRevisionsSheet(m));
   // E-154 (#2285): the long-lead types against the 4D stage that needs them, with order-by dates.
   m = runCmds(m, showcaseLongLeadTimeline(m));
   // E-155 (#2285): busway and cable tray by length, their products stored on their systems.

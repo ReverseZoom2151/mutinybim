@@ -356,6 +356,22 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report["Cover and bill disagree"]).toEqual(["Line 2: cover says ahu-standard, bill says ahu-compact"]);
   }, 120_000);
 
+  // #2346: two revisions of one submittal, line by line, with document dates at the review date.
+  it("submittal-revisions compares two revisions line by line and reads document dates at the review date", async () => {
+    const result = await run("submittal-revisions");
+    expect(ofKind(result.model, "submittal")).toHaveLength(2);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report.Revisions).toEqual({ previous: "0", current: "1", link: "supersedes" });
+    expect(report.Changes).toMatchObject({ added: 0, removed: 1, changed: 1, unchanged: 1, improves: 2, worsens: 0, documentsNotValid: 1 });
+    expect((report.Lines as { line: string; change: string; effect: string }[]).map((l) => [l.line, l.change, l.effect])).toEqual([
+      ["1", "unchanged", "neutral"], ["2", "changed", "improves"], ["3", "removed", "improves"],
+    ]);
+    expect(report["Documents on the review date"]).toEqual([
+      { id: "datasheet", change: "changed", previous: "expired", current: "valid" },
+      { id: "certificate", change: "added", previous: null, current: "not_yet_valid" },
+    ]);
+  }, 120_000);
+
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
   it("pipe-grade-chain previews the inverts, then the grade it applies matches the preview", async () => {
     const result = await run("pipe-grade-chain");
