@@ -17296,7 +17296,7 @@ export interface AreaAllowance {
   readonly waste: Measure; readonly wasteArea: Measure; readonly requiredArea: Measure;
   readonly packaging?: { readonly areaPerPackage: Measure; readonly packageCount: number; readonly orderArea: Measure; readonly packRounding: Measure };
 }
-export interface PriceTakeoffOptions { readonly sources?: ReaderCostSources; }
+export interface PriceTakeoffOptions { readonly sources?: ReaderCostSources; readonly phaseId?: string; }
 export interface PricedBreakdownTotals {
   readonly material: Money; readonly labor: Money; readonly laborHours: number; readonly crews?: readonly string[];
   readonly equipment: Money; readonly subcontract: Money; readonly indirects: Money; readonly markup: Money;
@@ -17476,11 +17476,20 @@ export interface PricingIntegrityAudit {
   readonly counts: { readonly added: number; readonly modified: number; readonly deleted: number; readonly reclassified: number; readonly restaged: number; readonly total: number; };
   readonly costDelta?: Money;
 }
-export interface CompareCostSourcesOptions { readonly sources?: ReaderCostSources; readonly referenceSourceId?: string; }
+export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
+  readonly referenceSourceId?: string;
+  /** Re-split this package on the current revision and phase. Requires reads: { all: true }. */
+  readonly scope?: BidPackageDef | BidPackageResult;
+}
+export interface BidLevelingScope {
+  readonly packageId: string; readonly label: string;
+  readonly elementIds: readonly string[]; readonly unmatchedCodes: readonly string[];
+}
 export interface BidLevelingSourceCell {
   readonly unitRate: Money; readonly amount: Money; readonly quantity: number; readonly isBlendedRate?: boolean; readonly laborHours?: number;
 }
 export interface BidLevelingComparison {
+  readonly scope?: BidLevelingScope;
   readonly modelId: string; readonly revision: number; readonly referenceSourceId: string;
   readonly sources: readonly Record<string, unknown>[];
   readonly lines: readonly Record<string, unknown>[];
