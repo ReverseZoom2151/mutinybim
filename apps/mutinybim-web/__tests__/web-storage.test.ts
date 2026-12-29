@@ -7,6 +7,7 @@ import path from "node:path";
 import { AgentSession, agentActor, builtinWebSocketFactory } from "@permitzip/bim-sync";
 import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
+import type { ModelStore } from "../src/models";
 import { createLocalWebStorage, type WebModels, type WebStorage, type WebStorageFactory } from "../src/web-storage";
 
 let root: string;
@@ -382,6 +383,32 @@ test.each(["mainReviewMarker", "setMainReviewMarker", "savedVersions"])("without
   expect(await answer.text()).toContain("private review marker");
   const html = await (await fetch(base + "/models", { headers: { cookie } })).text();
   expect(html).toContain("New template");
+});
+
+test.each(["copyReviewMarker", "setCopyReviewMarker", "copySavedVersions"])("without %s a host keeps Main's marker but never offers one on a copy", async missing => {
+  const settings = config(root);
+  const { base, cookie, modelId } = await start(settings, context => {
+    const local = createLocalWebStorage(context);
+    const models: WebModels = local.models;
+    if (missing === "copyReviewMarker") delete context.db.copyReviewMarker;
+    else if (missing === "setCopyReviewMarker") delete context.db.setCopyReviewMarker;
+    else models.copySavedVersions = undefined;
+    return local;
+  }, true);
+  const owner = (await app!.db.userByEmail("storage@example.test"))!;
+  // The local store is a full model store; the narrower web interface leaves out its registry.
+  const host = await (app!.models as ModelStore).host(modelId);
+  const head = await host.main.sequencer.head();
+  const copy = await host.registry.create({ baseModelId: modelId, name: "Option", baseRevision: head.revision, createdBy: owner.id });
+  const version = await host.registry.saveVersion({ modelId: copy.modelId, revision: head.revision, name: "Option checkpoint", savedBy: owner.id });
+  const url = base + "/api/hosted/models/" + modelId + "/copies/" + copy.branchId + "/review-marker";
+  const headers = { cookie, origin: settings.origin, "x-expected-user-id": owner.id, "content-type": "application/json" };
+  expect(await (await fetch(url, { headers })).json()).toEqual({ marker: null });
+  const answer = await fetch(url, { method: "POST", headers, body: JSON.stringify({ versionId: version.versionId, revision: version.revision }) });
+  expect(answer.status).toBe(409);
+  expect(await answer.text()).toContain("private review marker");
+  const page = await (await fetch(base + "/m/" + modelId, { headers: { cookie } })).text();
+  expect(page).toContain('"accountReviewMarkers":true,"accountCopyReviewMarkers":false');
 });
 
 test.each(["records", "creator"])("optional host without template %s keeps models accessible and refuses stale forms", async missing => {

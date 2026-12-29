@@ -287,6 +287,15 @@ CREATE TABLE IF NOT EXISTS main_review_markers (
   PRIMARY KEY (user_id, model_id)
 );
 CREATE INDEX IF NOT EXISTS main_review_markers_model ON main_review_markers (model_id);
+CREATE TABLE IF NOT EXISTS copy_review_markers (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+  copy_id TEXT NOT NULL CHECK (length(copy_id) BETWEEN 1 AND 64),
+  version_id TEXT NOT NULL CHECK (length(version_id) BETWEEN 1 AND 160),
+  revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (user_id, model_id, copy_id)
+);
+CREATE INDEX IF NOT EXISTS copy_review_markers_model ON copy_review_markers (model_id, copy_id);
 CREATE INDEX IF NOT EXISTS models_owner ON models(owner_id, updated_at);
 CREATE TABLE IF NOT EXISTS agent_keys (
   id TEXT PRIMARY KEY,
@@ -451,6 +460,9 @@ export interface WebStore {
   setColorScheme(id: string, scheme: ColorScheme): Promise<void>;
   mainReviewMarker?(userId: string, modelId: string): Promise<MainReviewMarker | null>;
   setMainReviewMarker?(userId: string, modelId: string, marker: MainReviewMarker): Promise<void>;
+  /** The same private marker on one branch or named copy of a model. `copyId` is the copy's own id, not `<model>~<copy>`. */
+  copyReviewMarker?(userId: string, modelId: string, copyId: string): Promise<MainReviewMarker | null>;
+  setCopyReviewMarker?(userId: string, modelId: string, copyId: string, marker: MainReviewMarker): Promise<void>;
 
   userByIdentity(provider: string, subject: string): Promise<UserRow | null>;
   linkIdentity(provider: string, subject: string, userId: string): Promise<void>;
@@ -944,6 +956,15 @@ export function openDb(file: string): WebStore {
       db.prepare(`INSERT INTO main_review_markers (user_id, model_id, version_id, revision) VALUES (?, ?, ?, ?)
         ON CONFLICT (user_id, model_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
         .run(userId, modelId, marker.versionId, marker.revision);
+    },
+    async copyReviewMarker(userId, modelId, copyId) {
+      const marker = db.prepare("SELECT version_id AS versionId, revision FROM copy_review_markers WHERE user_id = ? AND model_id = ? AND copy_id = ?").get(userId, modelId, copyId);
+      return isMainReviewMarker(marker) ? { versionId: marker.versionId, revision: marker.revision } : null;
+    },
+    async setCopyReviewMarker(userId, modelId, copyId, marker) {
+      db.prepare(`INSERT INTO copy_review_markers (user_id, model_id, copy_id, version_id, revision) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, model_id, copy_id) DO UPDATE SET version_id = excluded.version_id, revision = excluded.revision`)
+        .run(userId, modelId, copyId, marker.versionId, marker.revision);
     },
 
     async userByIdentity(provider, subject) {

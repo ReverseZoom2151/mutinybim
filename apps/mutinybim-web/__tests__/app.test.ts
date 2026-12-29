@@ -916,6 +916,85 @@ test("Main review markers survive restart as private account preferences and can
   expect((await write(owner, first.versionId, first.revision)).status).toBe(409);
 });
 
+test("branch and named-copy review markers stay apart from Main's and follow who can open each copy", async () => {
+  await start();
+  const ownerEmail = "copy-review-owner@example.com";
+  const viewerEmail = "copy-review-viewer@example.com";
+  const owner = await signUp(ownerEmail);
+  const viewer = await signUp(viewerEmail);
+  const outsider = await signUp("copy-review-outsider@example.com");
+  if (!app) throw new Error("Missing test app");
+  const modelId = await makeModel(owner, "Copy review model");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: viewerEmail, role: "view" });
+  const ownerRow = (await app.db.userByEmail(ownerEmail))!;
+  const viewerRow = (await app.db.userByEmail(viewerEmail))!;
+  const outsiderRow = (await app.db.userByEmail("copy-review-outsider@example.com"))!;
+  const host = await app.models.host(modelId);
+  const head = await host.main.sequencer.head();
+  const mainVersion = await host.registry.saveVersion({ modelId, revision: head.revision, name: "Main checkpoint", savedBy: ownerRow.id });
+  const roof = await host.registry.create({ baseModelId: modelId, name: "Roof option", baseRevision: head.revision, createdBy: ownerRow.id });
+  const roofVersion = await host.registry.saveVersion({ modelId: roof.modelId, revision: head.revision, name: "Roof checkpoint", savedBy: ownerRow.id });
+  // A private option the viewer makes for themselves: the model's owner can't open it.
+  const session = await AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+    actor: { id: viewerRow.id, kind: "human", name: viewerRow.display_name }, timeoutMs: 4000,
+    socketFactory: (url, handles) => {
+      const ws = new WebSocket(url, { headers: { cookie: viewer } });
+      ws.on("open", handles.onOpen);
+      ws.on("message", (data) => handles.onMessage(data.toString()));
+      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+      ws.on("error", (error) => handles.onClose(error.message));
+      return ws;
+    },
+  });
+  let sketchId = "";
+  try {
+    const made = await session.lineageRequest({ type: "lineage_create", name: "Viewer sketch", role: "private_option" });
+    if (made.type !== "lineage_saved") throw new Error(JSON.stringify(made));
+    sketchId = made.lineage.id;
+  } finally {
+    session.close();
+  }
+  const sketchVersion = await host.registry.saveVersion({ modelId: `${modelId}~${sketchId}`, revision: head.revision, name: "Sketch checkpoint", savedBy: viewerRow.id });
+  const account = (cookie: string) => cookie === owner ? ownerRow.id : cookie === viewer ? viewerRow.id : outsiderRow.id;
+  const url = (copy: string | null) => base + (copy === null ? `/api/hosted/models/${modelId}/main-review-marker` : `/api/hosted/models/${modelId}/copies/${copy}/review-marker`);
+  const read = (cookie: string, copy: string | null) => fetch(url(copy), { headers: { cookie, "x-expected-user-id": account(cookie) } });
+  const write = (cookie: string, copy: string | null, versionId: string, revision: number) =>
+    fetch(url(copy), { method: "POST", headers: { cookie, "x-expected-user-id": account(cookie), origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ versionId, revision }) });
+
+  expect((await fetch(url(roof.branchId))).status).toBe(401);
+  expect((await read(outsider, roof.branchId)).status).toBe(404);
+  expect((await write(outsider, roof.branchId, roofVersion.versionId, roofVersion.revision)).status).toBe(404);
+  expect((await read(owner, "no-such-copy")).status).toBe(404);
+  expect(await (await read(owner, roof.branchId)).json()).toEqual({ marker: null });
+  // Main's version is not one of the branch's own, and the branch's is not Main's.
+  expect((await write(owner, roof.branchId, mainVersion.versionId, mainVersion.revision)).status).toBe(409);
+  expect((await write(owner, null, roofVersion.versionId, roofVersion.revision)).status).toBe(409);
+  expect(await (await write(owner, roof.branchId, roofVersion.versionId, roofVersion.revision)).json())
+    .toEqual({ marker: { versionId: roofVersion.versionId, revision: roofVersion.revision } });
+  expect(await (await read(owner, null)).json()).toEqual({ marker: null });
+  expect(await (await read(viewer, roof.branchId)).json()).toEqual({ marker: null });
+  expect((await write(viewer, roof.branchId, roofVersion.versionId, roofVersion.revision)).status).toBe(200);
+
+  // Only the viewer can open their private option, so only they can keep a marker on it.
+  expect((await read(owner, sketchId)).status).toBe(404);
+  expect((await write(owner, sketchId, sketchVersion.versionId, sketchVersion.revision)).status).toBe(404);
+  expect((await write(viewer, sketchId, sketchVersion.versionId, sketchVersion.revision)).status).toBe(200);
+
+  await app.close();
+  app = null;
+  await start();
+  expect(await (await read(owner, roof.branchId)).json()).toEqual({ marker: { versionId: roofVersion.versionId, revision: roofVersion.revision } });
+  expect(await (await read(viewer, sketchId)).json()).toEqual({ marker: { versionId: sketchVersion.versionId, revision: sketchVersion.revision } });
+  const restarted = app as App | null;
+  if (!restarted) throw new Error("No restarted app");
+  await (await restarted.models.host(modelId)).registry.deleteVersion(roof.modelId, roofVersion.versionId);
+  expect(await (await read(owner, roof.branchId)).json()).toEqual({ marker: null, missing: true });
+  expect(await restarted.db.unshare(modelId, viewerRow.id, ownerRow.id)).toBe(true);
+  expect((await read(viewer, sketchId)).status).toBe(404);
+}, 60_000);
+
 test("the model limit is enforced with a reason", async () => {
   await start();
   const cookie = await signUp("sam@example.com");

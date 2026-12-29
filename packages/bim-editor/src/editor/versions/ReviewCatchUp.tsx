@@ -32,8 +32,10 @@ export interface ReviewCatchUpProps {
 /** Anonymous and shared local identities never enter the preference hook. */
 export function ReviewCatchUp(props: ReviewCatchUpProps) {
   const host = useEditorHost()
-  const { reviewerProgress: capability, accountReviewModelId } = host.capabilities
-  const tabOnly = capability === 'browser' ? !!parseBranchModelId(props.modelId) : capability === 'account' && accountReviewModelId && accountReviewModelId !== props.modelId
+  const { reviewerProgress: capability, accountReviewModelId, accountReviewCopies } = host.capabilities
+  const branch = parseBranchModelId(props.modelId)
+  const inAccount = !accountReviewModelId || accountReviewModelId === props.modelId || (accountReviewCopies === true && branch?.baseModelId === accountReviewModelId)
+  const tabOnly = capability === 'browser' ? !!branch : capability === 'account' && !inAccount
   const scope = tabOnly ? 'tab' : capability
   if (!scope || !host.identity.userId.trim()) return null
   const namespace = reviewProgressNamespace(host.identity.provider?.id ?? 'host', host.identity.userId, props.projectId, props.modelId, scope === 'tab')

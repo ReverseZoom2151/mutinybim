@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import type { EditorPreferenceState, EditorPreferenceValue } from '@permitzip/bim-editor-host'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { SavedVersion } from '@permitzip/bim-kernel'
 import type { BranchRequest, BranchServerMessage } from '@permitzip/bim-sync'
 import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme, useMutinyPortalContainer } from '@permitzip/bim-ui'
-import { EditorHostProvider } from '../src/host'
+import { EditorHostProvider, reviewProgressNamespace } from '../src/host'
 import { browserReviewPreferences, createLocalEditorHost, memoryPreferences } from '../src/host/local'
 import { versionEntries } from '../src/contracts/building-model/branch-versions'
 import { ModelStore } from '../src/editor/model-store'
@@ -37,14 +38,15 @@ function fixture(preferences = memoryPreferences(), progress: 'tab' | 'browser' 
   }))
   const channel = { request, branchesAvailable: () => true, branch: () => null }
   const scene = ({ user = 'reviewer-a', colorScheme = 'light', histories = liveVersions, currentModel = modelId,
-    project = projectId, stale = false, authenticated = true, accountMain }: {
+    project = projectId, stale = false, authenticated = true, accountMain, accountCopies }: {
       user?: string; colorScheme?: 'light' | 'dark'; histories?: readonly SavedVersion[]; currentModel?: string; project?: string; stale?: boolean; authenticated?: boolean
-      accountMain?: string
+      accountMain?: string; accountCopies?: boolean
     } = {}) => (
     <EditorHostProvider host={{
       ...host, preferences, identity: { userId: user, displayName: 'Reviewer' },
       capabilities: { ...host.capabilities, ...(authenticated ? accountMain
-        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain } : { reviewerProgress: progress } : {}) },
+        ? { reviewerProgress: 'account' as const, accountReviewModelId: accountMain, ...(accountCopies ? { accountReviewCopies: true } : {}) }
+        : { reviewerProgress: progress } : {}) },
     }}>
       <MutinyThemeProvider colorScheme={colorScheme}><SharedOverlays>
         <VersionsDialog
@@ -135,6 +137,58 @@ test('only the configured Main model uses account progress and other scopes rema
   expect(panel().getByText(/lost on reload/)).toBeVisible()
   expect(panel().getByText("You haven't marked a version reviewed yet.")).toBeVisible()
   expect(panel().queryByRole('button', { name: 'Go to your reviewed version' })).toBeNull()
+})
+
+test('an account that keeps copies holds each branch\'s marker apart from Main\'s, and other models stay tab-only', async () => {
+  const kept = new Map<string, EditorPreferenceValue>()
+  const accountKeys: string[] = []
+  // A stand-in for the account adapter: it records which namespaces reach it.
+  const fallback = memoryPreferences()
+  const account = {
+    usePreferences<T extends Record<string, EditorPreferenceValue | undefined>>(key: string, defaults: T) {
+      const tab = fallback.usePreferences(key, defaults)
+      const [, redraw] = useState(0)
+      if (key.startsWith('tab:')) return tab
+      if (!accountKeys.includes(key)) accountKeys.push(key)
+      return { values: { ...defaults, marker: kept.get(key) ?? null }, loaded: true,
+        set: async (_field: string, value: EditorPreferenceValue) => { kept.set(key, value); redraw((n) => n + 1) } } as EditorPreferenceState<T>
+    },
+  }
+  const { scene, update } = fixture(account)
+  const roof = `${modelId}~roof`
+  const garden = `${modelId}~garden`
+  const panel = () => within(screen.getByRole('region', { name: 'Your version catch-up' }))
+  update(saved(10))
+  const { rerender } = render(scene({ accountMain: modelId, accountCopies: true }))
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 10 reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 10 · Checkpoint 10')
+
+  update(saved(4, roof))
+  rerender(scene({ accountMain: modelId, accountCopies: true, currentModel: roof, histories: [saved(4, roof)] }))
+  expect(panel().getByText(/Only your account sees this marker/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  fireEvent.click(panel().getByRole('button', { name: 'Mark revision 4 reviewed up to here' }))
+  await panel().findByText('Reviewed up to revision 4 · Checkpoint 4')
+  update(saved(4, roof), saved(6, roof))
+  rerender(scene({ accountMain: modelId, accountCopies: true, currentModel: roof, histories: [saved(4, roof), saved(6, roof)] }))
+  expect(panel().getByRole('status')).toHaveTextContent('1 newer version since you last reviewed.')
+
+  rerender(scene({ accountMain: modelId, accountCopies: true, currentModel: garden, histories: [saved(3, garden)] }))
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  rerender(scene({ accountMain: modelId, accountCopies: true, histories: [saved(10)] }))
+  expect(panel().getByRole('status')).toHaveTextContent('Reviewed up to revision 10')
+
+  // A branch of another model, and copies on an account that doesn't keep them, stay in the tab.
+  rerender(scene({ accountMain: modelId, accountCopies: true, currentModel: 'another-model~roof', histories: [saved(4, 'another-model~roof')] }))
+  expect(panel().getByText(/lost on reload/)).toBeVisible()
+  rerender(scene({ accountMain: modelId, currentModel: roof, histories: [saved(4, roof)] }))
+  expect(panel().getByText(/lost on reload/)).toBeVisible()
+  expect(panel().getByRole('status')).toHaveTextContent("You haven't marked a version reviewed yet.")
+  expect(accountKeys).toEqual([
+    reviewProgressNamespace('host', 'reviewer-a', projectId, modelId),
+    reviewProgressNamespace('host', 'reviewer-a', projectId, roof),
+    reviewProgressNamespace('host', 'reviewer-a', projectId, garden),
+  ])
 })
 
 test('a checkpoint superseded before clicking is not marked, and anonymous hosts never offer the control', async () => {

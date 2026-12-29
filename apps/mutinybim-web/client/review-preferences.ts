@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
-import { ReviewMarker as Marker, reviewProgressNamespace } from '@permitzip/bim-editor/host'
+import { parseBranchModelId } from '@permitzip/bim-kernel'
+import { ReviewMarker as Marker, reviewProgressNamespace, reviewProgressScope } from '@permitzip/bim-editor/host'
 import type { EditorPreferences, EditorPreferenceState, EditorPreferenceValue } from '@permitzip/bim-editor-host'
 
 const MarkerReply = z.object({ marker: Marker.nullable(), missing: z.literal(true).optional() })
@@ -11,17 +12,26 @@ async function readMarker(reply: Response): Promise<EditorPreferenceValue> {
   return parsed.data.missing ? { missing: true } : parsed.data.marker
 }
 
-/** The hosted app persists only Main's personal marker. All other preference namespaces use the tab store. */
-export function hostedReviewPreferences(fallback: EditorPreferences, input: { readonly userId: string; readonly modelId: string; readonly providerId: string }): EditorPreferences {
-  const namespace = reviewProgressNamespace(input.providerId, input.userId, input.modelId, input.modelId)
-  const url = `/api/hosted/models/${encodeURIComponent(input.modelId)}/main-review-marker`
+/** The account URL for one exact namespace: Main's, or with `copies` one of its branches or named copies. Null keeps it in the tab. */
+function accountUrl(key: string, input: { readonly userId: string; readonly modelId: string; readonly providerId: string; readonly copies?: boolean }): string | null {
+  const model = encodeURIComponent(input.modelId)
+  if (key === reviewProgressNamespace(input.providerId, input.userId, input.modelId, input.modelId)) return `/api/hosted/models/${model}/main-review-marker`
+  const scope = input.copies ? reviewProgressScope(key) : null
+  const copy = scope && parseBranchModelId(scope.modelId)
+  // Rebuild the key from its parts so only the exact form this page would make reaches the account.
+  if (!scope || !copy || copy.baseModelId !== input.modelId || key !== reviewProgressNamespace(input.providerId, input.userId, input.modelId, scope.modelId)) return null
+  return `/api/hosted/models/${model}/copies/${encodeURIComponent(copy.branchId)}/review-marker`
+}
+
+/** The hosted app persists Main's personal marker, and with `copies` its branches' and named copies'. All other preference namespaces use the tab store. */
+export function hostedReviewPreferences(fallback: EditorPreferences, input: { readonly userId: string; readonly modelId: string; readonly providerId: string; readonly copies?: boolean }): EditorPreferences {
   const headers = { 'x-expected-user-id': input.userId }
   return {
     usePreferences<T extends Record<string, EditorPreferenceValue | undefined>>(key: string, defaults: T): EditorPreferenceState<T> {
       const local = fallback.usePreferences(key, defaults)
       // A return from a branch starts a new read, even for the same account.
-      const enabled = key === namespace
-      const scope = useMemo(() => enabled ? { key } : null, [key, enabled])
+      const url = accountUrl(key, input)
+      const scope = useMemo(() => url ? { key, url } : null, [key, url])
       const active = useRef<{ scope: typeof scope; signal: AbortSignal } | null>(null)
       const [remote, setRemote] = useState<{ readonly scope: typeof scope; readonly marker: EditorPreferenceValue; readonly readUnavailable?: boolean } | null>(null)
       useEffect(() => {
@@ -29,7 +39,7 @@ export function hostedReviewPreferences(fallback: EditorPreferences, input: { re
         const request = new AbortController()
         const { signal } = request
         active.current = { scope, signal }
-        void fetch(url, { headers, signal, credentials: 'same-origin', cache: 'no-store' }).then(async (reply) => {
+        void fetch(scope.url, { headers, signal, credentials: 'same-origin', cache: 'no-store' }).then(async (reply) => {
           if (!reply.ok) throw new Error('Review marker unavailable')
           const marker = await readMarker(reply)
           if (!signal.aborted) setRemote({ scope, marker })
@@ -40,8 +50,8 @@ export function hostedReviewPreferences(fallback: EditorPreferences, input: { re
         const request = active.current
         if (!request || request.scope !== scope || request.signal.aborted) throw new Error('Reload the editor before marking a version.')
         const checkpoint = Marker.safeParse(value)
-        if (field !== 'marker' || !checkpoint.success) throw new Error('This private preference stores only the Main review marker.')
-        const reply = await fetch(url, {
+        if (!scope || field !== 'marker' || !checkpoint.success) throw new Error('This private preference stores only the review marker.')
+        const reply = await fetch(scope.url, {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: request.signal,
           headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(checkpoint.data),
         })

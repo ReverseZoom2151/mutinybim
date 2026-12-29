@@ -2907,32 +2907,46 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const { model } = await reachableModel(user, summaryRoute[1]);
       return json(res, 200, await summaryOf(model.id));
     }
-    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/main-review-marker$/);
+    // A person's private "reviewed up to here" marker, on Main or on one branch or named copy they can open.
+    const reviewMarkerRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/(?:main-review-marker|copies\/([A-Za-z0-9_-]{1,64})\/review-marker)$/);
     if (reviewMarkerRoute?.[1] && (method === "GET" || method === "POST")) {
       if (!user) return json(res, 401, { error: "Sign in to see your personal review marker." });
       // Another tab can change the session cookie while the editor is open.
       // The page identity is a precondition only, never an authorization source.
       if (req.headers["x-expected-user-id"] !== user.id) return json(res, 409, { error: "Your sign-in changed. Reload the editor." });
-      const { model } = await reachableModel(user, reviewMarkerRoute[1]);
-      if (!models.savedVersions || !db.mainReviewMarker || !db.setMainReviewMarker) {
+      const copyId = reviewMarkerRoute[2] ?? null;
+      const { model, access } = await reachableModel(user, reviewMarkerRoute[1]);
+      const scopeId = copyId === null ? model.id : `${model.id}~${copyId}`;
+      // The same lineage rules as opening the copy: someone who can't open it gets the same answer as for a copy that doesn't exist.
+      const canOpenCopy = async () => copyId === null || !!parseBranchModelId(scopeId) && !!await models.copyAdmission(model.id, scopeId, user.id, access !== "view");
+      if (!await canOpenCopy()) return json(res, 404, { error: "No such copy on this model." });
+      const store = copyId === null
+        ? models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker && {
+          versions: models.savedVersions.bind(models, model.id), read: db.mainReviewMarker.bind(db, user.id, model.id),
+          write: db.setMainReviewMarker.bind(db, user.id, model.id) }
+        : models.copySavedVersions && db.copyReviewMarker && db.setCopyReviewMarker && {
+          versions: models.copySavedVersions.bind(models, model.id, scopeId), read: db.copyReviewMarker.bind(db, user.id, model.id, copyId),
+          write: db.setCopyReviewMarker.bind(db, user.id, model.id, copyId) };
+      if (!store) {
         if (method === "POST") return json(res, 409, { error: "This host can't keep a private review marker." });
         return json(res, 200, { marker: null });
       }
-      const marker: unknown = method === "GET" ? await db.mainReviewMarker(user.id, model.id) : await readJsonBody(req);
+      const marker: unknown = method === "GET" ? await store.read() : await readJsonBody(req);
       if (!isMainReviewMarker(marker)) {
-        if (method === "POST") return json(res, 400, { error: "Choose an exact saved version of Main." });
+        if (method === "POST") return json(res, 400, { error: copyId === null ? "Choose an exact saved version of Main." : "Choose an exact saved version of this copy." });
         return json(res, 200, { marker: null });
       }
       const checkpoint = marker;
-      const versions = await models.savedVersions(model.id);
+      const versions = await store.versions();
       // Opening a cold model may take long enough for sign-out or share revocation.
       if ((await sessionUser(req))?.id !== user.id) return json(res, 401, { error: "Sign in again and reload the editor." });
       await reachableModel(user, model.id);
-      if (!versions.some((version) => version.modelId === model.id && version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
+      if (!await canOpenCopy()) return json(res, 404, { error: "No such copy on this model." });
+      if (!versions.some((version) => version.modelId === scopeId && version.versionId === checkpoint.versionId && version.revision === checkpoint.revision)) {
         if (method === "POST") return json(res, 409, { error: "The exact saved version is no longer available." });
         return json(res, 200, { marker: null, missing: true });
       }
-      if (method === "POST") await db.setMainReviewMarker(user.id, model.id, checkpoint);
+      if (method === "POST") await store.write({ versionId: checkpoint.versionId, revision: checkpoint.revision });
       return json(res, 200, { marker: { versionId: checkpoint.versionId, revision: checkpoint.revision } });
     }
     const buildingModel = pathname.match(/^\/api\/projects\/([^/]+)\/building-model$/);
@@ -3049,7 +3063,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           branchReview = { version, id: detail.id, review, model: target, actions: detail.actions };
         } catch { return unavailable(); }
       }
-      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), accountCopyReviewMarkers: !!(models.copySavedVersions && db.copyReviewMarker && db.setCopyReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       const opening = branchReview && {
         title: branchReview.review.title, project: branchReview.review.project,
         mainRevision: branchReview.review.mainRevision, copyRevision: branchReview.model.revision,

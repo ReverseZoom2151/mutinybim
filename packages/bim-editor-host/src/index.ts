@@ -183,6 +183,8 @@ export interface EditorHostCapabilities {
   readonly reviewerProgress?: "tab" | "browser" | "account";
   /** Omit when all model scopes can use the account store. Other scopes stay tab-only. */
   readonly accountReviewModelId?: string;
+  /** With `accountReviewModelId`: its branches and named copies (`<model>~<copy>`) also use the account store. */
+  readonly accountReviewCopies?: boolean;
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
   /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */

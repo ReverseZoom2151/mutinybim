@@ -429,10 +429,12 @@ Versions again: it says "2 newer versions since you last reviewed", and
 seen. The marker is yours alone. It is not a model record, it is never
 shared, exported or shown to anyone else, and it does not change the model.
 Two named saves at one revision count separately, in save order. The local
-editor keeps the marker in this browser. The signed-in web app keeps it in
-your account for the main model, and checks you can open the model and that
-the version is one of its saved versions before it keeps it; on a branch or
-named copy it stays in the tab for now. If the marked version is gone,
+editor keeps the marker in this browser; on a branch or named copy it stays
+in the tab. The signed-in web app keeps it in your account, for the main
+model and for each branch and named copy apart. It checks you can open that
+model or copy and that the version is one of its own saved versions before it
+keeps it. Open a branch, mark one of its versions, and Main's marker stays
+where it was. If the marked version is gone,
 Versions asks you to mark a new one instead of guessing how much changed.
 
 ## Keys

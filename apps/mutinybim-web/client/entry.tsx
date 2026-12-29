@@ -52,6 +52,7 @@ interface PageData {
   readonly ifc: boolean
   readonly uploads: boolean
   readonly accountReviewMarkers: boolean
+  readonly accountCopyReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
@@ -84,6 +85,7 @@ function readPageData(): PageData {
     ifc: p.ifc === true,
     uploads: p.uploads === true,
     accountReviewMarkers: p.accountReviewMarkers === true,
+    accountCopyReviewMarkers: p.accountReviewMarkers === true && p.accountCopyReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
     mergeReviews: p.mergeReviews === true,
@@ -159,11 +161,11 @@ const host = {
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
-    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
+    providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId, copies: data.accountCopyReviewMarkers,
   }) : localHost.preferences,
   capabilities: {
     ...localHost.capabilities, hostName: 'MutinyBIM',
-    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
+    ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId, accountReviewCopies: data.accountCopyReviewMarkers } : { reviewerProgress: undefined }),
   },
 }
 

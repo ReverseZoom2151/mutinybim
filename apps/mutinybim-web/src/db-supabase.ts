@@ -253,6 +253,16 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
         body: { user_id: userId, model_id: modelId, version_id: marker.versionId, revision: marker.revision },
       });
     },
+    async copyReviewMarker(userId, modelId, copyId) {
+      const row = await selectOne("copy_review_markers", { select: "versionId:version_id,revision", user_id: eq(userId), model_id: eq(modelId), copy_id: eq(copyId) });
+      return isMainReviewMarker(row) ? { versionId: row.versionId, revision: row.revision } : null;
+    },
+    async setCopyReviewMarker(userId, modelId, copyId, marker) {
+      await request("/rest/v1/copy_review_markers?on_conflict=user_id,model_id,copy_id", {
+        method: "POST", prefer: "resolution=merge-duplicates",
+        body: { user_id: userId, model_id: modelId, copy_id: copyId, version_id: marker.versionId, revision: marker.revision },
+      });
+    },
 
     async userByIdentity(provider, subject) {
       const row = await selectOne("identities", { select: "user_id", provider: eq(provider), subject: eq(subject) });

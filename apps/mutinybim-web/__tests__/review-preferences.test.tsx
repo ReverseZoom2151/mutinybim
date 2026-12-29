@@ -89,3 +89,58 @@ it('loads each signed-in namespace afresh and ignores late reads and saves acros
   await reply(4, 'save')
   expect(screen.getByText(/"save"/)).toBeVisible()
 })
+
+it('with copies on, sends each branch of this model to its own account URL and keeps every other key in the tab', async () => {
+  const replies = new Map<string, { versionId: string; revision: number }>()
+  const reads = jest.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') replies.set(url, JSON.parse(String(init.body)) as { versionId: string; revision: number })
+    return { ok: true, json: async () => ({ marker: replies.get(url) ?? null }) } as Response
+  })
+  globalThis.fetch = reads as typeof fetch
+  const input = { userId: 'reviewer', modelId: 'main-model', providerId: 'host', copies: true }
+  const store = hostedReviewPreferences(memoryPreferences(), input)
+  function Scope({ namespace }: { readonly namespace: string }) {
+    const state = store.usePreferences(namespace, defaults)
+    return <>
+      <p>{state.loaded ? JSON.stringify(state.values.marker) : 'Loading'}</p>
+      <button onClick={() => void state.set('marker', { versionId: 'v4', revision: 4 })}>Set marker</button>
+    </>
+  }
+  const roof = reviewProgressNamespace('host', 'reviewer', 'main-model', 'main-model~roof')
+  const view = render(<Scope namespace={roof} />)
+  expect(await screen.findByText('null')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Set marker' }))
+  expect(await screen.findByText(JSON.stringify({ versionId: 'v4', revision: 4 }))).toBeInTheDocument()
+  expect(reads.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
+    ['/api/hosted/models/main-model/copies/roof/review-marker', 'GET'],
+    ['/api/hosted/models/main-model/copies/roof/review-marker', 'POST'],
+  ])
+  view.rerender(<Scope namespace={reviewProgressNamespace('host', 'reviewer', 'main-model', 'main-model~garden')} />)
+  expect(await screen.findByText('null')).toBeInTheDocument()
+  expect(reads).toHaveBeenLastCalledWith('/api/hosted/models/main-model/copies/garden/review-marker', expect.objectContaining({ headers: { 'x-expected-user-id': 'reviewer' } }))
+  const calls = reads.mock.calls.length
+  // Another model's branch, another person, a tab key, and a key in any other form never reach the account.
+  for (const namespace of [
+    reviewProgressNamespace('host', 'reviewer', 'main-model', 'other-model~roof'),
+    reviewProgressNamespace('host', 'someone-else', 'main-model', 'main-model~roof'),
+    reviewProgressNamespace('host', 'reviewer', 'main-model', 'main-model~roof', true),
+    roof.replace('","main-model~roof"', '", "main-model~roof"'),
+  ]) {
+    view.rerender(<Scope namespace={namespace} />)
+    expect(screen.getByText('null')).toBeInTheDocument()
+  }
+  expect(reads).toHaveBeenCalledTimes(calls)
+})
+
+it('without copies, a branch stays in the tab even for this model', () => {
+  const reads = jest.fn()
+  globalThis.fetch = reads as typeof fetch
+  const store = hostedReviewPreferences(memoryPreferences(), { userId: 'reviewer', modelId: 'main-model', providerId: 'host' })
+  function Scope() {
+    const state = store.usePreferences(reviewProgressNamespace('host', 'reviewer', 'main-model', 'main-model~roof'), defaults)
+    return <p>{state.loaded ? JSON.stringify(state.values.marker) : 'Loading'}</p>
+  }
+  render(<Scope />)
+  expect(screen.getByText('null')).toBeInTheDocument()
+  expect(reads).not.toHaveBeenCalled()
+})

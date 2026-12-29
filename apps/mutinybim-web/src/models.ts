@@ -791,6 +791,12 @@ export class ModelStore {
     return (await this.host(modelId)).registry.versions(modelId);
   }
 
+  /** One branch's or named copy's own saved versions, for the same private marker on that copy. */
+  async copySavedVersions(baseModelId: string, copyModelId: string): Promise<readonly SavedVersion[]> {
+    if (parseBranchModelId(copyModelId)?.baseModelId !== baseModelId) return [];
+    return (await this.host(baseModelId)).registry.versions(copyModelId);
+  }
+
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;
