@@ -90,7 +90,7 @@ export function showcaseCadOpeningSheet(model: ModelState): readonly Command[] {
       props: { level: "Level 2", scale: 30, discipline: "architecture", groupDisplay: { [CAD_OPENING_GROUP]: "show" } },
     },
     {
-      type: "create_sheet", sheetId: SHEET_ID, number: "A-1263", name: "WALL OPENING FROM A DXF LINE", discipline: "architecture",
+      type: "create_sheet", sheetId: SHEET_ID, number: "A-1263", name: "WALL OPENING FROM DXF", discipline: "architecture",
       group: "Architectural", sortOrder: 1263, titleBlock: "ansi_b_mutinybim",
     },
     {

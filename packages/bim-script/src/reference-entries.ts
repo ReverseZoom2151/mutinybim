@@ -3014,6 +3014,13 @@ export default defineScript({
     topics: ["daylight", "daylight factor", "daylighting", "daylight study", "overcast sky", "CIE sky", "sun position", "solar", "illuminance", "lux", "footcandles", "workplane", "glazing", "window", "skylight", "roof light", "architecture"],
   },
   {
+    name: "building.egressRoutes",
+    summary: "Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each. Stops are ids, room numbers, or door and stair marks. A stair must be named between two levels. Each stretch on a floor is walked for a body of the width you give, past everything modeled from 50 mm to 2 m above the floor and round holes in it; each stair is measured up its slope. Status, for each stretch and the whole route: continuous (a clear way was found), obstructed (something in blockedBy closes it, or a stair is narrower than width) or unknown (neither is shown, or something on the level couldn't be read), with the basis in words. lengthMm is null until every stretch is continuous. shared says how far two routes from one place run together. Give longest and longestShared to compare; no code limit is assumed. unreadIds makes a walk unknown until you look at each and list it in setAside. Not read: locks, swings, headroom, rails, ramps and signs. It is not a code check. To find the nearest door on one level use building.pathOfTravel. For a live sheet: documents.placeCalcBlock(ctx, sheet, \"architecture.egress_routes\", at, { options: { routes: \"Office: 201 > ST-1 > D9\", widthMm: 915 } }). Set reads: { all: true }. Edits nothing.",
+    signature: "egressRoutes(ctx: ScriptContext, spec: EgressRoutesSpec): EgressReport",
+    topics: ["egress route", "egress", "exit route", "way out", "travel distance", "common path", "exit access", "evacuation route", "route through a stair", "escape route", "blocked exit", "A-1150"],
+    example: kitExampleSource("egress-routes"),
+  },
+  {
     name: "building.checkLayout",
     summary: "Checks whether furniture and casework fit in a room, before or after you place them. Give `pieces` to try boxes that aren't in the model yet, or leave it out to check what stands in the room. Placed library parts such as a sofa count only when you name them in `also`. Each piece is `clear`, `clash` or `unknown`. A clash says what the piece runs into and the floor they share: outside the room, a body such as a wall or column at the same height, another piece, a door's swing, a door's clear path (`approach` deep, 48 in. unless you say) or a placed part's clearance. The touch allowance decides whether to report a clash. Reported overlaps give the full shared area. A wall cabinet above a counter doesn't clash with it. A piece is unknown when it hits nothing found but something on the level, listed in `unread`, couldn't be read. Look at each and list it in `setAside`, which also takes a piece you are about to move. Each piece is read as a box, or as the outline round a part. It applies no code, and doesn't check walking routes: use building.pathOfTravel. For a live sheet: documents.placeCalcBlock(ctx, sheet, \"architecture.room_layout\", at, { options: { spaceId } }). Set reads: { all: true }. Edits nothing.",
     signature: "checkLayout(ctx: ScriptContext, spec: RoomLayoutSpec): RoomLayoutResult",
@@ -4081,6 +4088,13 @@ export default defineScript({
     topics: ["view", "plan", "floor plan", "view range", "blank plan", "grid lines cut off", "under-slab", "underslab", "below slab", "viewBottom", "viewDepth", "viewDepthMm", "level above", "browser group", "browserGroup", "view folders", "view subfolder", "discipline folders", "nested views", "group views", "sort order", "detail level", "symbolScale", "annotative", "single line", "double line", "line code", "stacked runs", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "wall chase", "chase tag", "schematic offset", "section references", "reference disciplines", "beam sizes on mechanical plan", "overhead framing", "show beams on electrical plan", "structural labels", "member labels", "tags", "callouts", "hide drafting", "run_labels", "pipe_labels", "run_insulation", "part_marks", "space_labels", "room_labels", "explicit_tags", "hide pipe labels", "hide room labels", "hide insulation"],
   },
   {
+    name: "documents.floorPlans",
+    summary: "Makes a floor plan for each floor that has something to draw and no floor plan yet, as the IFC import's \"Make a floor plan for each floor\" does. Each shows every trade at 1/4\" = 1'-0\", named \"Level 1 plan\", and all share one box round the work on every floor plus 3 m, so they line up. `levels` (ids or names) limits it to those floors. `passedOver` says why a floor got none (nothing on it, or nothing a plan draws). `strays` counts single objects over 100 m from the rest, which the box leaves out. A plan it made before is never made again, even after someone renamed or deleted it. Linked models don't count. Needs `reads: { all: true }`. See the floor-plans example.",
+    signature: "floorPlans(ctx: ScriptContext, spec?: { levels?: readonly string[] }): { made: readonly { id: string; name: string; level: string }[]; passedOver: readonly { level: string; reason: string }[]; strays: number }",
+    example: layout(`${WALLS}\n    const plans = documents.floorPlans(ctx);\n    ctx.report("Floor plans", plans);`, "{ all: true }"),
+    topics: ["floor plan", "plan per floor", "plan per level", "plans for every level", "each floor", "missing floor plans", "imported levels", "ifc import"],
+  },
+  {
     name: "documents.planPicks",
     summary: "Lists the authored elements a saved floor or reflected ceiling plan's drawing can pick at a model point, best first, using its crop and visibility. Requires a complete model read. Does not read linked models, live camera state or editor selection locks. See the plan-picks example.",
     signature: "planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]",
@@ -4827,6 +4841,13 @@ export default defineScript({
     signature: "schoolLightingMinimum2020(area: Measure): SchoolLightingMinimum",
     example: layout(`    ctx.report("School lighting", electrical.schoolLightingMinimum2020(units.of("area", 1000, "ft2")));`, "{}"),
     topics: ["school lighting", "university lighting", "school load", "minimum lighting", "general lighting", "NEC 220.12", "Table 220.12", "VA/ft2", "classroom lighting"],
+  },
+  {
+    name: "electrical.racewayProduct",
+    summary: "Build a conduit body (LB, LL, LR, C or T) or a circular sweep from one drawing. Returns a part definition for save_part_types. Supply maker, catalog, source, conduitType, tradeInches, outsideDiameterMm and internalAreaMm2. Face the cover with the top hub up. Give offsets in X,Z on top and bottom, Y,Z on sides, X,Y on the back. Sweeps start along +X and turn toward +Y. Verify product listing, access and pull points separately.",
+    signature: "racewayProduct(ctx: ScriptContext, spec: RacewayProductSpec): PartTypeDefinition",
+    example: kitExampleSource("raceway-product"),
+    topics: ["conduit body", "conduit fitting", "conduit sweep", "manufactured sweep", "EMT fitting", "raceway fitting", "LB conduit body", "conduit hubs", "raceway product", "electrical.raceway_product"],
   },
   {
     name: "electrical.luminaireSourceEvidence",
@@ -8571,10 +8592,10 @@ export default defineScript({
   },
   {
     name: "ifc.mesh",
-    summary: "The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws). Parts of one shape share one file. Such a part can be moved, copied, deleted and scheduled; `shapeEditable` is always false. Null for any other element. Read-only.",
+    summary: "The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh (a triangulated or polygonal face set, a faceted brep): `digest` (sha384, the file is kept beside the model under it, never inline), `fileId` (its `mesh_file` record), `vertices`, `triangles`, `bounds` in the part's own frame (mm), `volumeMm3` and `areaMm2` measured from the mesh, `bytes`, and `loaded` (whether this host has the file, so the part draws). Parts of one shape share one file. Such a part can be moved, copied, deleted and scheduled; `shapeEditable` is always false. An IFC slab with slanted edges, which no slab or roof here holds, comes in this way too and exports as an IfcSlab again. Null for any other element. Read-only.",
     signature: "mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null",
     example: kitExampleSource("ifc-mesh"),
-    searchPhrases: ["imported mesh object", "what mesh file does this part use", "volume of an imported mesh", "triangle count of an imported object", "object imported as triangles", "IFC faceted brep imported as a part"],
+    searchPhrases: ["imported mesh object", "what mesh file does this part use", "volume of an imported mesh", "triangle count of an imported object", "object imported as triangles", "IFC faceted brep imported as a part", "volume of an imported sloped roof slab"],
     topics: ["ifc", "import", "imported", "mesh", "mesh file", "triangulated face set", "faceted brep", "tessellation", "volume", "surface area", "digest", "free-form"],
   },
   {
