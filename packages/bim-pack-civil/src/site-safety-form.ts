@@ -85,8 +85,12 @@ export const SITE_SAFETY_ZONE_SERIES_FORM: FormScheduleDef = {
     if (features.length === 0) return problem(skipped[0] ?? "Nothing in this model is marked as a site safety zone. Mark a zone, space or slab with site_safety.zone.");
     const periods = siteZoneSeries(model, features);
     const notSent = skipped.length ? ` Not exported: ${skipped.join(" ")}` : "";
-    // A zone left out (say, one following an undated stage) is named here too, not only under the table.
-    if (periods.length === 0) return problem(`No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.${notSent}`);
+    // A zone left out (say, one following an undated stage) is named here too,
+    // one line per zone: a single line would widen the table with every zone left out.
+    if (periods.length === 0) {
+      const below = skipped.length ? " Not exported: see the lines below." : "";
+      return { ...problem(`No zone has a window and no construction stage has planned dates, so every zone is in force all the time: see C-120.${below}`), notes: skipped };
+    }
     const names = new Map(features.map((f) => [f.id, f.name]));
     const list = (ids: readonly string[]) => (ids.length ? ids.map((id) => names.get(id) ?? id).join("; ") : "—");
     let before: readonly string[] = [];
