@@ -20,3 +20,4 @@ export { findBrowser, type AxNode, type AxTree, type Observation } from "./cdp/b
 export { checkColourSource, checkControlContrast, checkPaper, checkUnnamedControls, contrastRatio, type CheckResult } from "./qc/checks";
 export { overallOutcome, qcReport, type QcReport } from "./qc/report";
 export { qcTarget, runQc, type QcOptions, type QcRun } from "./qc/runner";
+export { checkStep, INTEGRITY_FLAGS, isCheckpoint, judgeSetup, progressCounts, PROGRESS_VERSION, resumeFrom, runScreenTask, STEP_VERDICTS, stepCheck, type Integrity, type ProgressCounts, type ResumePoint, type ScreenTask, type ScreenTaskResult, type SetupOutcome, type StepCheck, type StepCheckInput, type StepClaim, type StepOutput, type StepVerdict } from "./progress";
