@@ -5,10 +5,13 @@ import type { ScheduleDefinitionV2 } from "../definition";
 import type { SchedulePhase } from "../phase";
 import { columnDisplayOverride } from "./cell-text";
 import { cellAt } from "./column-values";
+import { csvNumber, csvRunsAsFormula, protectedText } from "./csv-cell";
 import type { ScheduleCsvColumnMap } from "./csv-fill";
 import { openScheduleWithFallback, scheduleProfile } from "./session";
 import { SCHEDULE_VARIES_TEXT, type RowSetColumn } from "./types";
 import { scheduleV1ToV2 } from "./v1";
+
+export { csvNumber, csvRunsAsFormula } from "./csv-cell";
 
 /**
  * A schedule's rows as CSV text (#2307, #2320): the file a dealer prices from,
@@ -21,11 +24,10 @@ import { scheduleV1ToV2 } from "./v1";
  *   CR or LF quoted, a quote inside doubled.
  * - UTF-8 with no byte-order mark. Units in headings are ASCII unit codes
  *   ("m2", not "m²") whenever the unit reads back from its code.
- * - A quantity is a plain number in the unit its heading names, to 12
- *   significant figures: the number the schedule holds, not the rounded text
- *   the sheet prints, so the file reads back to the same value.
+ * - A quantity is a plain number in the unit its heading names, retaining
+ *   the full precision of the value in that unit.
  * - A text value a spreadsheet would run as a formula (one starting with
- *   `=`, `+`, `-`, `@`, a tab or a CR, other than a plain negative number)
+ *   `=`, `+`, `-`, `@`, a tab or a line break, except plain negative numbers)
  *   gets a leading apostrophe, and is counted. Read back, such a cell keeps
  *   the apostrophe, so it is the one kind of cell that doesn't round trip.
  */
@@ -54,6 +56,8 @@ export interface ScheduleCsvExportColumn {
   readonly unit?: string;
   /** True when a typed value can go back into this column one row at a time (what a CSV fill can write). */
   readonly fillable: boolean;
+  /** Opaque writer destinations within this file. Two columns sharing one cannot both be filled. */
+  readonly destinations?: readonly number[];
 }
 
 export interface ScheduleCsvSkippedColumn {
@@ -83,29 +87,13 @@ export interface ScheduleCsvExport {
   readonly protectedCells: readonly ScheduleCsvProtectedCell[];
 }
 
-const FORMULA_START = /^[=+@\t\r]/;
-const PLAIN_NUMBER = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$|^[+-]?\.\d+$/;
 const NEEDS_QUOTES = /[",\r\n]/;
 const ASCII = /^[\x21-\x7e]+$/;
 
-/** True when a spreadsheet would run this text as a formula (the same rule the CSV fill refuses by). */
-export function csvRunsAsFormula(text: string): boolean {
-  return FORMULA_START.test(text) || (text.startsWith("-") && !PLAIN_NUMBER.test(text));
-}
-
 /** One CSV value: an apostrophe first when it would run as a formula, quoted when RFC 4180 asks. */
 export function csvField(text: string, protect = true): string {
-  const safe = protect && csvRunsAsFormula(text) ? `'${text}` : text;
+  const safe = protect ? protectedText(text) : text;
   return NEEDS_QUOTES.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
-/** A finite number as plain decimal text, to 12 significant figures, never in exponent form. */
-export function csvNumber(value: number): string {
-  if (!Number.isFinite(value)) return "";
-  const rounded = Number(value.toPrecision(12));
-  const plain = String(rounded === 0 ? 0 : rounded);
-  if (!/e/i.test(plain)) return plain;
-  return rounded.toFixed(20).replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
 }
 
 /** The unit text a heading names, chosen so `findUnit` reads it back as the same unit for this kind. */
@@ -120,10 +108,10 @@ export function scheduleCsvDefinitionOf(view: ViewElement): ScheduleDefinitionV2
   if (view.viewType !== "schedule") throw new ScheduleCsvExportError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule. A CSV is written from a schedule view.`);
   const props = view.props;
   if (props?.scheduleV2) {
-    if (props.scheduleV2.presentation.kind === "form") throw new ScheduleCsvExportError(`${view.name} is a form schedule (a panel or feeder form), not a list. A CSV is written from a list schedule.`);
+    if (props.scheduleV2.presentation.kind === "form") throw new ScheduleCsvExportError(`${view.name} is a form schedule, not a list. A CSV is written from a list schedule.`);
     return props.scheduleV2;
   }
-  if (props?.formSchedule) throw new ScheduleCsvExportError(`${view.name} is a form schedule (a panel or feeder form), not a list. A CSV is written from a list schedule.`);
+  if (props?.formSchedule) throw new ScheduleCsvExportError(`${view.name} is a form schedule, not a list. A CSV is written from a list schedule.`);
   if (props?.schedule) return scheduleV1ToV2(props.schedule);
   throw new ScheduleCsvExportError(`Schedule view "${view.name}" has no definition yet, so there is nothing to write.`);
 }
@@ -148,7 +136,13 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
   const defById = new Map(def.columns.map((c) => [c.id, c]));
   const skippedColumns: ScheduleCsvSkippedColumn[] = [];
   const written: { readonly column: RowSetColumn; readonly unit?: UnitCode; readonly out: ScheduleCsvExportColumn }[] = [];
-  const used = new Map<string, number>();
+  const used = new Set<string>();
+  const writers = new Map<string, number>();
+  const destination = (key: string) => {
+    const id = writers.get(key) ?? writers.size;
+    writers.set(key, id);
+    return id;
+  };
   for (const column of set.columns) {
     if (column.kind === "expand") {
       skippedColumns.push({ id: column.id, heading: column.heading, reason: "It lists nested rows under each row, which one CSV line can't hold." });
@@ -158,9 +152,17 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
     const unit = column.valueType === "quantity" && kind ? displayUnit(kind, profile, columnDisplayOverride(column, defById.get(column.id), profile)) : undefined;
     const unitText = unit && kind ? headingUnit(unit, kind) : undefined;
     const base = unitText ? `${column.heading} (${unitText})` : column.heading;
-    const seen = used.get(base) ?? 0;
-    used.set(base, seen + 1);
-    const csv = seen === 0 ? base : `${base} [${column.id}]`;
+    // The reader compares trimmed headings. Protect first, then disambiguate every final name,
+    // including a literal heading that already looks like one of the generated names.
+    const stem = protectedText(base).trim() || protectedText(column.id.trim() || "Column");
+    let csv = stem;
+    if (used.has(csv)) {
+      const qualified = `${stem} [${column.id}]`;
+      csv = qualified;
+      for (let n = 2; used.has(csv); n++) csv = `${qualified} [${n}]`;
+    }
+    used.add(csv);
+    const destinations = session.writeKeys?.(column.id).map(destination);
     written.push({
       column,
       ...(unit ? { unit } : {}),
@@ -172,6 +174,7 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
         ...(kind ? { quantityKind: kind } : {}),
         ...(unitText ? { unit: unitText } : {}),
         fillable: column.writer?.scope === "instance",
+        ...(destinations?.length ? { destinations } : {}),
       },
     });
   }
@@ -179,7 +182,7 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
   const protectedCells: ScheduleCsvProtectedCell[] = [];
   // Lines as the CSV fill numbers them: where each row starts, counting line breaks inside quoted values.
   const breaks = (text: string) => text.match(/\r\n|\r|\n/g)?.length ?? 0;
-  const head = written.map(({ out }) => csvField(out.csv)).join(",");
+  const head = written.map(({ out }) => csvField(out.csv, false)).join(",");
   const lines: string[] = [head];
   let line = 2 + breaks(head);
   for (let i = 0; i < set.rowCount; i++) {
@@ -197,7 +200,8 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
         return csvField(value);
       })
       .join(",");
-    lines.push(text);
+    // A single missing value is a row, distinct from an empty line between records.
+    lines.push(text || '""');
     line += 1 + breaks(text);
   }
   return {
@@ -215,15 +219,23 @@ export function writeScheduleCsv(model: ModelState, def: ScheduleDefinitionV2, o
 /**
  * The map that reads a file `writeScheduleCsv` wrote back through the CSV fill
  * (`checkScheduleCsv`, `stageScheduleCsvFill`): lines matched on `key` (a text
- * or choice column, by id or heading), and every other column a row can be
- * typed into, with its unit. Columns it can't fill are left out.
+ * or choice column, by id or unique heading), then one editable column per
+ * destination, with its unit, excluding aliases of the key.
  */
 export function scheduleCsvFillMap(file: Pick<ScheduleCsvExport, "columns">, key: string): { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[] } {
-  const found = file.columns.find((c) => c.id === key) ?? file.columns.filter((c) => c.heading.toLowerCase() === key.trim().toLowerCase())[0];
+  const byId = file.columns.find(c => c.id === key);
+  const matches = file.columns.filter(c => c.heading.trim().toLowerCase() === key.trim().toLowerCase());
+  if (!byId && matches.length > 1) throw new ScheduleCsvExportError(`Several columns have the heading "${key}". Give the column id to match lines on.`);
+  const found = byId ?? matches[0];
   if (!found) throw new ScheduleCsvExportError(`The file has no column "${key}" to match lines on. Its columns are: ${file.columns.map((c) => c.id).join(", ")}.`);
   if (found.valueType !== "text" && found.valueType !== "choice") throw new ScheduleCsvExportError(`Match lines on a text column such as a mark; "${found.heading}" holds ${found.valueType} values.`);
+  const mapped = new Set(found.destinations);
   const columns = file.columns
-    .filter((c) => c.id !== found.id && c.fillable)
+    .filter((c) => {
+      if (c.id === found.id || !c.fillable || c.destinations?.some(d => mapped.has(d))) return false;
+      c.destinations?.forEach(d => mapped.add(d));
+      return true;
+    })
     .map((c): ScheduleCsvColumnMap => ({ csv: c.csv, column: c.id, ...(c.unit ? { unit: c.unit } : {}) }));
   return { match: { csv: found.csv, column: found.id }, columns };
 }

@@ -17,9 +17,10 @@ describe("Showcase G-475 CSV export of a schedule", () => {
     const { file } = showcaseCsvExport(model);
     expect(file.text).toBe([
       "MARK,RUN LENGTH (ft),NOTE",
-      "CSV-1,8.20209973753,Checked on site",
+      "CSV-1,8.202099737532809,Checked on site",
       "CSV-2,,Length to follow",
-      "CSV-3,8,From supplier list",
+      // G-467 fills 96 inches through the saved millimetre parameter. Keep its actual stored precision.
+      "CSV-3,7.999999999999998,From supplier list",
       "CSV-4,,",
       "",
     ].join("\r\n"));
@@ -41,7 +42,7 @@ describe("Showcase G-475 CSV export of a schedule", () => {
 
   it("prints the file and the read-back beside the schedule", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, CSV_EXPORT_SHEET, { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ").replace(/&#39;|&apos;/g, "'");
-    for (const text of ["CSV EXPORT OF A SCHEDULE", "THE SCHEDULE AS A CSV FILE", "EQUIPMENT, AS WRITTEN TO CSV", "MARK,RUN LENGTH (ft),NOTE", "CSV-1,8.20209973753,CHECKED ON SITE", "READ BACK BY MARK", "MATCHED BY MARK: 4 OF 4 LINES FIND"]) {
+    for (const text of ["CSV EXPORT OF A SCHEDULE", "THE SCHEDULE AS A CSV FILE", "EQUIPMENT, AS WRITTEN TO CSV", "MARK,RUN LENGTH (ft),NOTE", "CSV-1,8.202099737532809,CHECKED ON SITE", "READ BACK BY MARK", "MATCHED BY MARK: 4 OF 4 LINES FIND"]) {
       expect(svg).toContain(text);
     }
   });

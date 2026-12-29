@@ -8,7 +8,7 @@
  */
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { exportTo, exportReportOf, ExportTargetError } from "@permitzip/bim-kernel/formats";
-import { parseScheduleCsv } from "@permitzip/bim-kernel/schedules";
+import { csvField, csvNumber, parseScheduleCsv, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, documents, equipment, parts, runScript, sliceModel, units, type ScheduleCsvCheck, type ScheduleCsvText, type ScheduleRows, type ScriptContext, type ScriptDefinition } from "../src";
 
@@ -28,14 +28,14 @@ const NOTES: Readonly<Record<string, string | undefined>> = {
 };
 const LENGTHS_MM: Readonly<Record<string, number | undefined>> = { "B-1": 2500, "B-2": 2438.4, "B-3": 1000 / 3, "B-4": undefined, "B-5": 900, "B-6": 12, "B-7": 0.5 };
 
-async function setup(unitSystem: "metric" | "imperial"): Promise<ModelState> {
+async function setup(unitSystem: "metric" | "imperial", minimum = 0): Promise<ModelState> {
   const empty: ModelState = { modelId: "csv-export", revision: 0 as Revision, elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem } };
   const script = defineScript({
     kind: "layout", reads: { levels: true }, parameters: {},
     run(ctx) {
       const level = building.level(ctx, { id: "level", name: "Ground", elevation: units.mm(0) });
       const box = parts.part("Supplied box", { type: "Standard", category: "generic" });
-      box.instanceParam("run_length", { label: "Run length", kind: "length", min: 0 });
+      box.instanceParam("run_length", { label: "Run length", kind: "length", min: minimum });
       box.instanceParam("note", { label: "Note", kind: "text" });
       box.param("rating", { label: "Rating", value: 5, unit: "kw" });
       box.box({ length: units.mm(400), width: units.mm(400), height: units.mm(400) });
@@ -46,10 +46,24 @@ async function setup(unitSystem: "metric" | "imperial"): Promise<ModelState> {
         const length = LENGTHS_MM[mark];
         equipment.place(ctx, {
           id: `p-${mark}`, level, type: TYPE, at: { x: units.mm(1000 * n), y: units.mm(0) }, mark,
-          values: { ...(note !== undefined ? { note } : {}), ...(length !== undefined ? { run_length: length } : {}) },
+          values: { ...(note !== undefined ? { note } : {}), ...(length !== undefined ? { run_length: Math.max(minimum, length) } : {}) },
         });
       }
       documents.schedule(ctx, { id: "sched", name: "Box schedule", classes: ["gen.generic_model"], columns: ["mark", "run_length", "note", "rating"], sort: ["mark"] });
+      const base = scheduleV1ToV2({ title: "Aliases", category: "generic", columns: [{ field: "mark" }, { field: "note" }] });
+      ctx.edit({
+        type: "create_view", viewType: "schedule", name: base.name, viewId: "aliases",
+        props: { scheduleV2: { ...base, columns: [
+          { id: "mark", kind: "field", path: "mark", heading: "+MARK" },
+          { id: "mark_copy", kind: "field", path: "mark", heading: "Second mark" },
+          { id: "note", kind: "field", path: "param.note", heading: "+NOTE" },
+          { id: "note_copy", kind: "field", path: "param.note", heading: "+NOTE" },
+          { id: "literal", kind: "field", path: "param.note", heading: "'+NOTE [note_copy]" },
+          { id: "trimmed", kind: "field", path: "param.note", heading: "  '+NOTE  " },
+        ] } },
+      });
+      ctx.edit({ type: "create_view", viewType: "schedule", name: "Only notes", viewId: "only-notes",
+        props: { scheduleV2: { ...base, name: "Only notes", columns: [{ id: "note", kind: "field", path: "param.note", heading: "Notes" }] } } });
       building.level(ctx, { id: "upper", name: "Upper", elevation: units.mm(3000) });
     },
   });
@@ -123,11 +137,11 @@ describe("documents.scheduleCsv", () => {
     expect(file.text).toContain('"Two\nlines"');
     const notes = parseScheduleCsv(file.text).slice(1).map((r) => r.fields[2]);
     expect(notes).toEqual(["Checked, on site", 'Says "hold"', "Two\nlines", "", "'=SUM(A1:A9)", "-5", "'@cmd"]);
-        // B-3's note holds a line break, so B-5 starts on line 7 of the file, as the fill counts lines.
+    // B-3's note holds a line break, so B-5 starts on line 7 of the file, as the fill counts lines.
     expect(file.protectedCells).toEqual([{ line: 7, column: "note" }, { line: 9, column: "note" }]);
-    // A long number never comes out in exponent form or with float noise.
+    // A long number retains its original precision without exponent notation.
     expect(file.text).toContain(",2438.4,");
-    expect(file.text).toContain(",333.333333333,");
+    expect(file.text).toContain(",333.3333333333333,");
   });
 
   it("reads back through the CSV fill's dry run by key with nothing to change", async () => {
@@ -159,6 +173,53 @@ describe("documents.scheduleCsv", () => {
           else expect(cell.value).toBe(cell.priorValue);
         }
       }
+    }
+  });
+
+  it.each([2500, 77])("keeps the exact %i mm minimum when read back from feet", async minimum => {
+    const model = await setup("imperial", minimum);
+    const file = await fileOf(model);
+    const fill = file.fill;
+    if (!fill) throw new Error("no fill map");
+    const check = await read(model, ctx => documents.previewScheduleCsv(ctx, "sched", { csv: file.text, ...fill })) as ScheduleCsvCheck;
+    const length = check.lines.find(l => l.key === "B-7")?.cells.find(c => c.column === "run_length");
+    expect(length).toMatchObject({ status: "applies", value: minimum / 1000, priorValue: minimum / 1000 });
+    const changed = file.text.replace(`B-7,${parseScheduleCsv(file.text).at(-1)?.fields[1]},`, "B-7,0.01,");
+    const preview = await read(model, ctx => documents.previewScheduleCsv(ctx, "sched", { csv: changed, ...fill })) as ScheduleCsvCheck;
+    expect(preview.lines.find(l => l.key === "B-7")?.status).toBe("invalid");
+  });
+
+  it("maps protected headings uniquely and writes each destination once, excluding key aliases", async () => {
+    const file = await read(metric, ctx => documents.scheduleCsv(ctx, "aliases", { key: "mark_copy" })) as ScheduleCsvText;
+    const headings = parseScheduleCsv(file.text)[0]?.fields ?? [];
+    expect(headings).toEqual(file.columns.map(c => c.csv));
+    await expect(read(metric, ctx => documents.scheduleCsv(ctx, "aliases", { key: "+NOTE" }))).rejects.toThrow(/column id/);
+    expect(new Set(headings.map(h => h.trim())).size).toBe(6);
+    expect(file.fill).toEqual({ match: { csv: "Second mark", column: "mark_copy" }, columns: [{ csv: "'+NOTE", column: "note" }] });
+    const fill = file.fill;
+    if (!fill) throw new Error("no fill map");
+    const check = await read(metric, ctx => documents.previewScheduleCsv(ctx, "aliases", { csv: file.text, ...fill })) as ScheduleCsvCheck;
+    expect(check.lines).toHaveLength(7);
+    expect(check.lines.every(l => l.status === "ready" || l.status === "nothing_to_apply")).toBe(true);
+  });
+
+  it("keeps a row with one missing cell distinct from a blank line", async () => {
+    const file = await read(metric, ctx => documents.scheduleCsv(ctx, "only-notes")) as ScheduleCsvText;
+    const rows = parseScheduleCsv(file.text + "\r\n");
+    expect(rows).toHaveLength(file.rows + 1);
+    expect(rows.filter(r => r.fields[0] === "")).toHaveLength(1);
+  });
+
+  it("guards a formula after whitespace without losing commas, quotes or line breaks", () => {
+    const raw = '  =SUM("a,b")\r\nnext';
+    expect(parseScheduleCsv(csvField(raw))[0]?.fields).toEqual(["'" + raw]);
+    expect(csvField("-0.25")).toBe("-0.25");
+  });
+
+  it("writes every finite magnitude as plain decimal text without changing the number", () => {
+    for (const n of [0, -5, 1e21, -1e-21, 1.25e-24, Number.MIN_VALUE, Number.MAX_VALUE, Math.PI]) {
+      expect(csvNumber(n)).toMatch(/^-?\d+(?:\.\d+)?$/);
+      expect(Number(csvNumber(n))).toBe(n);
     }
   });
 

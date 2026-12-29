@@ -4427,7 +4427,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
   it("schedule-csv-export on Showcase: writes G-467's schedule as CSV, reads it back by mark with nothing to change, then asks for the file (#2307, #2320)", async () => {
     const r = await runExample(KIT_EXAMPLE_SOURCES["schedule-csv-export"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(r.report?.find((x) => x.label === "Headings")?.value).toEqual(["MARK", "RUN LENGTH (ft)", "NOTE"]);
-    expect(String(r.report?.find((x) => x.label === "CSV")?.value)).toMatch(/^MARK,RUN LENGTH \(ft\),NOTE\r\nCSV-1,8\.20209973753,Checked on site\r\n/);
+    expect(String(r.report?.find((x) => x.label === "CSV")?.value)).toMatch(/^MARK,RUN LENGTH \(ft\),NOTE\r\nCSV-1,8\.202099737532809,Checked on site\r\n/);
     expect(r.report?.find((x) => x.label === "Read back")?.value).toMatchObject({ lines: 4, changed: [], unmatched: [] });
     // The host wrote the file through the csv export target: the same bytes the script read, counted on its row.
     const [file] = r.exported ?? [];
@@ -4442,7 +4442,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const r = await run("schedule-csv-export");
     const text = String(r.report?.find((x) => x.label === "CSV")?.value);
     // 2438.4 mm is 8 ft exactly; quotes are doubled and a comma is quoted.
-    expect(text).toMatch(/\r\nCSV-1,8\.20209973753,"Checked, on site"\r\nCSV-2,,Length to follow\r\nCSV-3,8,"Marked ""hold"""\r\n/);
+    expect(text).toMatch(/\r\nCSV-1,8\.202099737532809,"Checked, on site"\r\nCSV-2,,Length to follow\r\nCSV-3,8,"Marked ""hold"""\r\n/);
     expect(r.report?.find((x) => x.label === "Read back")?.value).toMatchObject({ lines: 4, changed: [], unmatched: [] });
     const [file] = r.exported ?? [];
     expect(file?.filePath && (await readFile(file.filePath, "utf8"))).toBe(text);
