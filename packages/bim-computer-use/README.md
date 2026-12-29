@@ -77,6 +77,31 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Consent (#3501)
+
+`src/consent.ts` records the person's opt-in as a grant. Our code makes the
+request from the policy: a random nonce, the mode, the policy's digest, the
+hosts, actions and limits, a summary we wrote, a two-minute expiry, the grant's
+idle and absolute timeouts, and a `sha384` digest over all of it.
+
+- **Only the terminal answers.** `askInTerminal` asks in an interactive
+  terminal only, never on piped input. Only `yes` allows. Anything else, end of
+  input or no answer before the request expires is no. An answer object made
+  anywhere else (a file, an environment variable, a tool argument, a model
+  message) is refused, even with the right fields.
+- **The answer quotes the digest.** A changed request, another request's
+  answer, an expired request or a policy changed since asking is a refusal.
+- **The grant covers only that request.** Its mode, policy, actions and hosts.
+  Read-only does not cover interact, and interact will not cover desktop. It
+  ends after the idle timeout (5 min by default) or the absolute timeout (the
+  policy's session limit by default), or if the clock goes backwards.
+  `revoke()` is the stop key. An ended grant never comes back.
+- **Trace header.** `grant.header()` gives the request digest, the summary
+  shown and the answer time.
+
+The grant allows screen work only. It never approves a model edit. The QC
+runner does not ask for it yet; wiring it in is the next step.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode
