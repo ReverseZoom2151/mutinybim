@@ -1,4 +1,5 @@
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { CalcRangeError, roundTo, type Sourced } from "./calc-inputs";
 import { printableCalcText } from "./calc-words";
 import { SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_INPUTS_NOTE, runSeismicBaseShear, seismicBaseShearInputSchema } from "./seismic-elf";
 
@@ -19,7 +20,7 @@ export const SEISMIC_BASE_SHEAR_SOURCED_KEYS = ["sds_g", "sd1_g", "s1_g", "tl_s"
 export const SEISMIC_BASE_SHEAR_NUMBER_KEYS = ["hn_ft", "w_kip", "t_computed_s"] as const;
 const KNOWN = new Set<string>([...SEISMIC_BASE_SHEAR_SOURCED_KEYS, ...SEISMIC_BASE_SHEAR_SOURCED_KEYS.map((k) => `${k}_source`), ...SEISMIC_BASE_SHEAR_NUMBER_KEYS, "mark", "useBuiltinFallback"]);
 
-const fmt = (v: number, places: number) => (Math.round(v * 10 ** places) / 10 ** places).toLocaleString("en-US", { maximumFractionDigits: places });
+const fmt = (v: number, places: number) => roundTo(v, places).toLocaleString("en-US", { maximumFractionDigits: places });
 const text = (s: string) => printableCalcText(s).replace(/≥/g, ">=").replace(/§/g, "");
 
 /** The block's flat options as the calc's inputs. An option it doesn't know is refused, never dropped. */
@@ -47,10 +48,19 @@ export function seismicBaseShearSheetSpec(request: CalcSheetBuildRequest): CalcS
     return { refused: `The seismic base shear block's options aren't complete: ${first ? `${first.path.join(".") || "options"}: ${first.message}` : "check them"}` };
   }
   const i = parsed.data;
-  const out = runSeismicBaseShear(i);
-  const r = out.detail;
+  let r: ReturnType<typeof runSeismicBaseShear>["detail"];
+  try {
+    r = runSeismicBaseShear(i).detail;
+  } catch (error) {
+    if (error instanceof CalcRangeError) return { refused: error.message };
+    throw error;
+  }
   const mark = request.options?.mark;
   const typed = (key: string, label: string, unit: string, value: number, basis: string): CalcSheetInput => ({ key, label: text(label), unit, bind: { from: "typed", value }, basis: text(basis) });
+  // The standard block rounds its Value column to three places. Retain the
+  // given precision next to the source, especially just below the S1 cutoff.
+  const given = (key: string, label: string, unit: string, { value, source }: Sourced) =>
+    typed(key, label, unit, value, roundTo(value, 3) === value ? source : `Given ${value} (${source})`);
   const periodBasis =
     r.periodBasis === "approximate"
       ? `Ta = Ct x hn^x = ${i.ct.value} x ${i.hn_ft}^${i.x.value} (12.8.2.1)`
@@ -58,13 +68,17 @@ export function seismicBaseShearSheetSpec(request: CalcSheetBuildRequest): CalcS
         ? `Computed ${i.t_computed_s} s, capped at Cu x Ta (12.8.2)`
         : `Computed ${i.t_computed_s} s, not above Cu x Ta (12.8.2)`;
   const inputs: CalcSheetInput[] = [
-    typed("sds", "SDS (g)", "1", i.sds_g.value, i.sds_g.source),
-    typed("sd1", "SD1 (g)", "1", i.sd1_g.value, i.sd1_g.source),
-    typed("tl", "TL", "s", i.tl_s.value, i.tl_s.source),
-    typed("r", "R", "1", i.r.value, i.r.source),
-    typed("ie", "Ie", "1", i.ie.value, i.ie.source),
+    given("sds", "SDS (g)", "1", i.sds_g),
+    given("sd1", "SD1 (g)", "1", i.sd1_g),
+    ...(i.s1_g ? [given("s1", "S1 (g)", "1", i.s1_g)] : []),
+    given("tl", "TL", "s", i.tl_s),
+    given("r", "R", "1", i.r),
+    given("ie", "Ie", "1", i.ie),
     typed("hn", "Structural height hn", "ft", i.hn_ft, "Typed on the block"),
-    typed("t", "Period used T", "s", Math.round(r.tS * 10000) / 10000, periodBasis),
+    given("ct", "Period coefficient Ct", "1", i.ct),
+    given("x", "Period exponent x", "1", i.x),
+    ...(i.cu ? [given("cu", "Period limit coefficient Cu", "1", i.cu)] : []),
+    typed("t", "Period used T", "s", roundTo(r.tS, 4), periodBasis),
     // Unrounded, so V on the sheet is the calc's V before its own rounding.
     typed("cs", "Seismic response coefficient Cs", "1", r.cs, `Eq. ${r.governs} sets it`),
     typed("w", "Effective seismic weight W", "kip", i.w_kip, "Typed on the block"),

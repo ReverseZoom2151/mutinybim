@@ -146,6 +146,38 @@ describe("the live block", () => {
     expect(spec.citations.some((c) => c.note === SEISMIC_BASE_SHEAR_INPUTS_NOTE)).toBe(true);
   });
 
+  it("retains every period coefficient and the governing S1 value with independent sources", () => {
+    const options = {
+      ...OPTIONS, ct_source: "Ct source", x_source: "x source", cu: 1.4, cu_source: "Cu source",
+      t_computed_s: 3, sd1_g: 0.2, s1_g: 0.75, s1_g_source: "S1 source",
+    };
+    const spec = seismicBaseShearSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    for (const [key, given, basis] of [
+      ["ct", 0.02, "Ct source"], ["x", 0.75, "x source"], ["cu", 1.4, "Cu source"], ["s1", 0.75, "S1 source"],
+    ] as const) {
+      expect(spec.inputs.find((i) => i.key === key)).toMatchObject({
+        bind: { from: "typed", value: given }, basis,
+      });
+    }
+    expect(spec.inputs.find((i) => i.key === "t")?.basis).toContain("Computed 3 s, capped");
+    expect(spec.sections?.[0]?.rows[3]?.[3]).toBe("SETS Cs");
+  });
+
+  it("retains the given precision just below the S1 floor threshold", () => {
+    const spec = seismicBaseShearSheetSpec({ options: { ...OPTIONS, s1_g: 0.5999 } });
+    if ("refused" in spec) throw new Error(spec.refused);
+    expect(spec.inputs.find((i) => i.key === "s1")?.basis).toBe(`Given 0.5999 (${SRC})`);
+    expect(spec.sections?.[0]?.rows[3]?.[2]).toBe("not applicable (S1 below 0.6g)");
+  });
+
+  it("refuses overflow on the live block even when all the individual inputs are finite", () => {
+    for (const values of [{ r: Number.MIN_VALUE }, { ie: Number.MIN_VALUE }]) {
+      const result = seismicBaseShearSheetSpec({ options: { ...OPTIONS, hn_ft: 60, ...values } });
+      expect(result).toEqual({ refused: expect.stringContaining("finite numeric range") });
+    }
+  });
+
   it("says the S1 floor is not checked when S1 isn't given", () => {
     const { s1_g: _v, s1_g_source: _s, ...noS1 } = OPTIONS;
     const spec = seismicBaseShearSheetSpec({ options: noS1 });

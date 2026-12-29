@@ -50,9 +50,16 @@ export function notChecked(message: string): CalcIssueRow {
   return { severity: "warning", message: `Not checked: ${message}`, cite: [] };
 }
 
+/** A calculated value cannot be represented, even with valid finite inputs. */
+export class CalcRangeError extends RangeError {
+  constructor() {
+    super("Result is outside the finite numeric range. Check the input magnitudes and units.");
+  }
+}
+
 /** The registry turns a thrown range error into a refusal. JSON would silently encode Infinity as null. */
 export function roundTo(value: number, places: number): number {
-  if (!Number.isFinite(value)) throw new RangeError("Result is outside the finite numeric range. Check the input magnitudes and units.");
+  if (!Number.isFinite(value)) throw new CalcRangeError();
   const scale = 10 ** places;
   const scaled = value * scale;
   return Number.isFinite(scaled) ? Math.round(scaled) / scale : value;

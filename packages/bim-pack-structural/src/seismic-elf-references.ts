@@ -20,7 +20,7 @@ export const SEISMIC_BASE_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
     label: "60 ft building, Cs = SDS/(R/Ie) governs",
     inputs: BASE,
     expect: {
-      ta: { value: 0.4311, unit: "s", tol: 0.0002 },
+      ta: { value: 0.4312, unit: "s", tol: 0.00005 },
       cs: { value: 0.125, unit: "ratio", tol: 0.000001 },
       cs_governs: { value: "Eq. 12.8-2" },
       base_shear: { value: 250, unit: "kip", tol: 0.01 },
@@ -28,9 +28,9 @@ export const SEISMIC_BASE_SHEAR_REFERENCES: readonly CalcReferenceCase[] = [
     source: {
       kind: "hand",
       steps: [
-        "Ta = Ct × hn^x = 0.02 × 60^0.75 = 0.02 × 21.556 = 0.4311 s; no computed period, so T = Ta",
+        "Ta = Ct × hn^x = 0.02 × 60^0.75 = 0.02 × 21.558247 = 0.431165 s, or 0.4312 s; no computed period, so T = Ta",
         "Eq. 12.8-2: Cs = SDS / (R/Ie) = 1.0 / (8 / 1.0) = 0.125",
-        "Eq. 12.8-3 (T ≤ TL = 8 s): upper limit SD1 / (T × R/Ie) = 0.6 / (0.4311 × 8) = 0.1740 > 0.125, so it does not govern",
+        "Eq. 12.8-3 (T ≤ TL = 8 s): upper limit SD1 / (T × R/Ie) = 0.6 / (0.431165 × 8) = 0.17395 > 0.125, so it does not govern",
         "Eq. 12.8-5: lower limit max(0.044 × SDS × Ie, 0.01) = 0.044 < 0.125; S1 = 0.5g < 0.6g, so Eq. 12.8-6 does not apply",
         "V = Cs × W = 0.125 × 2,000 kip = 250 kip",
       ],

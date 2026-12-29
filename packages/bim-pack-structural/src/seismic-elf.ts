@@ -1,6 +1,6 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { givenCite, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { CalcRangeError, givenCite, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
 import { SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_CALC_VERSION } from "./seismic-elf-id";
 import { SEISMIC_BASE_SHEAR_REFERENCES } from "./seismic-elf-references";
 
@@ -106,7 +106,11 @@ export function seismicBaseShear(i: z.output<typeof seismicBaseShearInputSchema>
   let governs: SeismicBaseShearResult["governs"];
   if (floor > upper) governs = typeof csMinS1 === "number" && csMinS1 > csMin ? "12.8-6" : "12.8-5";
   else governs = csMax < csEq2 ? csMaxEq : "12.8-2";
-  return { taS: ta, tS: t, periodBasis, csEq2, csMax, csMaxEq, csMin, csMinS1, cs, governs, baseShearKip: cs * i.w_kip };
+  // Each of these is strictly positive on valid inputs. An overflowing
+  // denominator can otherwise silently turn a limit into zero.
+  const baseShearKip = cs * i.w_kip;
+  if (![ta, t, csEq2, csMax, baseShearKip].every((n) => Number.isFinite(n) && n > 0)) throw new CalcRangeError();
+  return { taS: ta, tS: t, periodBasis, csEq2, csMax, csMaxEq, csMin, csMinS1, cs, governs, baseShearKip };
 }
 
 const GOVERNS_CITE: Readonly<Record<SeismicBaseShearResult["governs"], CalcCitation>> = {
