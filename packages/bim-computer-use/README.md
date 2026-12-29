@@ -76,6 +76,16 @@ executable if it is not in the usual place.
   error text. The runner requires a private folder outside source trees and
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
+- **Protected fields (#3502).** `fieldProtection` decides from attributes and
+  flags alone whether a field holds a credential, identity, one-time code or
+  payment detail: hidden and password inputs; type, autocomplete, id, name,
+  placeholder, aria-label or title naming a password, passcode, user name,
+  email, phone, mobile or one-time code, or the whole words otp, 2fa, mfa or
+  tel; credential and payment autofill tokens; a secret container; a password
+  flag that is not a known "no". Facts that could not be read count as
+  protected. `readFieldValue` calls the value accessor only for a field that is
+  not protected and otherwise gives the fixed `<protected field>` marker. The
+  drivers do not use it yet.
 
 ## Not in this slice
 
