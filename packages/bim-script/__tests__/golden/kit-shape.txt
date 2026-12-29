@@ -1103,6 +1103,7 @@ routes.tracePath :: tracePath(ctx: ScriptContext, segmentIds: readonly string[])
 routes.trimExtend :: trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void
 schedule.addStage :: addStage(ctx: ScriptContext, spec: AddScheduleStageSpec): string
 schedule.analyzeGantt :: analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis
+schedule.assetHandover :: assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook
 schedule.assetRegister :: assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister
 schedule.assignElements :: assignElements(ctx: ScriptContext, stageId: string | null, elementIds: readonly string[]): void
 schedule.billOfMaterials :: billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials

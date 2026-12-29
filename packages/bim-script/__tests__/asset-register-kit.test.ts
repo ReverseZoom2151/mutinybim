@@ -103,7 +103,19 @@ describe("asset register in the kit (#2263)", () => {
     await expect(run((ctx) => { place(ctx); parts.setAssetCare(ctx, "t.pump", { warrantyStart: "soon" }); })).rejects.toThrow(/parts\.setAssetCare: Pump Inline: "soon" isn't a date written YYYY-MM-DD/);
     await expect(run((ctx) => { place(ctx); parts.setWarrantyStart(ctx, "P-1", "2027-01-01"); })).rejects.toThrow(/keeps one warranty start for every unit/);
     await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { categories: ["boiler" as never] }); })).rejects.toThrow(/"boiler" isn't a part category/);
-    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { space: ["x"] } as never); })).rejects.toThrow(/space isn't an option/);
+    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { space: ["x"] } as never); })).rejects.toThrow(/Unknown schedule\.assetRegister option "space" .*"spaces"/);
+  });
+
+  it("rejects schedule creation keys and arrays as filters before returning an unfiltered register", async () => {
+    for (const read of [schedule.assetHandover, schedule.assetRegister]) {
+      await expect(run((ctx) => { read(ctx, { id: "P-1" } as never); })).rejects.toThrow(/Unknown .* option "id"/);
+      await expect(run((ctx) => { read(ctx, { name: "Pump" } as never); })).rejects.toThrow(/Unknown .* option "name"/);
+      await expect(run((ctx) => { read(ctx, [] as never); })).rejects.toThrow(/options as an object/);
+    }
+    await run((ctx) => {
+      place(ctx);
+      expect(documents.assetRegisterSchedule(ctx, { id: "register", name: "Register" })).toBe("register");
+    });
   });
 
   it("refuses to read the register from a slice that would make spaces or systems read missing", async () => {
