@@ -55,7 +55,7 @@ export function classificationRefsByObject(file: StepFile, relations: readonly R
       code = reference?.type === "IFCCLASSIFICATIONREFERENCE" ? codeOf(file, reference) : null;
       if (code) {
         let list = interned.get(code.system);
-        if (!list) interned.set(code.system, (list = new Map()));
+        if (!list) interned.set(code.system, (list = new Map<string, ImportClassificationRef>()));
         const existing = list.get(code.code);
         if (existing) code = existing;
         else list.set(code.code, code);
