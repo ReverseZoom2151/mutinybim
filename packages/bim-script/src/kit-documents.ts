@@ -1953,6 +1953,13 @@ export interface ViewChanges {
    * grey what earlier steps put in this way.
    */
   readonly halftoneElements?: readonly string[];
+  /**
+   * Replaces the individual element ids whose seen faces this view hatches (`[]` clears them): diagonal lines, as a
+   * drafting region draws them, hidden where something nearer covers the face, so the elements read on a black and
+   * white print. 3D views, sections and elevations draw it; a hidden element stays hidden. Install sheets hatch each
+   * step's own elements this way.
+   */
+  readonly hatchedElements?: readonly string[];
   /** Plans and sections: hide clearance outlines and labels with false. Checks still run. Default true. */
   readonly showClearanceOutlines?: boolean;
   /** Show text inside visible clearance zones. Default true. */
@@ -1997,7 +2004,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -3276,6 +3283,8 @@ export interface ViewSettingsReport {
   readonly hiddenElementIds: readonly string[];
   /** Elements this view draws halftone by id (`setView`'s `halftoneElements`). */
   readonly halftoneElementIds: readonly string[];
+  /** Elements whose seen faces this view hatches by id (`setView`'s `hatchedElements`). */
+  readonly hatchedElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
 }
 
@@ -4658,6 +4667,7 @@ export const documents = {
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
         ...(changes.hideElements !== undefined ? { hiddenElementIds: [...changes.hideElements] } : {}),
         ...(changes.halftoneElements !== undefined ? { halftoneElementIds: [...changes.halftoneElements] } : {}),
+        ...(changes.hatchedElements !== undefined ? { hatchedElementIds: [...changes.hatchedElements] } : {}),
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
@@ -4871,6 +4881,7 @@ export const documents = {
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         halftoneElementIds: props.halftoneElementIds ?? [],
+        hatchedElementIds: props.hatchedElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
       };
     });

@@ -199,6 +199,7 @@ viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
+viewsHatchedElements = views:hatched_elements
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
@@ -400,6 +401,7 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
@@ -603,6 +605,7 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
