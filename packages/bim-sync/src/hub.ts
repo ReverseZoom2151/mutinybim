@@ -16,7 +16,7 @@ import {
   partTypeProtocolFeatures,
   knownHostingMode,
   readPartCategory,
-  storedPartTypeDefinitionSchema,
+  mergedPartTypeDefinitionSchema,
   type MergeConflict,
   PIPES_ADDON_PRODUCTS_FEATURE,
   serverOnlyCommandRefusal,
@@ -69,6 +69,8 @@ import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from 
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
 
 export interface HubConnection {
+  /** Apply the host's visibility policy to a whole message before sending it in pieces. */
+  readonly filterBeforeSplit?: (data: string) => string;
   readonly id: string;
   send(data: string): void;
   /** Optional file-backed host acknowledgement of this connection's precise committed revision. */
@@ -792,7 +794,12 @@ export class SyncHub {
     }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
-      const reply = branches ? await branches.handle(msg, { ...principal, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
+      // A local demo admits everyone as "*". Attribute new branches to the
+      // hello actor there, without changing the principal used for access checks.
+      const actorId = msg.type === "branch_create" && principal.actorId === "*"
+        ? this.boundActor(conn.id, principal)?.id ?? principal.actorId
+        : principal.actorId;
+      const reply = branches ? await branches.handle(msg, { ...principal, actorId, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
       if (reply.type === "branch_rebase_result" && reply.status === "rebased") {
         await this.broadcastWelcome();
       }
@@ -814,7 +821,7 @@ export class SyncHub {
     }
     if (isLineageClientMessage(msg)) {
       const lineages = this.options.lineages;
-      const reply = lineages ? await lineages.handle(msg, { actorId: principal.canonicalActor?.id ?? principal.actorId, connectionId: conn.id, actor: this.boundActor(conn.id, principal), ...(principal.lineage ? { lineage: principal.lineage } : {}) }) : { type: "request_refused" as const, requestId: msg.requestId, reason: LINEAGE_OLDER_SERVER_WORDS[LINEAGES_ROLES_FEATURE] ?? "" };
+      const reply = lineages ? await lineages.handle(msg, { canManage: principal.canManage, actorId: principal.canonicalActor?.id ?? principal.actorId, connectionId: conn.id, actor: this.boundActor(conn.id, principal), ...(principal.lineage ? { lineage: principal.lineage } : {}) }) : { type: "request_refused" as const, requestId: msg.requestId, reason: LINEAGE_OLDER_SERVER_WORDS[LINEAGES_ROLES_FEATURE] ?? "" };
       if (reply.type === "lineage_compare_result") {
         for (const difference of reply.differences) {
           for (const field of difference.fields ?? []) {
@@ -1126,8 +1133,8 @@ export class SyncHub {
       if (value == null) continue;
       // Older merge hosts can omit the kind. A comparison reports only the second side's kind.
       if (!knownPart && !(typeof value === "object" && "geometry" in value && "connectors" in value)) continue;
-      const definition = storedPartTypeDefinitionSchema.safeParse(value);
-      if (!definition.success) return "This comparison carries an unreadable part definition. Reload the page to open the current model.";
+      const definition = mergedPartTypeDefinitionSchema.safeParse(value);
+      if (!definition.success) return "One version has an unreadable part definition. Check the part in each version before trying again.";
       // A category or mounting a newer version wrote reads as generic or blank everywhere, so it is no reason to refuse.
       const { category, hosting, ...rest } = definition.data;
       const mode = knownHostingMode(hosting);
@@ -1147,6 +1154,7 @@ export class SyncHub {
     const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     const readsSquareDepth = peerHas(peer, PROTOCOL_FEATURES.beamsDepthSquare);
+    const readsBeamMounts = peerHas(peer, PROTOCOL_FEATURES.partsBeamFollowXY);
     for (const el of elements) {
       if (!readsMarkerLevel && el.kind === "view" && !el.deleted && el.props?.markerLevelId !== undefined) {
         return "This model has a section or elevation with a separate marker level. Reload the page to update the app, then open the model again";
@@ -1159,6 +1167,9 @@ export class SyncHub {
       }
       if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
         return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
+      }
+      if (!readsBeamMounts && el.kind === "part" && el.host?.kind === "element" && el.host.followXY !== undefined) {
+        return "This model has a setting for how a part moves with a beam. Reload the page to update the app, then open the model again";
       }
       // A level beam is the same either way, so an older app keeps working in a model with no sloped one.
       if (!readsSquareDepth && el.kind === "beam" && beamDepthScale(el) !== 1) {
@@ -1264,12 +1275,15 @@ export class SyncHub {
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
       ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage;
-    const data = timedWork("write a whole model", records, () => JSON.stringify({
+    const serialized = timedWork("write a whole model", records, () => JSON.stringify({
       ...welcome, model: { ...model, settings: writeModelSettings(model.settings) },
     }));
+    // Filtering can shrink a multipart welcome to one ordinary message.
+    const canSplit = serialized.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts);
+    const data = canSplit && conn.filterBeforeSplit ? conn.filterBeforeSplit(serialized) : serialized;
     const sent = performance.now();
     let sentLength = data.length;
-    if (data.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts)) {
+    if (canSplit && data.length > WELCOME_PART_CHARS) {
       const count = Math.ceil(data.length / WELCOME_PART_CHARS);
       sentLength = 0;
       for (let index = 0; index < count; index += 1) {

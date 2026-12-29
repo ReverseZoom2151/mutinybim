@@ -6,10 +6,11 @@ import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
 import { openingHoleSpan } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
-import { kindRowOf } from "../kinds/rows";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { MIN_WALL_MM } from "../validate";
 import { carryJoinedEndsOfReshapeCommand } from "./carry";
+import { checkHostedMotion, lineNameOf, openingNameOf } from "./hosted-openings";
+import { keepRecessesInPlace } from "./keep-recesses";
 import { rebaseWallMounts } from "./wall-mounts";
 import { lineJoinRow } from "./contract";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -43,11 +44,6 @@ export function isLineEndCommand(command: { readonly type: string }): command is
   return command.type === "move_line_end";
 }
 
-function nameOf(el: BimElement): string {
-  const label = kindRowOf(el.kind)?.label ?? el.kind.replace(/_/g, " ");
-  return `${label.charAt(0).toUpperCase()}${label.slice(1).toLowerCase()} ${el.id}`;
-}
-
 const sameVec = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 
 export function executeLineEndCommand(reader: TrackedReader, working: Record<string, BimElement>, command: LineEndCommand): ExecuteResult {
@@ -55,7 +51,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   const el = reader.get(asElementId(command.elementId));
   const row = lineJoinRow(el.kind);
   const line = row?.line(el, model.elements) ?? null;
-  const name = nameOf(el);
+  const name = lineNameOf(el);
   if (!row?.withLine || !line) refuse("wrong_kind", `${name} isn't drawn on a line, so it has no end to drag`, [el.id]);
   const to = roundVec(command.to);
   const moving = command.end === "start" ? line.start : line.end;
@@ -66,6 +62,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   const next = command.end === "start" ? { start: to, end: line.end } : { start: line.start, end: to };
   const reshaped = row.withLine(el, { ...line, ...next }, working);
   working[el.id] = reshaped;
+  keepRecessesInPlace(model.elements, working, [el.id], undefined, el.id);
   const touched = new Set<ElementId>([el.id]);
   const authored: AuthoredWrite[] = [];
   const after = row.line(reshaped, working) ?? { ...line, ...next };
@@ -77,7 +74,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
     const o = reader.get(asElementId(id));
     if (o.kind !== "opening") continue;
     const s = Math.round(dot(sub(o.position, after.start), u));
-    const what = o.mark ? `${o.openingType.replace(/_/g, " ")} ${o.mark}` : `the ${o.openingType.replace(/_/g, " ")}`;
+    const what = openingNameOf(o);
     if (s - o.width / 2 < 0 || s + o.width / 2 > length) refuse("invalid_value", `${what} would no longer fit in ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
     // Its hole can reach past it (`OPENING_CUT_KEYS`): that must stay in the wall too.
     const hole = openingHoleSpan(o, working, { offset: s });
@@ -91,6 +88,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   for (const dep of networkOf(model).dependents(el.id)) reader.get(dep);
 
   const followed = command.disjoin === true ? [] : carryJoinedEndsOfReshapeCommand(model, reader, working, touched, authored, new Map([[el.id as string, after]]));
+  checkHostedMotion(reader, working, touched);
   rebaseWallMounts(reader, working, touched, authored, [el.id, ...followed]);
   const summary = `Moved the ${command.end} of ${name}${followed.length > 0 ? `; ${followed.length} joined ${followed.length === 1 ? "element" : "elements"} followed` : ""}`;
   return finish(reader, working, touched, authored, () => authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })), { summary: [summary] });

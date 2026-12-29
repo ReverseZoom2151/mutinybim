@@ -311,6 +311,14 @@ export interface ImportValueSets {
   readonly unnamed: number;
 }
 
+/** A classification code the file ties to an object (#2145), as the file writes it. */
+export interface ImportClassificationRef {
+  /** The name of the `IfcClassification` (code list) it belongs to, as written. Null: the file names no list for it. */
+  readonly system: string | null;
+  /** The code: the reference's Identification (IFC2X3 ItemReference), else its Name. */
+  readonly code: string;
+}
+
 export interface ImportProduct {
   /** The file's stable id for it (an IFC GlobalId). */
   readonly sourceId: string;
@@ -363,6 +371,14 @@ export interface ImportProduct {
   readonly measuredOpeningPlacement?: true;
   /** Object evidence only. The reader verified a single direct rectangle extrusion, including its body and profile frames. */
   readonly measuredOpeningBody?: true;
+  /** Receipt only. The occurrence as written, when the conversion uses a base entity or a more specific type. */
+  readonly writtenEntity?: string;
+  /** Object evidence only. A slab whose world placement and one direct, upright, straight-edged prism the reader read without fallback. */
+  readonly measuredSlabBody?: true;
+  /** Object evidence only. The storey (GlobalId) of one explicit, unambiguous containment relationship. Absent: none, several or indirect. */
+  readonly verifiedStoreyId?: string;
+  /** Object evidence only. The one distribution system (GlobalId) the file assigns it to directly. Absent: none, several or unresolved. */
+  readonly verifiedSystemId?: string;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
   /**
@@ -434,6 +450,12 @@ export interface ImportProduct {
    * converted elements carry alike is stored once. Absent: the file gives none.
    */
   readonly keptSets?: readonly IfcKeptSet[];
+  /**
+   * Classification codes the file ties to it (`own`) and to its type object (`type`), each in the file's order. A
+   * converted element stores them (`classification`), its own first, then its type's for every list it doesn't code
+   * itself. Absent: the file ties none.
+   */
+  readonly classifications?: { readonly own: readonly ImportClassificationRef[]; readonly type: readonly ImportClassificationRef[] };
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /**
@@ -635,6 +657,8 @@ export interface ImportGroupStated {
   readonly classId: string | null;
   /** Source-declared size bands. The planner withholds them unless this exact group was reviewed. */
   readonly pipeSlopeBands?: NonNullable<PipeDesign["slopes"]>;
+  /** Exact native group metadata, independent of geometry and slope-review choices. */
+  readonly pipePlanHeadings?: "any" | null;
 }
 
 export interface ImportSource {
@@ -674,7 +698,8 @@ export type ImportFieldValue =
   | { readonly kind: "length"; readonly value: number; readonly unit: Extract<UnitFor<"length">, "mm"> }
   | { readonly kind: "angle"; readonly value: number; readonly unit: Extract<UnitFor<"angle">, "deg"> }
   | { readonly kind: "boolean"; readonly value: boolean }
-  | { readonly kind: "global-id"; readonly value: string };
+  | { readonly kind: "global-id"; readonly value: string }
+  | { readonly kind: "ifc-entity"; readonly value: string };
 export interface ImportFieldCheck {
   readonly label: string;
   readonly sourceField: string;
@@ -691,7 +716,12 @@ export type ImportFieldProbe = Pick<ImportFieldCheck, "label" | "sourceField" | 
     | { readonly kind: "opening-centre"; readonly axis: "x" | "y" }
     | { readonly kind: "opening-bottom" }
     | { readonly kind: "opening-width-axis" }
+    | ImportObjectCheckProbe
   );
+
+/** Identity and slab checks for any converted object (#2339): its IFC class, storey, distribution system, and a plain slab's bottom and thickness. */
+export type ImportObjectCheckField = "class" | "storey" | "system" | "slab_bottom" | "slab_thickness";
+export type ImportObjectCheckProbe = { readonly kind: "object-check"; readonly field: ImportObjectCheckField; readonly referenceId: string; readonly sourceVersion: string };
 
 export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIdentity & (
   | {
@@ -702,6 +732,8 @@ export type ImportObjectEvidenceRow = ImportUnreadableObject | (ImportObjectIden
     readonly fieldChecks?: readonly ImportFieldCheck[];
     /** Separate from the original field checks so older report consumers may ignore angle values. */
     readonly openingGeometryChecks?: readonly ImportFieldCheck[];
+    /** Class, storey, system and slab checks (#2339). Separate, so older report consumers may ignore the new value kind. */
+    readonly objectChecks?: readonly (ImportFieldCheck & { readonly field: ImportObjectCheckField })[];
   }
   | { readonly outcome: "linked"; readonly reason: string }
 ));
@@ -773,6 +805,8 @@ export interface IfcImportReport {
   readonly stayLinked: number;
   /** New levels made for storeys no level matched. */
   readonly levelsAdded: readonly string[];
+  /** The floor plans made with it, by name. Absent: none were asked for. */
+  readonly floorPlans?: readonly string[];
   readonly classes: readonly ImportClassLine[];
   /** Joins between converted parts the file had and the model couldn't make, and other things to look at. */
   readonly notes: readonly string[];
@@ -795,6 +829,32 @@ export interface IfcImportReport {
     readonly total: number;
     readonly groups: readonly ImportPipeSlopeReviewRow[];
   };
+  /** Classification codes the file ties to its objects, and what became of them (#2145). Absent: the file ties none. */
+  readonly classification?: ImportClassificationReport;
+}
+
+/** One code an import didn't store, and why. */
+export interface ImportClassificationLeftOut {
+  /** The object's GlobalId in the file. */
+  readonly sourceId: string;
+  /** The code list's name as the file writes it; null when it names none. */
+  readonly list: string | null;
+  readonly code: string;
+  readonly reason: string;
+}
+
+/** What an import did with the classification codes its file ties to objects (#2145). */
+export interface ImportClassificationReport {
+  /** Codes stored on converted elements. */
+  readonly stored: number;
+  /** Converted elements that store at least one code. */
+  readonly elements: number;
+  /** Each code list codes were stored under: its name in the file and the list id it was stored as, with its code count. */
+  readonly lists: readonly { readonly name: string; readonly system: string; readonly codes: number }[];
+  /** Codes the file has that weren't stored. They stay in the linked file. */
+  readonly leftOut: number;
+  /** The first of them, each with the reason (at most `IMPORT_CLASSIFICATION_LEFT_OUT_NAMED`). */
+  readonly leftOutCodes: readonly ImportClassificationLeftOut[];
 }
 
 export interface ImportPipeSlopeReviewRow {
@@ -811,6 +871,8 @@ export interface IfcImportPlan {
   readonly converted: ReadonlyMap<string, ElementId>;
   /** One destination per counted source, in report.classes order. Kept only for branch landing. */
   readonly convertedByClass?: readonly (readonly ElementId[])[];
+  /** The level each storey of the file stands for, by the storey's source id: the model's own, or one this import adds. */
+  readonly storeyLevels?: ReadonlyMap<string, ElementId>;
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

@@ -1,4 +1,4 @@
-import type { CalcDomain, RunRequest, RunResult } from "@permitzip/bim-calc";
+import type { CalcDomain, CalcReferenceSummary, RunRequest, RunResult } from "@permitzip/bim-calc";
 import {
   GRAPH_DETERMINATIONS_FEATURE,
   isReadonlyArray,
@@ -7,6 +7,8 @@ import {
   MAX_STORYBOOK_LIMIT,
   STORYBOOK_CHANGE_NOTE_KEY,
   bcfTopicPlans,
+  bcfFindingInputsSchema,
+  type BcfFindingInput,
   metricSetProblem,
   acceptGhostsCommand,
   commandIssueMessage,
@@ -19,6 +21,7 @@ import {
   describedRecordWords,
   directTouchedIdsOf,
   lastResortFittingWords,
+  recessNotes,
   liveSheetById,
   elementsOfKind,
   executeCommand,
@@ -107,6 +110,13 @@ export interface ScriptCalcInfo {
   readonly summary: string;
   /** It reads the model (it is run on the script's working copy). */
   readonly readsModel: boolean;
+  /**
+   * How many reference cases check it against a value worked out some other
+   * way (a published worked example, a hand calculation, another program),
+   * by kind. `{ count: 0, kinds: {} }` when it has none yet. Agreement on one
+   * input, not proof the calc is right everywhere.
+   */
+  readonly references: CalcReferenceSummary;
 }
 
 /** One calculation run from a script: the calc and its inputs, and an edition when the job names one. The model is the script's working copy. */
@@ -549,6 +559,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let working: ModelState = initialModel;
   let calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
+  /** Every record a step changed, those it only followed included. */
+  const changedInRun = new Set<string>();
   const touched = new Set<string>();
   const modifiedOrDeleted = new Set<string>();
   const deletedModelIds = new Set<string>();
@@ -942,7 +954,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       if (target === "bcf") {
         if (scope.kind !== "model") throw new ScriptRunError("BCF exports require model scope.");
-        checkBcfRead(input.slice, "ctx.export (bcf)");
+        if (request.findings === undefined) checkBcfRead(input.slice, "ctx.export (bcf)");
       }
       if (request.questions !== undefined) {
         const qs = request.questions;
@@ -950,6 +962,19 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (!isReadonlyArray(qs) || qs.length === 0 || qs.length > MAX_SCRIPT_BCF_TOPICS || qs.some((q) => typeof q !== "string" || !q.trim() || q.length > 200)) {
           throw new ScriptRunError(`ctx.export questions is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} question ids or numbers; leave it out for every question.`);
         }
+      }
+      let findings: readonly BcfFindingInput[] | undefined;
+      if (request.findings !== undefined) {
+        if (target !== "bcf") throw new ScriptRunError('ctx.export findings is for target "bcf" only.');
+        if (request.questions !== undefined) throw new ScriptRunError("ctx.export (bcf) carries questions or findings, not both.");
+        if (!input.slice.complete && !input.slice.reads.all) throw new ScriptRunError("ctx.export (bcf) with findings needs the whole model: an element it can't find must mean the model doesn't have it. Set reads: { all: true }.");
+        const parsed = bcfFindingInputsSchema.safeParse(request.findings);
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          if (issue?.code === "custom") throw new ScriptRunError(`ctx.export findings: ${issue.message}`);
+          throw new ScriptRunError(`ctx.export findings is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} check findings (documents.exportModel with findings from checks.clashes).`);
+        }
+        findings = parsed.data;
       }
       if (target === "metrics-json" && scope.kind !== "model") throw new ScriptRunError("A metrics package export requires model scope.");
       if (target === "metrics-json" && request.metrics === undefined) {
@@ -960,7 +985,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const problem = withPackSet(input.packs, () => metricSetProblem(request.metrics));
         if (problem) throw new ScriptRunError(`ctx.export metrics: ${problem}.`);
       }
-      if (target === "bcf" && !input.slice.complete && !input.slice.reads.all) {
+      if (target === "bcf" && findings === undefined && !input.slice.complete && !input.slice.reads.all) {
         const plans = bcfTopicPlans(working, request.questions === undefined ? {} : { questions: request.questions });
         checkBcfReferences(input.slice, working, plans, "ctx.export (bcf)");
       }
@@ -1002,6 +1027,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.columns !== undefined ? { columns: request.columns } : {}),
         ...(request.zones !== undefined ? { zones: request.zones.map(scriptSiteZoneCopy) } : {}),
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
+        ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
         ...(render ? { render } : {}),
       });
@@ -1024,7 +1050,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       });
     },
     calcs() {
-      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true }));
+      return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({
+        id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel || c.readsGivenModel === true,
+        // Keep both levels of the registered summary private to the registry.
+        references: { count: c.references?.count ?? 0, kinds: { ...c.references?.kinds } },
+      }));
     },
     calc(asked) {
       const request = withCodeEditionNames(asked);
@@ -1212,6 +1242,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           deletedModelIds.add(id);
         }
       }
+      for (const id of result.changedIds) changedInRun.add(id);
       steps.push(step);
       // A connect_into that joined some sources but not all lands; say which were left out and why,
       // so the preview shows it rather than the model quietly missing a connection.
@@ -1328,6 +1359,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reports,
     );
   }
+  // Told once on how the run ends, as the landed batch does: a recess an edit leaves uncut or cut off is in the preview, never silent.
+  const recesses = steps.length === 0 ? [] : withPackSet(input.packs, () => recessNotes(initialModel, working, [...changedInRun, ...deletedModelIds]));
+  if (recesses.length > 0) ctx.report("Warning: wall recesses this script changed", recesses.map((line) => `${line}.`).join(" "));
   const report = reports.length > 0 ? { report: reports } : {};
   const renderPart = renders.length > 0 ? { renders } : {};
   const exportPart = exportsList.length > 0 ? { exports: exportsList } : {};
