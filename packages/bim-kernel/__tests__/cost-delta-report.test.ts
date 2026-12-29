@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 // #2302: the change order lines a book prices, read by the estimate arithmetic check and the reconciliation.
-import { checkCostReport, costReportDigest, pricedDeltaToCostReport, priceQuantityDeltas, reconcileCheckedCostReports, type CostRate, type CostReport, type CostSourceDef, type QuantityDelta } from "../src";
+import { checkCostReport, costReportDigest, pricedDeltaToCostReport, priceQuantityDeltas, reconcileCheckedCostReports, type CostRate, type CostReport, type CostSourceDef, type QuantityDelta, type QuantityDeltaEvidence } from "../src";
 import { PackSet } from "../src/packs";
 
 const usd = (minor: number) => ({ minor, currency: "USD" });
@@ -107,5 +107,38 @@ describe("pricedDeltaToCostReport", () => {
     ]);
     expect(() => pricedDeltaToCostReport(priced, { id: "pco", revision: "1", kind: "detail_estimate", scope: { ...scope, currency: "EUR" } }))
       .toThrow("The change order is priced in USD, not EUR. Match currencies before converting it to a cost report.");
+  });
+
+  it.each(["approved_budget", "detail_estimate"] as const)("reserves an explicit %s key before naming unmapped rows in either order", (kind) => {
+    const category = `code:${SYSTEM}:26 25 00`;
+    const lineMap = { quoted: { category, line: "slabs" } };
+    const rows = ["slabs", "quoted", "slabs #2"].map((label, i) => delta("26 25 00", "qto.length", "ft", 10 + i, label));
+    for (const order of [rows, [...rows].reverse()]) {
+      const pricing = priceQuantityDeltas(order, PackSet.create([]), book.id, "owner-1", [book]);
+      const pinned = pricedDeltaToCostReport(pricing, { id: "pco", revision: "1", kind, scope, lineMap });
+      expect(pinned.report.lines.map(l => [l.quantity, l.line])).toEqual(expect.arrayContaining([
+        [10, "slabs #3"], [11, "slabs"], [12, "slabs #2"],
+      ]));
+      expect(checkCostReport(pinned.report, { roundingTolerance: usd(0) }).status).toBe("clean");
+    }
+  });
+
+  it("keeps empty and entirely unpriced changes out of the report, with reasons for skipped rows", () => {
+    const convert = (rows: QuantityDeltaEvidence[]) => pricedDeltaToCostReport(
+      priceQuantityDeltas(rows, PackSet.create([]), book.id, "owner-1", [book]),
+      { id: "pco", revision: "1", kind: "approved_budget", scope },
+    );
+    const empty = convert([]);
+    expect(empty.report.lines).toEqual([]);
+    expect(empty.notPriced).toEqual([]);
+    const skipped = convert([
+      delta("23 21 13", "qto.length", "ft", 4, "pipe"),
+      { ...delta("26 25 00", "qto.count", "ea", 1, "busway"), alsoMeasured: ["qto.length"] },
+      delta("08 11 13", "qto.count", "ea", 1, "door", "existing"),
+    ]);
+    expect(skipped.report.lines).toEqual([]);
+    expect(skipped.notPriced.map(row => [row.label, row.reason])).toEqual([
+      ["pipe", "no_rate"], ["busway", "unchanged"], ["door", "existing"],
+    ]);
   });
 });

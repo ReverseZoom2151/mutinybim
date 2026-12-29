@@ -45,16 +45,24 @@ export function pricedDeltaToCostReport(priced: PricedDelta, input: PricedDeltaR
     const mapped = input.lineMap?.[row.label];
     return { row, mapped, category: mapped?.category ?? clean(row.group), line: mapped?.line ?? clean(row.label) };
   });
-  // A detailed estimate adds its rows up by key, so a line the caller mapped keeps its key even when
-  // repeated. Any other repeat is numbered apart, past every key the change order already uses.
-  const keepsKey = (mapped: PricedTakeoffLineMapping | undefined) => mapped?.line !== undefined && input.kind === "detail_estimate";
-  const used = new Set(bases.map((b) => keyOf(b.category, b.line)));
+  // An unmapped row must never take a requested key just because it appears first.
+  // Only explicitly mapped rows in a detailed estimate may share a key.
+  const used = new Set<string>();
+  const explicit = new Set<string>();
+  for (const { category, line, mapped } of bases) {
+    const key = keyOf(category, line);
+    used.add(key);
+    if (mapped?.line !== undefined) explicit.add(key);
+  }
   const taken = new Set<string>();
   const nextNumber = new Map<string, number>();
   const lines: CostReportLine[] = bases.map(({ row, mapped, category, line: baseLine }, index) => {
     const pairKey = keyOf(category, baseLine);
     let line = baseLine;
-    if (!keepsKey(mapped) && taken.has(pairKey)) {
+    const needsSuffix = mapped?.line !== undefined
+      ? input.kind === "approved_budget" && taken.has(pairKey)
+      : explicit.has(pairKey) || taken.has(pairKey);
+    if (needsSuffix) {
       let n = nextNumber.get(pairKey) ?? 2;
       while (used.has(keyOf(category, `${baseLine} #${n}`))) n++;
       line = `${baseLine} #${n}`;
