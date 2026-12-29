@@ -76,6 +76,13 @@ executable if it is not in the usual place.
   error text. The runner requires a private folder outside source trees and
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
+- **One gate for model replies (#3512).** `admitScreenAction` turns a model's
+  reply into a driver call only through the fixed verb table in
+  `src/screen-action.ts`: string verb and target, an own key of the table, a
+  value of the verb's type that does not start with a dash, a ref from the
+  latest look, a verb that element offered, then the policy. Anything else is a
+  refusal and the driver is not called. Nothing calls the gate yet: agent mode
+  is slice 4.
 
 ## Not in this slice
 
