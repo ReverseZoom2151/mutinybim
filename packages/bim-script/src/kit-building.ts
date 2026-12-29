@@ -87,8 +87,10 @@ import {
   occupancyOf,
   executeCommand,
   extractModelAnalyticalBoundaries,
+  openingFaceElevations,
   unfilledExteriorOpenings,
   extractSpaceAnalyticalBoundaries,
+  floorAreaBudgetProblem,
   floorRoomCoverage,
   nativeLevelCoverage,
   type NativeLevelCoverage,
@@ -158,6 +160,7 @@ import {
   type BimElement,
   type Vec2,
   type Command,
+  type FloorAreaBudgetInput,
   type FloorRoomCoverage,
   type FloorRoomCoverageMode,
   type GroupAssignmentReview,
@@ -1309,6 +1312,10 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
     return {};
   }
   const { door, elements } = made;
+  const operation = resolveDoorOperation(door, elements);
+  if (spec.glazedLeaf !== undefined && !operation.includes("SWING")) {
+    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
+  }
   const units = unitSystemOf(model);
   const own: Partial<Record<LeafSize, number>> = {
     ...(spec.stile === undefined ? {} : { stileMm: mm(spec.stile, LEAF_SIZE_OPTIONS.stileMm.what) }),
@@ -1328,7 +1335,6 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
   }
   const leaf = doorLeafSizes(door, elements, own);
   const glazed = elementTypeValue(elements, door, GLAZED_LEAF_KEY);
-  const operation = resolveDoorOperation(door, elements);
   const inherited = elementTypeValue(elements, door, GLAZING_DIVIDERS_KEY);
   if (spec.glazingDividers !== undefined) {
     requireGlazedSwing(glazed, operation);
@@ -1398,14 +1404,11 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
   }
   if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
-  if (spec.glazedLeaf !== undefined && op && !op.includes("SWING")) {
-    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
-  }
   if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
   if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
   if (spec.values?.[BOTTOM_RAIL_KEY] !== undefined) throw new Error("Set bottomRail directly on the door so it can be checked.");
   if (spec.values?.[STILE_KEY] !== undefined) throw new Error("Set stile directly on the door so it can be checked.");
-  if (spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
+  if (spec.glazedLeaf !== undefined || spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
     Object.assign(extra, onWorking(ctx, "building.door", (model) => newLeafValues(model, spec, extra)));
   }
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
@@ -1842,9 +1845,9 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
 const WALL_TYPE_OPTIONS = knownOptionKeys<WallTypeSpec>({ id: true, name: true, thickness: true, values: true });
 const ROOF_TYPE_OPTIONS = knownOptionKeys<RoofTypeSpec>({ id: true, name: true, thickness: true, values: true });
 const ROOM_OPTIONS = knownOptionKeys<RoomSpec>({ level: true, height: true, number: true, name: true, outline: true, id: true });
-/** building.floorRoomCoverage's fourth argument as an object. Later reads (an area budget) add their own keys here. */
-export interface FloorRoomCoverageOptions { readonly mode?: FloorRoomCoverageMode }
-const FLOOR_ROOM_COVERAGE_OPTIONS = knownOptionKeys<FloorRoomCoverageOptions>({ mode: true });
+/** building.floorRoomCoverage's fourth argument as an object: the mode, and an optional area budget (targets per room and a reserve). */
+export interface FloorRoomCoverageOptions { readonly mode?: FloorRoomCoverageMode; readonly budget?: FloorAreaBudgetInput }
+const FLOOR_ROOM_COVERAGE_OPTIONS = knownOptionKeys<FloorRoomCoverageOptions>({ mode: true, budget: true });
 const SPACE_OPTIONS = knownOptionKeys<SpaceSpec>({ level: true, number: true, name: true, outline: true, ceilingHeight: true, occupants: true, occupantsBasis: true, use: true, id: true });
 const CEILING_OPTIONS = knownOptionKeys<CeilingSpec>({ level: true, outline: true, height: true, thickness: true, space: true, holes: true, slope: true, reference: true, form: true, grid: true, typeId: true, material: true, id: true });
 const ASSET_BASIS_OPTIONS = knownOptionKeys<Parameters<typeof building.placeAssetBasis>[2]>({ level: true, reviewedSha256: true, previous: true, locked: true });
@@ -2293,8 +2296,9 @@ export const building = {
   compareMaterialFlowAlternatives,
   /**
    * Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit.
-   * Optional `envelopes` outline floors and flat or shed covers by grid-station corners; each section
-   * then lists where it crosses them (`envelopeCuts`). A concave cover or a provisional entry stays reference only.
+   * Optional `envelopes` outline floors and flat, shed or multi-plane covers by grid-station corners; each section
+   * then lists where it crosses them (`envelopeCuts`, one run per plane of a multi-plane cover). A concave cover,
+   * a notched plane, planes that meet at a step, or a provisional entry stays reference only.
    */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
@@ -2305,7 +2309,8 @@ export const building = {
   },
   /**
    * Author fresh native datum lines, specified 3D member candidates, and a native slab or flat or shed roof
-   * for each placeable envelope (heights from model zero, stored as offsets from `level`); no approval of engineering.
+   * for each placeable envelope, one roof per plane of a multi-plane cover such as a gable or hip
+   * (heights from model zero, stored as offsets from `level`); no approval of engineering.
    * Roofs need the Architecture pack. Reference-only envelopes come back in `envelopeReferenceOnly` with the reason.
    * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
    * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.
@@ -2422,15 +2427,22 @@ export const building = {
   /**
    * Read only. Finds unclaimed/overlapping plan area on one slab of any straight-edged outline (notched, with openings, diagonal or sloped), considering only the supplied rooms.
    * Mode `"horizontal_contact"` counts a room only when its modeled floor is at the slab's flat top, on any level.
+   * With `budget: { targets: [{ roomId, area }], reserve? }`, also sets the slab's net plan area against each room's target and the reserve.
    */
   floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[], options?: FloorRoomCoverageMode | FloorRoomCoverageOptions): FloorRoomCoverage {
     let mode: unknown = "plan";
+    let budget: FloorAreaBudgetInput | undefined;
     if (typeof options === "string") mode = options;
     else if (options !== undefined) {
       if (!isRecord(options)) throw new ScriptRunError('building.floorRoomCoverage: give a mode string or an object with a mode.');
       assertKnownOptions(options, FLOOR_ROOM_COVERAGE_OPTIONS, "floorRoomCoverage");
       const { mode: requested = "plan" } = options;
       mode = requested;
+      if (options.budget !== undefined) {
+        const problem = floorAreaBudgetProblem(options.budget);
+        if (problem) throw new ScriptRunError(`building.floorRoomCoverage budget: ${problem} For example { targets: [{ roomId: "sp-204", area: units.of("area", 78, "ft2") }], reserve: units.of("area", 4, "ft2") }.`);
+        budget = options.budget as FloorAreaBudgetInput; // Its shape was just checked.
+      }
     }
     if (mode !== "plan" && mode !== "horizontal_contact") {
       throw new ScriptRunError(`building.floorRoomCoverage: mode must be "plan" or "horizontal_contact", not ${JSON.stringify(mode)}.`);
@@ -2445,7 +2457,7 @@ export const building = {
       if (missing.length) {
         return { status: "not_checked", slabId, reason: `Add ${missing.join(", ")} to reads.kinds, or use reads.all, so cuts hosted on the slab are seen.`, excluded: [] };
       }
-      return floorRoomCoverage(model.elements, slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"), mode, unitSystemOf(model));
+      return floorRoomCoverage(model.elements, slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"), mode, unitSystemOf(model), budget);
     });
   },
   /** Traces one space's values and named native section surfaces at a probe point, without editing. */
@@ -5510,6 +5522,7 @@ export const building = {
                 elementId: sub.elementId,
                 hostSurfaceId: sub.hostSurfaceId,
                 withinHostBounds: sub.withinHostBounds,
+                elevations: openingFaceElevations(surf, sub),
                 overlapsSiblingIds: sub.overlapsSiblingIds,
               });
             }
@@ -5971,6 +5984,7 @@ export interface EnvelopeAuditReport {
     readonly elementId: string;
     readonly hostSurfaceId: string;
     readonly withinHostBounds: boolean;
+    readonly elevations: ReturnType<typeof openingFaceElevations>;
     readonly overlapsSiblingIds: readonly string[];
   }[];
   /** Openings to outdoors with nothing in all or part of them, and that part's area. It is not glass: the loads count it as the wall around it. */
