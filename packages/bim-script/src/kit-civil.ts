@@ -1862,7 +1862,16 @@ export const civil = {
       toward: plan.downstream,
       keep: plan.keep,
     });
-    return { ...plan, graded };
+    if (graded.length) return { ...plan, graded };
+    // A long pipe can miss its shot even if the ordinary per-foot slope
+    // comparison sees no change. Submit the same single-piece command and
+    // let the kernel apply its connector and system rules before reporting it.
+    ctx.edit({
+      type: "set_slope", segmentId: plan.segment, keep: plan.keep,
+      inPerFt: (plan.fallMm / plan.planLengthMm) * 12,
+      flow: plan.downstream === "end" ? "toward_end" : "toward_start",
+    });
+    return { ...plan, graded: [plan.segment] };
   },
 
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */

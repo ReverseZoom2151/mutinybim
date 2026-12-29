@@ -307,15 +307,20 @@ export function reviewLine(
     endsMm: [{ x: round(ps.x), y: round(ps.y) }, { x: round(pe.x), y: round(pe.y) }],
     invertsMm: inverts,
     slope: roundSlope((inverts[1] - inverts[0]) / lengthMm),
-    planShiftMm: [round(plan(ps, start)), round(plan(pe, end))],
+    planShiftMm: [plan(ps, start), plan(pe, end)],
     invertShiftMm: [round(inverts[0] - saved.invertsMm[0]), round(inverts[1] - saved.invertsMm[1])],
     endCoverMm: [cover(ps, inverts[0]), cover(pe, inverts[1])],
   };
 }
 
-/** Round the two elevations for display only. The change uses the surveyed elevations. */
+/** Round only when reporting. The re-grade checks the surveyed distances and elevations. */
 function reportedLine(line: CadRevisionLine): CadRevisionLine {
-  return line.state === "read" ? { ...line, invertsMm: [round(line.invertsMm[0]), round(line.invertsMm[1])] } : line;
+  if (line.state !== "read") return line;
+  return {
+    ...line,
+    invertsMm: [round(line.invertsMm[0]), round(line.invertsMm[1])],
+    planShiftMm: [round(line.planShiftMm[0]), round(line.planShiftMm[1])],
+  };
 }
 
 /**

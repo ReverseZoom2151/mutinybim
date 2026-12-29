@@ -126,7 +126,7 @@ export function planCadSurveyRegrade(model: ModelState, input: unknown): CadSurv
     savedInvertsMm: [round(saved[0]), round(saved[1])],
     surveyInvertsMm: [round(survey[0]), round(survey[1])],
     invertShiftMm: line.invertShiftMm,
-    planShiftMm: line.planShiftMm,
+    planShiftMm: [round(line.planShiftMm[0]), round(line.planShiftMm[1])],
     reversed: line.reversed,
     savedSlope: roundSlope((saved[1] - saved[0]) / lengthMm),
     surveySlope: line.slope,
@@ -156,7 +156,13 @@ export function planCadSurveyRegrade(model: ModelState, input: unknown): CadSurv
   const [held, moving] = hold === "start" ? [0, 1] as const : [1, 0] as const;
   const target: [number, number] = [saved[0], saved[1]];
   target[moving] = survey[moving];
-  const fallMm = Math.abs(target[0] - target[1]);
+  // The held invert can differ from its shot by the full tolerance. Using an
+  // unsigned fall in that case could send the moving end away from the shot.
+  const targetFall = target[0] - target[1];
+  if (Math.abs(targetFall) <= 0.1 || Math.sign(targetFall) !== Math.sign(surveyFall)) {
+    return refuse("fall_changes", `Holding ${spec.segmentId}'s ${hold} would leave the pipe level or draining away from the surveyed low end. Check the binding and the tolerance.`);
+  }
+  const fallMm = Math.abs(targetFall);
   return {
     ...compared,
     state: "regrade",

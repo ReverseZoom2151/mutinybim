@@ -107,6 +107,23 @@ describe("civil.cad_survey_regrade", () => {
     expect(refused(plan(model(survey([[0, 0, -0.15, 10, 0, -0.15]])))).reason).toBe("fall_changes");
   });
 
+  it("checks plan tolerance before rounding the review distances", () => {
+    const at = (y: number) => plan(model(survey([[0, y, -0.15, 10, y, -0.29]])));
+    expect(at(0.1).state).toBe("regrade");
+    expect(at(0.10004)).toMatchObject({ state: "refused", reason: "plan_shift" });
+  });
+
+  it("rejects a flat or reversed target after fixing the held invert", () => {
+    // The survey falls by 2 mm but keeping -150 makes the other end rise by 8 mm.
+    const shot = (end: number) => plan(model(survey([[0, 0, -0.14, 10, 0, end]])), { toleranceMm: 10 });
+    expect(shot(-0.142)).toMatchObject({ state: "refused", reason: "fall_changes" });
+    expect(shot(-0.15)).toMatchObject({ state: "refused", reason: "fall_changes" });
+    expect(shot(-0.17)).toMatchObject({ state: "regrade", hold: "start", fallMm: 20 });
+    // The same error when holding the downstream end at -250.
+    const other = model(survey([[0, 0, -0.258, 10, 0, -0.26]]));
+    expect(plan(other, { toleranceMm: 10 })).toMatchObject({ state: "refused", reason: "fall_changes" });
+  });
+
   it("refuses a line that sits too far from the pipe in plan", () => {
     const m = model(survey([[0, 0.3, -0.15, 10, 0.3, -0.29]]));
     const p = refused(plan(m));
