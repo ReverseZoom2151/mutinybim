@@ -11,9 +11,9 @@ import { isCalibrated, underlayHostLevelId } from "./space-geometry";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
 
 /** Values an opening placed from a drawing line keeps, so a person can find the line it came from. */
-export const CAD_OPENING_UNDERLAY_KEY = "coordination.cad_opening_underlay";
-export const CAD_OPENING_LAYER_KEY = "coordination.cad_opening_layer";
-export const CAD_OPENING_LINE_KEY = "coordination.cad_opening_line";
+export const CAD_OPENING_UNDERLAY_KEY = "opening.cad_underlay";
+export const CAD_OPENING_LAYER_KEY = "opening.cad_layer";
+export const CAD_OPENING_LINE_KEY = "opening.cad_line";
 
 /** One line of a linked CAD drawing, by its two ends in drawing units, to place as an unfilled opening in a wall. */
 export interface UnderlayOpeningSpec {

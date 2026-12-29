@@ -1636,8 +1636,8 @@ describe("createShowcaseDemoModel", () => {
     if (opening?.kind !== "opening") throw new Error("Missing A-1263 opening");
     // 1100 mm wide and centred 2950 mm along: the A-OPENING line from 2400 to 3500 mm, not a typed size.
     expect(opening).toMatchObject({ openingType: "opening", hostId: "a1263-wall", mark: "OP-1", offset: 2950, width: 1100, height: 1100 });
-    expect(opening.values).toMatchObject({ "coordination.cad_opening_underlay": "a1263-arch-dxf", "coordination.cad_opening_layer": "A-OPENING",
-      "coordination.cad_opening_line": "2400,0 3500,0" });
+    expect(opening.values).toMatchObject({ "opening.cad_underlay": "a1263-arch-dxf", "opening.cad_layer": "A-OPENING",
+      "opening.cad_line": "2400,0 3500,0" });
     expect(model.elements["a1263-not-placed"]).toBeUndefined();
     const sheet = active.find((el) => el.kind === "sheet" && el.number === "A-1263");
     if (!sheet) throw new Error("Missing A-1263");

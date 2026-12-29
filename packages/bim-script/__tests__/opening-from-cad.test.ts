@@ -66,8 +66,8 @@ describe("documents.openingFromCad", () => {
     if (opening?.kind !== "opening") throw new Error("expected a native opening");
     expect(model.elements[opening.hostId]?.kind).toBe("wall");
     expect(opening).toMatchObject({ openingType: "opening", hostId: result.wall, offset: 2950, width: 1100, height: 1100 });
-    expect(opening.values).toMatchObject({ [OPENING_SILL_KEY]: 300, "coordination.cad_opening_underlay": "arch-plan",
-      "coordination.cad_opening_layer": "A-OPENING", "coordination.cad_opening_line": "2400,0 3500,0" });
+    expect(opening.values).toMatchObject({ [OPENING_SILL_KEY]: 300, "opening.cad_underlay": "arch-plan",
+      "opening.cad_layer": "A-OPENING", "opening.cad_line": "2400,0 3500,0" });
   });
 
   it("honours the drawing's units and its rotation on the level", async () => {
