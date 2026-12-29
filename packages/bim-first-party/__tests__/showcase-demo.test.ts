@@ -2996,7 +2996,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "M-155") {
         // A busway drawn past a wall, and the table of four choices it was ranked first among (showcase-route-compare-m155.test.ts).
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["BUSWAY PAST A WALL", "Blocked: runs into the wall", "Too close: 100 mm from the wall", "Clear, ranked 1, drawn here", "11.00"]) expect(printed).toContain(text);
+        for (const text of ["BUSWAY PAST A WALL", "Blocked: runs into the wall", "Too close: 100 mm from the wall", "Clear, ranked 1, drawn here", "11.00"]) expect(printed).toContain(drawingCaps(text));
         expect(scene.textBlocks?.some((block) => block.itemId === "note-m155-basis")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "E-207") {
