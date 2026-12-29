@@ -192,7 +192,8 @@ describe("the Share page", () => {
       expect(card).toContain("Accepted an invitation to bea@example.test");
       expect(card).toContain("Everyone listed can download this model&#x27;s 1 stored file");
       expect(card).toContain("Removed shares and role changes aren&#x27;t recorded today");
-      expect(page).not.toContain("Secret structural team");
+      // The organizations card above names the owner's own team; this card must not.
+      expect(card).not.toContain("Secret structural team");
     }
 
     const viewer = await get("/models/plant/share", bea);
