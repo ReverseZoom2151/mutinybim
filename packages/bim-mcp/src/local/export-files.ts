@@ -47,7 +47,8 @@ export function localScriptFileExporter(outDir: string = path.join(/*turbopackIg
       async persist(artifact) {
         const stamp = now().toISOString().replace(/[:.]/g, "-");
         // A batch saves back to back within one millisecond: the content hash keeps two files apart.
-        const filePath = path.join(/*turbopackIgnore: true*/ dir, `${stamp}-${artifact.sha256.slice(0, 8)}-${artifact.fileName}`);
+        // New files take it from the sha384 digest; older files keep the sha256 prefix they were saved with.
+        const filePath = path.join(/*turbopackIgnore: true*/ dir, `${stamp}-${artifact.digest.slice("sha384:".length, "sha384:".length + 8)}-${artifact.fileName}`);
         await writeFile(/*turbopackIgnore: true*/ filePath, artifact.bytes);
         return { filePath };
       },

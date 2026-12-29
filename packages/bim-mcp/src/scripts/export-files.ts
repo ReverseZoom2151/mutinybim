@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { asElementId, documentIndex, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
   describeExport,
+  exportRecordDigest,
   projectModelForExport,
   ExportTargetError,
   exportTargets,
@@ -27,6 +28,9 @@ export interface ExportArtifactToPersist {
   readonly bytes: Uint8Array;
   readonly fileName: string;
   readonly mime: string;
+  /** `sha384:<hex>` of the bytes. Save it with the file; new readers check it. */
+  readonly digest: string;
+  /** @deprecated Bare sha256 hex, written for one more release beside `digest` (#3581). Older saved files have only this. */
   readonly sha256: string;
   readonly revision: number;
 }
@@ -369,6 +373,7 @@ export async function exportScriptRequests(
   for (const { req, artifact, render } of ready) {
     const bytes = artifact.bytes;
     const mime = artifact.row.mediaType;
+    const digest = exportRecordDigest(bytes);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const fallbackStem = defaultFileStem(model, req);
     const fileName = sanitizeFileName(req.zip ? artifact.row.fileName : req.fileName ?? artifact.row.fileName ?? fallbackStem, fallbackStem, mime);
@@ -379,6 +384,7 @@ export async function exportScriptRequests(
           bytes,
           fileName,
           mime,
+          digest,
           sha256,
           revision: model.revision,
         })
@@ -400,6 +406,7 @@ export async function exportScriptRequests(
       fileName,
       mime,
       sizeBytes: bytes.byteLength,
+      digest,
       sha256,
       revision: model.revision,
       scope: req.scope,
@@ -488,7 +495,7 @@ function renderArtifact(model: ModelState, req: ScriptExportRequest, render: Pre
       fileName: `${defaultFileStem(model, req)}${render.extension}`,
       mediaType: render.mime,
       byteLength: render.bytes.byteLength,
-      digest: `sha256:${createHash("sha256").update(render.bytes).digest("hex")}`,
+      digest: exportRecordDigest(render.bytes),
       timeStamp,
       summary: render.summary,
       warnings: render.warnings,

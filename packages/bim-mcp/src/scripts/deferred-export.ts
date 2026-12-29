@@ -96,6 +96,7 @@ export function exportedFileFields(files: readonly ScriptExportedFile[]): Record
       file_name: f.fileName,
       mime: f.mime,
       size_bytes: f.sizeBytes,
+      digest: f.digest,
       sha256: f.sha256,
       revision: f.revision,
       scope: f.scope,

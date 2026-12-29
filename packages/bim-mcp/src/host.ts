@@ -93,6 +93,9 @@ export interface ScriptExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  /** `sha384:<hex>` of the file's bytes (#3581). */
+  readonly digest: string;
+  /** @deprecated Bare sha256 hex, written for one more release beside `digest`. Read older records with `readExportRecordDigest`. */
   readonly sha256: string;
   readonly revision: number;
   readonly scope: ScriptExportRequest["scope"];

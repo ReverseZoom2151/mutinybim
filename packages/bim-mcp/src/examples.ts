@@ -5,6 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, elementValues, isReadonlyArray, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { readExportRecordDigest } from "@permitzip/bim-kernel/formats";
 import { scriptReadsSchema } from "@permitzip/bim-library";
 import type { ScriptReport } from "@permitzip/bim-script";
 import { APPROVAL_ANSWER_MS, hostDecidedApproval } from "./approvals";
@@ -45,20 +46,33 @@ export interface ExampleExportedFile {
   readonly fileName: string;
   readonly mime: string;
   readonly sizeBytes: number;
+  /** `sha384:<hex>` of the file, or `sha256:<hex>` from a server older than #3581. */
+  readonly digest: string;
   readonly filePath?: string;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
-const exportedFiles = z.array(z.object({
+/** `exported_files` from a tool answer, each file's digest checked (#3581). */
+export const exampleExportedFiles = z.array(z.object({
   label: z.string(),
   target: z.string(),
   file_name: z.string(),
   mime: z.string(),
   size_bytes: z.number(),
+  // Checked by readExportRecordDigest below: sha384 or an older server's sha256, never another algorithm.
+  digest: z.string().optional(),
+  sha256: z.string().optional(),
   file_path: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
+}).transform((f, ctx) => {
+  const read = readExportRecordDigest(f, `Exported file ${JSON.stringify(f.file_name)}`);
+  if (!read.ok) {
+    ctx.addIssue({ code: "custom", message: read.problem });
+    return z.NEVER;
+  }
+  return { ...f, digest: read.digest };
 })).transform((files) => files.map((f): ExampleExportedFile => ({
-  label: f.label, target: f.target, fileName: f.file_name, mime: f.mime, sizeBytes: f.size_bytes,
+  label: f.label, target: f.target, fileName: f.file_name, mime: f.mime, sizeBytes: f.size_bytes, digest: f.digest,
   ...(f.file_path ? { filePath: f.file_path } : {}),
   ...(f.metadata ? { metadata: f.metadata } : {}),
 })));
@@ -198,7 +212,7 @@ export async function runExample(source: string, options: { readonly repoRoot: s
     : undefined;
   // An export-only script writes the saved revision in its run: its files come in the preview, with nothing to apply.
   const files = run.applied?.exported_files ?? run.preview?.exported_files;
-  const exported = files === undefined ? [] : exportedFiles.parse(files);
+  const exported = files === undefined ? [] : exampleExportedFiles.parse(files);
   return {
     ...(savedPartIds ? { savedPartIds } : {}),
     label: String(run.preview?.label ?? (savedPartIds ? "Saved to temporary example library" : "")),

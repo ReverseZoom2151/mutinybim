@@ -8,6 +8,7 @@
 export * from "./import/source-point";
 export * from "./export/target-point";
 export * from "./export/record-evidence";
+export * from "./export/record-digest";
 export * from "./export/mesh-scene";
 export type { MeshArtifactManifest, MeshExclusion, MeshIdSample, MeshSceneFacts } from "./export/mesh-manifest";
 export * from "./export/mesh-writers";

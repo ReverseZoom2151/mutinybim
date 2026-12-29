@@ -12,8 +12,9 @@
  *
  * The coordinates are easting and northing in the saved projected coordinate
  * system, never WGS 84: the file names the system, its unit, the vertical
- * datum and the model revision, and its metadata records its SHA-256. A model
- * with no saved survey basis gets the zones and a sentence saying what to set,
+ * datum and the model revision. The file's digest is in the export record
+ * (`exported_files[0].digest`, sha384), not in the file. A model with no
+ * saved survey basis gets the zones and a sentence saying what to set,
  * and no file.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
