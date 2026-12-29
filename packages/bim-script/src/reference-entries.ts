@@ -8247,8 +8247,8 @@ export default defineScript({
     summary: "Compares one to six massing options on one parcel, each the slabs in a group of its own (what building.stackFloors writes), in one read and one table. Each row is the option's own civil.massingFit against the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot coverage (footprint over the parcel's area), pass or fail in the envelope (inside, outside, or unknown when a control is open) and the worst breach, the one furthest over its own limit (setbacks: the share of the floor outside). Units and cost come from cost.proForma on each option's group when you pass proForma with your own assumptions (without groups; the roof use is ignored for you); otherwise, or when an option has no modelled dwellings or priced floor area, they read not available with the reason, never zero. A group that isn't there is a blocked row with the reason, not dropped. No ranking and no score. Writes nothing.",
     signature: "compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison",
     example: kitExampleSource("massing-compare"),
-    topics: ["civil", "massing", "massing options", "compare massing", "option comparison", "side by side", "option table", "gross floor area", "storeys", "lot coverage", "envelope fit", "worst breach", "units", "pro forma", "not available", "C-138"],
-    searchPhrases: ["compare massing options", "which massing option fits the zoning", "table of massing options", "compare options gross area storeys coverage", "massing options side by side"],
+    topics: ["civil", "massing", "massing options", "compare massing", "option comparison", "side by side", "option table", "gross area", "storeys", "lot coverage", "envelope fit", "worst breach", "units", "pro forma", "not available", "C-138"],
+    searchPhrases: ["compare massing options", "compare gross floor area", "which massing option fits the zoning", "table of massing options", "compare options gross area storeys coverage", "massing options side by side"],
   },
   {
     name: "civil.placeMassingComparison",

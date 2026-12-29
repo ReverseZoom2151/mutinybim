@@ -2798,9 +2798,9 @@ Compares one to six massing options on one parcel, each the slabs in a group of 
 compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison
 ```
 
-Topics: civil, massing, massing options, compare massing, option comparison, side by side, option table, gross floor area, storeys, lot coverage, envelope fit, worst breach, units, pro forma, not available, C-138
+Topics: civil, massing, massing options, compare massing, option comparison, side by side, option table, gross area, storeys, lot coverage, envelope fit, worst breach, units, pro forma, not available, C-138
 
-Search phrases: compare massing options, which massing option fits the zoning, table of massing options, compare options gross area storeys coverage, massing options side by side
+Search phrases: compare massing options, compare gross floor area, which massing option fits the zoning, table of massing options, compare options gross area storeys coverage, massing options side by side
 
 <details><summary>Example script</summary>
 

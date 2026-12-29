@@ -260,6 +260,7 @@ describe("massing options in the kit (#2290)", () => {
   });
 
   it("is searchable in the reference", () => {
+    expect(searchReference("compare gross floor area", 3).map((r) => r.name)).toContain("civil.compareMassing");
     expect(searchReference("stack floors massing option").slice(0, 5).map((r) => r.name)).toContain("building.stackFloors");
     expect(searchReference("massing fit zoning envelope").slice(0, 5).map((r) => r.name)).toContain("civil.massingFit");
   });
