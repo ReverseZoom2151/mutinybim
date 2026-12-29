@@ -2932,7 +2932,7 @@ export default defineScript({
     const result = await run("seismic-base-shear");
     // Hand check: Ta = 0.028 × 100^0.8 = 1.1147 s; Cs = min(1.0/8 = 0.125, 0.6/(1.1147 × 8) = 0.067283), above 0.044; V = 0.067283 × 6,000 = 403.70 kip.
     expect(result.report).toEqual([
-      { label: "Seismic base shear (ASCE 7-22 §12.8)", value: { t: "1.1147 s", cs: "0.067283", cs_governs: "Eq. 12.8-3", base_shear: "403.7 kip", s1_floor: "not applicable (S1 < 0.6g)", reference_cases: 3, warnings: [] } },
+      { label: "Seismic base shear (ASCE 7-22 §12.8)", value: { ta: "1.1147 s", t: "1.1147 s", cs: "0.067283", cs_governs: "Eq. 12.8-4", base_shear: "403.7 kip", s1_floor: "not applicable (S1 < 0.6g)", method: expect.stringMatching(/^Method 2 of ASCE 7-22 §12\.8\.1\.1/), reference_cases: 3, warnings: [] } },
       { label: "Without S1", value: [expect.stringMatching(/^Not checked: S1 was not given/)] },
     ]);
     const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-791");
@@ -2940,7 +2940,7 @@ export default defineScript({
     const block = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && field<string>(e, "shape") === "field_block");
     expect(field<{ calc?: { template: string; options: Record<string, unknown> } }>(block, "block")?.calc).toMatchObject({ template: "struct.asce7_seismic_base_shear", options: { r: 8, r_source: "ASCE 7-22 Table 12.2-1, steel special moment frame (example value)", hn_ft: 100 } });
     const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("403.696");
+    expect(svg).toContain("403.698");
     expect(svg).toContain("SETS CS");
   }, 120_000);
 

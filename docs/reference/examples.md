@@ -44700,7 +44700,7 @@ export default defineScript({
 
 ## Seismic base shear (ASCE 7-22 equivalent lateral force)
 
-Runs struct.asce7_seismic_base_shear with ctx.calc on a synthetic 100 ft frame: the period, Cs and the limit that sets it, and V = Cs·W. Every site or table value goes in with its source; without S1 its floor reads not checked. Then places the same calc as a live block on a new sheet (Showcase S-701).
+Runs struct.asce7_seismic_base_shear with ctx.calc on a synthetic 100 ft frame: Ta (Eq. 12.8-8) and the period used, Cs by Method 2 of §12.8.1.1 and the limit that sets it (Eq. 12.8-3 to 12.8-7), and V = Cs·W. Every site or table value goes in with its source; without S1 its floor reads not checked. Then places the same calc as a live block on a new sheet (Showcase S-701).
 
 Run it: `npm run example -- seismic-base-shear`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/seismic-base-shear.ts`](../../packages/bim-script/examples/seismic-base-shear.ts).
 
@@ -44715,7 +44715,7 @@ Run it: `npm run example -- seismic-base-shear`, or paste it to an assistant con
  * one. These values are synthetic: put in the project's own, and compare the
  * result with a hand calculation from the same inputs. The calc carries three
  * hand-worked reference cases (`ctx.calcs()` counts them). Without S1 the S1
- * floor (Eq. 12.8-6) reads "not checked", never zero.
+ * floor (Eq. 12.8-7) reads "not checked", never zero.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- seismic-base-shear`.
@@ -44752,11 +44752,13 @@ export default defineScript({
     };
     const checked = ctx.calcs().find((c) => c.id === "struct.asce7_seismic_base_shear")?.references.count ?? 0;
     ctx.report("Seismic base shear (ASCE 7-22 §12.8)", {
+      ta: shown("ta"),
       t: shown("t"),
       cs: shown("cs"),
       cs_governs: shown("cs_governs"),
       base_shear: shown("base_shear"),
       s1_floor: shown("cs_min_s1"),
+      method: res.run.issues.find((i) => i.message.startsWith("Method 2"))?.message ?? "missing",
       reference_cases: checked,
       warnings: res.run.issues.filter((i) => i.severity === "warning").map((i) => i.message),
     });

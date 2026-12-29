@@ -9,7 +9,7 @@
  * value null ("not checked"), never zero.
  */
 import { PackSet, installedFirstPartyPacks, runPackCalc } from "@permitzip/bim-pack";
-import { SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_INPUTS_NOTE, SEISMIC_BASE_SHEAR_REFERENCES, seismicBaseShearSheetSpec } from "../src";
+import { ASCE7_22_ELF_EQ, SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_INPUTS_NOTE, SEISMIC_BASE_SHEAR_METHOD_NOTE, SEISMIC_BASE_SHEAR_REFERENCES, seismicBaseShearSheetSpec } from "../src";
 
 const SET = PackSet.create([...installedFirstPartyPacks()]);
 const SRC = "synthetic test value";
@@ -32,18 +32,18 @@ const unit = (r: Run, key: string) => r.values.find((v) => v.key === key)?.unit;
 describe("struct.asce7_seismic_base_shear (ASCE 7-22 §12.8)", () => {
   const BASE = { sds_g: s(1.0), sd1_g: s(0.6), s1_g: s(0.5), tl_s: s(8), r: s(8), ie: s(1.0), hn_ft: 60, ct: s(0.02), x: s(0.75), w_kip: 2000 };
 
-  it("Eq. 12.8-2 governs: hand check", () => {
+  it("Eq. 12.8-3 governs: hand check", () => {
     // Ta = 0.02 × 60^0.75 = 0.02 × 21.558 = 0.43116 s (T = Ta, no computed period).
     // Cs = SDS/(R/Ie) = 1.0/8 = 0.125. Upper (T ≤ TL = 8 s): SD1/(T·R/Ie) = 0.6/(0.43116 × 8) = 0.17395.
-    // Lower: max(0.044 × 1.0 × 1.0, 0.01) = 0.044; S1 = 0.5 < 0.6g so Eq. 12.8-6 does not apply.
+    // Lower: max(0.044 × 1.0 × 1.0, 0.01) = 0.044; S1 = 0.5 < 0.6g so Eq. 12.8-7 does not apply.
     // Cs = 0.125, V = 0.125 × 2000 = 250 kip.
     const r = run("struct.asce7_seismic_base_shear", BASE);
     expect(value(r, "ta")).toBeCloseTo(0.4312, 4);
-    expect(value(r, "cs_eq_12_8_2")).toBe(0.125);
+    expect(value(r, "cs_sds")).toBe(0.125);
     expect(value(r, "cs_max")).toBeCloseTo(0.17395, 5);
     expect(value(r, "cs_min")).toBe(0.044);
     expect(value(r, "cs_min_s1")).toBe("not applicable (S1 < 0.6g)");
-    expect(value(r, "cs_governs")).toBe("Eq. 12.8-2");
+    expect(value(r, "cs_governs")).toBe("Eq. 12.8-3");
     expect([value(r, "base_shear"), unit(r, "base_shear")]).toEqual([250, "kip"]);
     expect(r.values.find((v) => v.key === "base_shear")?.cite[0]?.text).toBe("ASCE 7-22 §12.8.1, Eq. 12.8-1: seismic base shear V = Cs·W");
     // Every coefficient is cited back with the source it was given with.
@@ -52,35 +52,35 @@ describe("struct.asce7_seismic_base_shear (ASCE 7-22 §12.8)", () => {
     expect(r.issues.some((i) => i.severity === "info" && i.message === SEISMIC_BASE_SHEAR_INPUTS_NOTE)).toBe(true);
   });
 
-  it("the period limit governs (Eq. 12.8-3) for a taller building: hand check", () => {
+  it("the period limit governs (Eq. 12.8-4) for a taller building: hand check", () => {
     // hn = 200 ft: Ta = 0.02 × 200^0.75 = 0.02 × 53.183 = 1.06366 s; SD1/(T·R/Ie) = 0.6/(1.06366 × 8) = 0.070511 < 0.125.
     // V = 0.070511 × 2000 = 141.02 kip.
     const r = run("struct.asce7_seismic_base_shear", { ...BASE, hn_ft: 200 });
-    expect(value(r, "cs_governs")).toBe("Eq. 12.8-3");
+    expect(value(r, "cs_governs")).toBe("Eq. 12.8-4");
     expect(value(r, "cs")).toBeCloseTo(0.070511, 5);
     expect(value(r, "base_shear")).toBeCloseTo(141.02, 2);
   });
 
-  it("beyond TL the long-period limit (Eq. 12.8-4) governs: hand check", () => {
+  it("beyond TL the long-period limit (Eq. 12.8-5) governs: hand check", () => {
     // TL = 1 s < T = 1.06366 s: SD1·TL/(T²·R/Ie) = 0.6 × 1/(1.06366² × 8) = 0.066291.
     const r = run("struct.asce7_seismic_base_shear", { ...BASE, hn_ft: 200, tl_s: s(1) });
-    expect(value(r, "cs_governs")).toBe("Eq. 12.8-4");
+    expect(value(r, "cs_governs")).toBe("Eq. 12.8-5");
     expect(value(r, "cs")).toBeCloseTo(0.066291, 5);
   });
 
-  it("the minimum (Eq. 12.8-5) governs when the period limit falls below it: hand check", () => {
+  it("the minimum (Eq. 12.8-6) governs when the period limit falls below it: hand check", () => {
     // SD1 = 0.2, hn = 200: upper limit 0.2/(1.06366 × 8) = 0.023504 < 0.044·SDS·Ie = 0.044, so Cs = 0.044, V = 88 kip.
     const r = run("struct.asce7_seismic_base_shear", { ...BASE, sd1_g: s(0.2), hn_ft: 200 });
     expect(value(r, "cs_max")).toBeCloseTo(0.023504, 5);
-    expect(value(r, "cs_governs")).toBe("Eq. 12.8-5");
+    expect(value(r, "cs_governs")).toBe("Eq. 12.8-6");
     expect(value(r, "cs")).toBe(0.044);
     expect(value(r, "base_shear")).toBe(88);
   });
 
-  it("the S1 floor (Eq. 12.8-6) governs where S1 ≥ 0.6g: hand check", () => {
+  it("the S1 floor (Eq. 12.8-7) governs where S1 ≥ 0.6g: hand check", () => {
     // S1 = 0.75g: 0.5 × 0.75/8 = 0.046875 > 0.044. V = 0.046875 × 2000 = 93.75 kip.
     const r = run("struct.asce7_seismic_base_shear", { ...BASE, sd1_g: s(0.2), hn_ft: 200, s1_g: s(0.75) });
-    expect(value(r, "cs_governs")).toBe("Eq. 12.8-6");
+    expect(value(r, "cs_governs")).toBe("Eq. 12.8-7");
     expect(value(r, "cs")).toBe(0.046875);
     expect(value(r, "base_shear")).toBe(93.75);
   });
@@ -112,7 +112,7 @@ describe("struct.asce7_seismic_base_shear (ASCE 7-22 §12.8)", () => {
 describe("its reference cases", () => {
   it("covers each way Cs is set that the cases reach, and is pinned to the calc version", () => {
     expect(SEISMIC_BASE_SHEAR_CALC.references).toEqual(SEISMIC_BASE_SHEAR_REFERENCES);
-    expect(SEISMIC_BASE_SHEAR_REFERENCES.map((c) => c.expect.cs_governs?.value)).toEqual(["Eq. 12.8-2", "Eq. 12.8-3", "Eq. 12.8-6"]);
+    expect(SEISMIC_BASE_SHEAR_REFERENCES.map((c) => c.expect.cs_governs?.value)).toEqual(["Eq. 12.8-3", "Eq. 12.8-4", "Eq. 12.8-7"]);
     for (const c of SEISMIC_BASE_SHEAR_REFERENCES) {
       expect(c.version).toBe(SEISMIC_BASE_SHEAR_CALC.info.version);
       expect(c.source.kind).toBe("hand");
@@ -133,15 +133,15 @@ describe("the live block", () => {
     if ("refused" in spec) throw new Error(spec.refused);
     expect(spec.title).toBe("Seismic base shear, equivalent lateral force — Test frame");
     const input = (key: string) => spec.inputs.find((i) => i.key === key);
-    // Same hand case as above: T = 1.0637 s, Cs = 0.070511 (Eq. 12.8-3), V = 141.02 kip.
+    // Same hand case as above: T = 1.0637 s, Cs = 0.070511 (Eq. 12.8-4), V = 141.02 kip.
     expect(input("t")?.bind).toEqual({ from: "typed", value: 1.0637 });
-    expect(input("cs")?.basis).toBe("Eq. 12.8-3 sets it");
-    expect(input("cs")?.bind).toEqual({ from: "typed", value: expect.closeTo(0.070511, 6) });
+    expect(input("cs")?.basis).toBe("Method 2, Eq. 12.8-4 sets it: Cs = 0.070511");
+    expect(input("cs")?.bind).toEqual({ from: "typed", value: 0.070511 });
     expect(input("r")?.basis).toBe("ASCE 7-22 Table 12.2-1 (example)");
     expect(spec.steps).toEqual([{ key: "base_shear", label: "V = Cs x W", formula: "{cs} * {w}", unit: "kip" }]);
     expect(spec.result.key).toBe("base_shear");
     const rows = spec.sections?.[0]?.rows ?? [];
-    expect(rows.map((r) => [r[0], r[3]])).toEqual([["Eq. 12.8-2", ""], ["Eq. 12.8-3", "SETS Cs"], ["Eq. 12.8-5", ""], ["Eq. 12.8-6", ""]]);
+    expect(rows.map((r) => [r[0], r[3]])).toEqual([["Eq. 12.8-3", ""], ["Eq. 12.8-4", "SETS Cs"], ["Eq. 12.8-6", ""], ["Eq. 12.8-7", ""]]);
     expect(rows[3]?.[2]).toBe("not applicable (S1 below 0.6g)");
     expect(spec.citations.some((c) => c.note === SEISMIC_BASE_SHEAR_INPUTS_NOTE)).toBe(true);
   });
@@ -160,7 +160,7 @@ describe("the live block", () => {
         bind: { from: "typed", value: given }, basis,
       });
     }
-    expect(spec.inputs.find((i) => i.key === "t")?.basis).toContain("Computed 3 s, capped");
+    expect(spec.inputs.find((i) => i.key === "t")?.basis).toContain("Computed 3 s is above Cu x Ta, so T = Cu x Ta");
     expect(spec.sections?.[0]?.rows[3]?.[3]).toBe("SETS Cs");
   });
 
@@ -189,5 +189,83 @@ describe("the live block", () => {
     const { r_source: _s, ...noSource } = OPTIONS;
     expect(seismicBaseShearSheetSpec({ options: noSource })).toEqual({ refused: expect.stringContaining("r.source") });
     expect(seismicBaseShearSheetSpec({ options: { ...OPTIONS, sds: 1 } })).toEqual({ refused: expect.stringContaining("doesn't take sds") });
+  });
+});
+
+describe("the review on #3684", () => {
+  const SRC = "synthetic test value";
+  const OPTIONS = {
+    sds_g: 1.0, sds_g_source: SRC, sd1_g: 0.6, sd1_g_source: SRC, s1_g: 0.5, s1_g_source: SRC, tl_s: 8, tl_s_source: SRC,
+    r: 8, r_source: SRC, ie: 1, ie_source: SRC, ct: 0.02, ct_source: SRC, x: 0.75, x_source: SRC, hn_ft: 200, w_kip: 2000,
+  };
+  const sheet = (options: Record<string, unknown>) => {
+    const spec = seismicBaseShearSheetSpec({ options });
+    if ("refused" in spec) throw new Error(spec.refused);
+    return spec;
+  };
+  const typedValue = (spec: ReturnType<typeof sheet>, key: string) => {
+    const b = spec.inputs.find((i) => i.key === key)?.bind;
+    if (b?.from !== "typed") throw new Error(`no typed ${key}`);
+    return b.value;
+  };
+
+  it("cites the ASCE 7-22 equation numbers from one table: Method 2 is 12.8-3 to 12.8-7 and Ta is 12.8-8", () => {
+    expect(ASCE7_22_ELF_EQ).toEqual({ baseShear: "12.8-1", csMethod1: "12.8-2", cs: "12.8-3", csMaxShort: "12.8-4", csMaxLong: "12.8-5", csMin: "12.8-6", csMinS1: "12.8-7", ta: "12.8-8" });
+    const r = run("struct.asce7_seismic_base_shear", { sds_g: s(1.0), sd1_g: s(0.6), s1_g: s(0.5), tl_s: s(8), r: s(8), ie: s(1.0), hn_ft: 60, ct: s(0.02), x: s(0.75), w_kip: 2000 });
+    const clauses = r.values.flatMap((v) => v.cite.map((c) => c.clause)).filter((c) => c.includes("Eq."));
+    expect(clauses).toContain("§12.8.1.1, Eq. 12.8-3");
+    expect(clauses).toContain("§12.8.2.1, Eq. 12.8-8");
+    expect(clauses).not.toContain("§12.8.1.1, Eq. 12.8-2");
+    expect(r.values.map((v) => v.key)).toContain("cs_sds");
+    const sheetText = JSON.stringify(sheet(OPTIONS));
+    expect(sheetText).toContain("Eq. 12.8-1 and 12.8-3 to 12.8-7");
+    expect(sheetText).toContain("Eq. 12.8-8");
+  });
+
+  it("works V on the sheet from the Cs it prints, so the printed Cs x W is the printed V", () => {
+    // 200 ft: Cs = 0.6/(1.063659 x 8) = 0.0705110 (Eq. 12.8-4). 200 ft with S1 0.75g and SD1 0.2g: Cs = 0.046875 (Eq. 12.8-7).
+    // The S-701 case (W = 6,000 kip) is checked on the rendered block in the Showcase test.
+    for (const options of [OPTIONS, { ...OPTIONS, sd1_g: 0.2, s1_g: 0.75 }, { ...OPTIONS, hn_ft: 100, ct: 0.028, x: 0.8, w_kip: 6000 }]) {
+      const spec = sheet(options);
+      const printed = /Cs = ([0-9.]+)$/.exec(spec.inputs.find((i) => i.key === "cs")?.basis ?? "")?.[1];
+      expect(printed).toBeDefined();
+      // The step multiplies exactly the Cs that is printed, at six places.
+      expect(typedValue(spec, "cs")).toBe(Number(printed));
+      expect(spec.steps[0]?.formula).toBe("{cs} * {w}");
+    }
+  });
+
+  it("prints Ta and Cu x Ta when a computed period is capped, and Ta always", () => {
+    // Ta = 0.02 x 200^0.75 = 1.063659 s; Cu x Ta = 1.4 x 1.063659 = 1.489123 s < the computed 3 s, so T = 1.489123 s.
+    const capped = sheet({ ...OPTIONS, t_computed_s: 3, cu: 1.4, cu_source: "Cu source" });
+    expect(typedValue(capped, "ta")).toBe(1.0637);
+    expect(capped.inputs.find((i) => i.key === "ta")?.basis).toBe("Eq. 12.8-8: Ct x hn^x = 0.02 x 200^0.75 = 1.063659 s");
+    expect(typedValue(capped, "t_computed")).toBe(3);
+    expect(typedValue(capped, "cu_ta")).toBe(1.4891);
+    expect(capped.inputs.find((i) => i.key === "cu_ta")?.basis).toBe("Cu x Ta = 1.4 x 1.063659 = 1.489123 s (12.8.2)");
+    expect(typedValue(capped, "t")).toBe(1.4891);
+    const keys = capped.inputs.map((i) => i.key);
+    expect(keys.indexOf("ta")).toBeLessThan(keys.indexOf("cu_ta"));
+    expect(keys.indexOf("cu_ta")).toBeLessThan(keys.indexOf("t"));
+    const plain = sheet(OPTIONS);
+    expect(typedValue(plain, "ta")).toBe(1.0637);
+    expect(plain.inputs.some((i) => i.key === "cu_ta")).toBe(false);
+  });
+
+  it("says it is Method 2 of 12.8.1.1, in the calc and on the sheet", () => {
+    expect(SEISMIC_BASE_SHEAR_METHOD_NOTE).toContain("Method 2");
+    expect(SEISMIC_BASE_SHEAR_METHOD_NOTE).toContain("Method 1");
+    expect(SEISMIC_BASE_SHEAR_CALC.info.summary).toContain("Method 2");
+    const r = run("struct.asce7_seismic_base_shear", { sds_g: s(1.0), sd1_g: s(0.6), tl_s: s(8), r: s(8), ie: s(1.0), hn_ft: 60, ct: s(0.02), x: s(0.75), w_kip: 2000 });
+    expect(r.issues.some((i) => i.severity === "info" && i.message === SEISMIC_BASE_SHEAR_METHOD_NOTE)).toBe(true);
+    const spec = sheet(OPTIONS);
+    expect(spec.citations.find((c) => c.section === "Method")?.note).toContain("Method 2 of ASCE 7-22 12.8.1.1");
+  });
+
+  it("names 12.8.1.3 for the maximum SDS value it sets, not an Ss limit", () => {
+    const r = run("struct.asce7_seismic_base_shear", { sds_g: s(1.0), sd1_g: s(0.6), tl_s: s(8), r: s(8), ie: s(1.0), hn_ft: 60, ct: s(0.02), x: s(0.75), w_kip: 2000 });
+    const words = [...r.issues.map((i) => i.message), ...sheet(OPTIONS).citations.map((c) => c.note)].join(" ");
+    expect(words).toContain("maximum SDS value of");
+    expect(words).not.toMatch(/Ss limit/);
   });
 });
