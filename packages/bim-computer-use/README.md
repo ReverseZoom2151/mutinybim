@@ -77,6 +77,25 @@ executable if it is not in the usual place.
   stops recording at its size budget. A missing capture or failed report write
   prevents a pass.
 
+## Source checks that prove they can fail (#3514)
+
+The package's static source checks live in `testing/source-rules.ts`. Each rule
+carries must-catch and must-pass lines, and runs against them with the same
+function the real scan uses before it scans `src`. A rule that misses a
+must-catch line, flags a must-pass line or has no fixtures fails, and so does a
+scan that finds nothing to read. Every finding names the file and line.
+
+- **No press by label.** No source line may pick a control by matching its
+  label or text against an approval word (approve, apply, accept, confirm, OK,
+  continue, agree, sign, allow, submit, purchase) and read, locate or press it.
+  Controls are pressed only by a ref from the current look, through policy.
+  `__tests__/fixtures/press-by-label.bad.txt` holds a deliberately bad helper,
+  as a `.txt` file so nothing builds it, and the test expects each marked line
+  to be flagged. The check reads one line at a time: a word list kept on
+  another line is not caught.
+- **No MCP tool** and **no Input, Network or Storage methods**: slice 1's
+  guards, now self-tested.
+
 ## Not in this slice
 
 A marker on approval controls (slice 2), interact mode (slice 3), agent mode

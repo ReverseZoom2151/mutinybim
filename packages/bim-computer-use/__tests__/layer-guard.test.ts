@@ -9,6 +9,7 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { NO_INPUT_DOMAINS, NO_MCP_TOOL, packageSources, runRule } from "../testing/source-rules";
 
 const ROOT = path.resolve(__dirname, "../../..");
 const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s+(?:[^;]*?\s+from\s+)?["']([^"']+)["']|\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/g;
@@ -36,10 +37,10 @@ describe("bim-computer-use layer guard", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("registers no MCP tool and never types, clicks or reads cookies", () => {
-    const text = own().map((file) => readFileSync(file, "utf8")).join("\n");
-    expect(text).not.toMatch(/\.(registerTool|tool)\(\s*["'`]/);
-    expect(text).not.toMatch(/["'](Input|Network|Storage)\.[A-Za-z]+["']/);
+  it("registers no MCP tool and never types, clicks or reads cookies (each rule self-tests first, #3514)", () => {
+    const sources = packageSources();
+    expect(runRule(NO_MCP_TOOL, sources)).toEqual({ problems: [], findings: [] });
+    expect(runRule(NO_INPUT_DOMAINS, sources)).toEqual({ problems: [], findings: [] });
   });
 
   it("is imported by nothing below or beside it", () => {
