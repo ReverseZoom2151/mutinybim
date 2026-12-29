@@ -52,7 +52,7 @@ const TEXTS = [
   { text: "ROOM 101", x: 75, y: 70, height: 4 },
   { text: "10 M", x: 20, y: 6, height: 3 },
   { text: "DETAIL 3, FIVE TIMES LARGER", x: 205, y: 128, height: 3.5 },
-  { text: "SHAFT S1", x: 235, y: 68, height: 3.5 },
+  { text: "SHAFT S1", x: 232, y: 104, height: 3.5 },
   { text: "1 M", x: 215, y: 14, height: 3 },
 ];
 
@@ -104,8 +104,8 @@ export function showcaseReferenceRegionsPlate(model: ModelState, run: (m: ModelS
       review: "accepted", observedDigest: REFERENCE_REGIONS_DIGEST, note: "Checked against the scale bar it was drawn with.",
     })),
   ] as Command[]);
-  const table = (itemId: string, measurementId: string, title: string, y: number): Command => ({
-    type: "add_field_block", itemId, sheetId: REFERENCE_REGIONS_SHEET, at: { x: 270, y }, textSize: 2.6,
+  const table = (itemId: string, measurementId: string, title: string, x: number): Command => ({
+    type: "add_field_block", itemId, sheetId: REFERENCE_REGIONS_SHEET, at: { x, y: 120 }, textSize: 2.6,
     block: { template: "Reference area", title, subjectId: REFERENCE_REGIONS_UNDERLAY, calc: { template: REFERENCE_AREA_SHEET_ID, options: { measurementId } } },
   } as Command);
   return run(measured, [
@@ -119,7 +119,7 @@ export function showcaseReferenceRegionsPlate(model: ModelState, run: (m: ModelS
       ],
     },
     { type: "place_viewport", viewportId: "vp-g956-reference-page", sheetId: REFERENCE_REGIONS_SHEET, viewId: REFERENCE_REGIONS_PLAN, center: { x: 140, y: 200 }, scale: 192 },
-    table(REFERENCE_REGIONS_ROOM_TABLE, REFERENCE_REGIONS_ROOM, "ROOM 101, AT THE PAGE'S SCALE", 120),
-    table(REFERENCE_REGIONS_SHAFT_TABLE, REFERENCE_REGIONS_SHAFT, "SHAFT S1, AT DETAIL 3'S SCALE", 230),
+    table(REFERENCE_REGIONS_ROOM_TABLE, REFERENCE_REGIONS_ROOM, "ROOM 101, AT THE PAGE'S SCALE", 270),
+    table(REFERENCE_REGIONS_SHAFT_TABLE, REFERENCE_REGIONS_SHAFT, "SHAFT S1, AT DETAIL 3'S SCALE", 400),
   ] as Command[]);
 }
