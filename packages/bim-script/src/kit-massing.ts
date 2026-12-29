@@ -273,6 +273,11 @@ const UNITS_NOT_GIVEN = "No units are read: a massing option is floor slabs, not
 const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
 const COST_NOT_GIVEN = "No cost is read: pass proForma with your own assumptions to price each option with cost.proForma.";
 const COST_NO_AREA = "The pro forma found no floor area with a use it prices (proForma.uses) in this option.";
+const UNITS_PARTIAL = "Not every modelled dwelling unit in the option is counted, so the count would be short:";
+/** `schematicProForma`'s `unassigned_count` warning for dwelling units (the same code also covers stalls). */
+const UNASSIGNED_DWELLINGS = /^\d+ dwelling units? could not be given a use/;
+const costUnpriced = (uses: readonly string[]) =>
+  `The option has floor area with ${uses.length === 1 ? "a use" : "uses"} the pro forma gives no hardCost (${uses.join(", ")}), so its cost would leave that area out. Give ${uses.length === 1 ? "it" : "each"} a hardCost in proForma.uses (a zero rate is taken as given).`;
 
 interface MassingCompareRaw {
   readonly basis: MassingComparison["basis"];
@@ -332,9 +337,15 @@ export function compareMassing(ctx: ScriptContext, parcelId: string, spec: Compa
         notAvailable.push({ column: "units", reason: UNITS_NOT_GIVEN }, { column: "cost", reason: COST_NOT_GIVEN });
       } else {
         const modelled = report.sources.filter((s) => s.quantity === "units" && s.source === "model");
-        if (modelled.length === 0) notAvailable.push({ column: "units", reason: UNITS_NOT_MODELLED });
+        // The pro forma leaves out a dwelling it can't give a use, with a warning: a partial count is no count.
+        const unassigned = report.warnings.find((w) => w.code === "unassigned_count" && UNASSIGNED_DWELLINGS.test(w.message));
+        if (unassigned) notAvailable.push({ column: "units", reason: `${UNITS_PARTIAL} ${unassigned.message}` });
+        else if (modelled.length === 0) notAvailable.push({ column: "units", reason: UNITS_NOT_MODELLED });
         else units = modelled.reduce((sum, s) => sum + (s.count ?? 0), 0);
+        // Area measured is not area priced: a use with floor area here and no hardCost would cost nothing.
+        const unpriced = report.total.byUse.filter((l) => measureIn(l.gsf, "mm2") > 0 && proForma?.uses[l.use]?.hardCost === undefined).map((l) => l.use);
         if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
+        else if (unpriced.length > 0) notAvailable.push({ column: "cost", reason: costUnpriced(unpriced) });
         else cost = { currency: report.currency, hardCost: report.total.hardCost, totalDevelopmentCost: report.total.totalDevelopmentCost };
       }
       const w = r.worstBreach;
