@@ -3178,6 +3178,12 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["MATCHES", "DIFFERS", "NEW POINT", "NOT COMPARABLE", "BM-4"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "c134-review")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-944") {
+        // This sheet is a text report. Check the three IDS outcomes and their evidence on paper.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["PASS", "FAIL", "NOT CHECKED", "D-RENO-B", "RS1", "RS2", "Uniclass 2015"]) expect(printed).toContain(text);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g944-ids-check")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }

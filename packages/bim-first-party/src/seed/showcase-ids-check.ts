@@ -5,7 +5,7 @@ import { RECORDED_IDS_CHECKS } from "./showcase-ids-check.recorded";
 /**
  * G-944 (#2146): the Showcase's IFC export checked against three buildingSMART IDS 1.0 documents, as a read-only
  * script checks them with `ifc.checkIds(ctx, idsXml)`. The read runs the IFC writer, reads the file back and checks
- * it: one IDS passes, one fails on two doors, and one asks for a classification facet the first step of the check
+ * it: one IDS passes, one flags doors without the required status, and one asks for a classification facet the first step of the check
  * doesn't read, so it is not checked rather than passed.
  *
  * The rows come from that read on the Showcase, recorded in `showcase-ids-check.recorded.ts` by
