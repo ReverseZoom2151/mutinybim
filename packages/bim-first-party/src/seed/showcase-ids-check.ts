@@ -94,7 +94,7 @@ export function showcaseIdsCheckSheet(): Command[] {
           columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 2.2, emptyText: "—" },
+          display: { textSizeMm: 1.9, emptyText: "—" },
           footerNotes: [`${from} A check this step can't read is NOT CHECKED, never a pass.`],
         },
       },
