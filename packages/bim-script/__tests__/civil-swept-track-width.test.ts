@@ -30,10 +30,21 @@ test("actual C-107/C-108 seed and runnable script expose measured spacing, not j
     expect.objectContaining({ label: "C-107 route B · custom yard truck", value: expect.objectContaining({ trackWidthFt: 6.5, status: "CONFLICT", peakGradePct: expect.closeTo(12, 6) }) }),
     expect.objectContaining({ label: "C-108 shoulder · measured wheel spacing", value: { assumed: { status: "CONFLICT", firstConflictMm: 0 }, measured: { status: "PASS", firstConflictMm: null } } }),
     expect.objectContaining({ label: "fl-c108-mild-gap", value: expect.objectContaining({ status: "NOT_EVALUATED" }) }),
+    expect.objectContaining({ label: "C-108 sampled seam · same face geometry in reversed order", value: expect.objectContaining({
+      lowFirst: expect.objectContaining({status:"CONFLICT",findings:expect.arrayContaining([expect.stringContaining("cross_slope_exceeded")])}),
+      highFirst: expect.objectContaining({status:"CONFLICT",findings:expect.arrayContaining([expect.stringContaining("cross_slope_exceeded")])}),
+      exactStep: expect.objectContaining({status:"NOT_EVALUATED",findings:expect.arrayContaining([expect.stringContaining("disagreeing elevations")])}),
+      equalHeight: expect.objectContaining({status:"PASS"}),
+    }) }),
   ]));
   const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-c108", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-  expect(svg).toContain("1800 mm measured spacing both wheels stay level");
+  expect(svg).toContain("1800 mm MEASURED SPACING BOTH WHEELS STAY LEVEL");
   expect(svg).toContain("CROSS SLOPE EXCEEDED");
+  expect(svg).toContain("FACE-ORDER SEAM STUDY");
+  expect(svg).toContain("SU-30  /  LOW FIRST  /  TERRAIN CONFLICT");
+  expect(svg).toContain("SU-30  /  HIGH FIRST  /  TERRAIN CONFLICT");
+  expect(svg).toContain("SU-30  /  EXACT STEP  /  TERRAIN NOT EVALUATED");
+  expect(svg).toContain("SU-30  /  EQUAL HEIGHTS  /  TERRAIN PASS");
   for (const project of [model, trialRoute(true)]) {
     for (const id of ["sheet-c107", "sheet-c108"]) expect(sheetProof(project, id).findings).toEqual([]);
   }

@@ -47,7 +47,10 @@ async function main(args: readonly string[]): Promise<number> {
   }
   const report = run.report;
   if (report) {
-    for (const check of report.checks) console.log(`${check.status.padEnd(7)} ${check.scheme.padEnd(5)} ${String(check.width).padStart(4)}px ${check.id}: ${check.summary}`);
+    for (const check of report.checks) {
+      console.log(`${check.status.padEnd(7)} ${check.scheme.padEnd(5)} ${String(check.width).padStart(4)}px ${check.id}: ${check.summary}`);
+      if (check.notRead) console.log(`        not read: ${check.notRead}`);
+    }
     for (const item of report.notChecked) console.log(`not checked: ${item.what}: ${item.why}`);
     console.log(`page errors: ${report.pageErrors.length}; refusals: ${report.refusals.length}; captures: ${report.captures.length}`);
   }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { layoutNote, NOTE_LIMITS, noteContentProblem, sheetDrawingArea, type Command } from "@permitzip/bim-kernel";
+import { drawingCaps, layoutNote, NOTE_LIMITS, noteContentProblem, sheetDrawingArea, type Command } from "@permitzip/bim-kernel";
 import { formatMoney } from "@permitzip/bim-units";
 import type { ProFormaReport } from "./schematic-pro-forma";
 
@@ -23,6 +23,7 @@ export interface SiteSummaryZoningRead {
     /** Every parking bay has a nonempty outline wholly inside this parcel. */
     readonly parkingWithinParcel: boolean;
     readonly floorsWithinParcel: boolean;
+    readonly incompleteFloorArea?: true;
     readonly coverageWithinParcel: boolean;
     readonly imperviousExceedsParcel: boolean;
     readonly openSpaceAreaConflict: boolean;
@@ -199,11 +200,19 @@ function zoningBlock(read: SiteSummaryZoningRead | null, sources: SiteSummaryInp
       !basis.easementsChecked ? "Not checked" : read.passEasements ? "no footprint overlaps" : "a footprint overlaps",
       basis.easementsChecked ? read.passEasements : null, sources, outside),
   ];
+  if (basis.incompleteFloorArea) {
+    // ADA reads the parking inventory independently. Keep violations that
+    // can already be established from the remaining measurements.
+    for (const [index, row] of rows.entries()) {
+      if (row.key === "ada" || row.result === "does_not_meet") continue;
+      rows[index] = { ...row, result: null, value: "Incomplete building geometry", state: row.limit === null ? "not_set" : "unverified" };
+    }
+  }
   const notes: string[] = [];
   const missing = rows.filter((r) => r.state === "not_set").map((r) => r.label);
   if (missing.length) notes.push(`Missing limits or geometry for ${missing.join(", ")}.`);
   if (adaKnown) notes.push("Accessible count assumes one general parking facility. Check each lot or garage separately and verify special uses.");
-  if (parkingKnown && pk.adaAtParkingTarget) {
+  if (!basis.incompleteFloorArea && parkingKnown && pk.adaAtParkingTarget) {
     const target = pk.adaAtParkingTarget;
     notes.push(`Planning for ${num(pk.requiredTotal)} stalls in one facility would require ${num(target.ada)} accessible stalls including ${num(target.van)} van.`);
   }
@@ -219,7 +228,9 @@ function zoningBlock(read: SiteSummaryZoningRead | null, sources: SiteSummaryInp
 function yieldBlock(read: SiteSummaryZoningRead | null, pf: ProFormaReport | null, wholeModel: boolean): SiteSummaryBlock {
   const gfa = read ? read.totalGfaSqFt : 0;
   const rows: SiteSummaryRow[] = [
-    gfa > 0
+    read?.controlBasis?.incompleteFloorArea
+      ? { key: "gross_area", label: "Gross floor area", limit: null, value: "Incomplete building geometry", result: null, source: "Model floor slabs or room and space areas", state: "unverified" }
+      : gfa > 0
       ? { key: "gross_area", label: "Gross floor area", limit: null, value: `${num(gfa)} sf`, result: null, source: "Model floor slabs or room and space areas", state: "computed" }
       : { key: "gross_area", label: "Gross floor area", limit: null, value: "Not set: no floors drawn", result: null, source: "Model floor slabs or room and space areas", state: "not_set" },
   ];
@@ -314,7 +325,7 @@ export function siteSummaryBlockLines(block: SiteSummaryBlock, index: number): r
     ? [r.label, r.limit ?? "no limit set", r.value, r.result ? RESULT_WORD[r.result] : "no result", r.source, STATE_WORD[r.state]].join("   /   ")
     : [r.label, r.value, r.source, STATE_WORD[r.state]].join("   /   ");
   return [
-    { text: `${index + 1}   ${block.title.toUpperCase()}   [${STATE_WORD[block.state]}]`, bold: true },
+    { text: `${index + 1}   ${drawingCaps(block.title)}   [${STATE_WORD[block.state]}]`, bold: true },
     ...(block.rows.length ? [{ text: header, bold: true }, ...block.rows.map((r) => ({ text: rowText(r), bold: false }))] : []),
     ...block.notes.map((n) => ({ text: n, bold: false })),
   ];
@@ -350,7 +361,7 @@ export function siteSummaryNoteCommands(summary: SiteSummary, sheetId: string, i
     });
     y += height + GAP;
   }
-  const parcel = summary.parcel ? `${summary.parcel.name.toUpperCase()}   /   SITE SUMMARY` : "SITE SUMMARY";
+  const parcel = summary.parcel ? `${drawingCaps(summary.parcel.name)}   /   SITE SUMMARY` : "SITE SUMMARY";
   note("title", 6, [{ text: parcel, bold: true }]);
   note("scope", BODY, [{ text: "Zoning fit, yield, cost and carbon on one page, each figure with its source and state. A block with missing, unverified or withheld inputs says so in words, not with a number.", bold: false }]);
   summary.blocks.forEach((block, i) => note(block.name, BODY, siteSummaryBlockLines(block, i)));

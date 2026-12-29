@@ -1,9 +1,9 @@
 import { browserDemoConfig, type DemoConfig } from '../demo/demo-config'
 
-const local: DemoConfig = { authority: 'in-process', linkedModels: true, drawingSets: true, firmPartsId: 'catalog' }
+const local: DemoConfig = { authority: 'in-process', linkedModels: true, drawingSets: true, meshFiles: true, firmPartsId: 'catalog' }
 
 it.each(['preview.example.org', '192.168.1.4', 'localhost.example.org'])('skips local file requests when opening a model on %s', hostname => {
-  expect(browserDemoConfig(local, hostname)).toEqual({ ...local, linkedModels: false, drawingSets: false })
+  expect(browserDemoConfig(local, hostname)).toEqual({ ...local, linkedModels: false, drawingSets: false, meshFiles: false })
 })
 
 it.each(['localhost', '127.0.0.1', '[::1]'])('respects the configured file services on %s', hostname => {
