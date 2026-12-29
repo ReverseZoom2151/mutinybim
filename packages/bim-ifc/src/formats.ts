@@ -120,8 +120,7 @@ function writeForTarget(input: ExportTargetInput, reportOnly = false) {
   }
   const chosen = records ? records.length - c.storeys : 0;
   // What the chosen products bring with them: their insulation, and the pieces a truss or other assembly is made of.
-  const coverings = Math.min(c.elements - chosen, result.report.byEntity.IfcCovering ?? 0);
-  const pieces = c.elements - chosen - coverings;
+  const { coverings = 0, pieces = 0 } = result.report.carried ?? {};
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const summary = records
     ? `${plural(chosen, "chosen product")}${coverings > 0 ? ` and ${plural(coverings, "covering")} they carry` : ""}${pieces > 0 ? `${coverings > 0 ? "," : ""} and ${plural(pieces, "piece")} they are made of` : ""} on ${plural(c.storeys, "storey")}, with the site`

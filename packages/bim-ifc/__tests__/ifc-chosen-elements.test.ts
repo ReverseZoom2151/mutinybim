@@ -98,6 +98,36 @@ it("reads back each chosen piece as the importer reads it from a whole-model fil
   }
 }, 240_000);
 
+it("counts the chosen hole separately from the insulation a fitting carries", () => {
+  const out = chosen(["showcase-hardware-wall", "showcase-hardware-hole", "sa-main-f2"]);
+  const file = readStep(decode(out.bytes));
+  expect(danglingReferences(file)).toEqual([]);
+  expect(entityCounts(file)).toMatchObject({ IFCOPENINGELEMENT: 1, IFCWALL: 1, IFCDUCTFITTING: 1, IFCCOVERING: 1 });
+  expect(out.row.summary).toMatch(/^3 chosen products and 1 covering they carry on /);
+});
+
+it.each([
+  ["p001-valve-ordinary-valve", ["Start", "End"]],
+  ["sa-studio-n-f1", ["Trunk"]],
+] as const)("keeps %s's own port frames when its run is omitted", (id, names) => {
+  const fitting = model.elements[id];
+  if (fitting?.kind !== "run_fitting" || !fitting.host) throw new Error("Expected a hosted fitting");
+  const ports = (ids: readonly string[]) => {
+    const text = decode(chosen(ids).bytes);
+    const file = readStep(text);
+    expect(danglingReferences(file)).toEqual([]);
+    if (ids.length === 1) expect(entityCounts(file).IFCRELCONNECTSPORTS ?? 0).toBe(0);
+    const read = readIfcSource(text, { sourceId: "chosen", label: "Chosen", disciplines: ["mechanical"] });
+    const product = read.products.find((p) => p.sourceId === full.report.globalIds[id]);
+    if (!product) throw new Error("Missing fitting");
+    return product.ports;
+  };
+  const joined = ports([id, fitting.host.segmentId]);
+  const alone = ports([id]);
+  expect(joined.filter((p) => p.connectedTo.length).map((p) => p.name).sort()).toEqual([...names].sort());
+  expect(alone).toEqual(joined.map((p) => ({ ...p, connectedTo: [] })));
+});
+
 describe("whole-model identity in chosen exports", () => {
   function twoSlabs() {
     const source = model.elements["slab-dh-l1"];
@@ -140,6 +170,30 @@ describe("whole-model identity in chosen exports", () => {
     expect(parts.map((e) => e.globalId)).toEqual([exportIfc(opts).report.globalIds[level.id]]);
     expect(chosenFile.entities.get(parts[0]?.id ?? -1)?.args.slice(9)).toEqual([{ kind: "enum", value: "LATERAL" }, { kind: "enum", value: "SUPERSTRUCTURE" }]);
     expect(() => exportIfcSelection({ ...opts, facility: { kind: "bridge", parts: [{ levelId: "missing" }] } }, [level, first])).toThrow(/Unknown facility level/);
+  });
+
+  it("retains the legacy wall type GlobalId when only the second imported subtype is selected", () => {
+    const source = model.elements["w-l1-w"];
+    const level = model.elements.L1;
+    if (source?.kind !== "wall" || level?.kind !== "level") throw new Error("Expected a placed wall");
+    const wall = (id: string, predefinedType: string) => ({
+      ...source, id: asElementId(id), typeId: undefined, wallType: "Imported wall",
+      provenance: { ifcSubtype: { classId: "arch.wall", entity: "IfcWall", predefinedType } },
+    });
+    const first = wall("first", "SOLIDWALL");
+    const second = wall("second", "MOVABLE");
+    const on = { ...model, connections: [], elements: { L1: level, second, first } };
+    const types = (text: string) => {
+      const file = readStep(text);
+      return rootedEntities(file).filter((e) => e.type === "IFCWALLTYPE").map((e) => ({
+        variant: file.entities.get(e.id)?.args[9], guid: e.globalId,
+      }));
+    };
+    const both = types(exportIfc({ model: on, project, timeStamp: TIME_STAMP }).text);
+    expect(both.map((t) => t.variant)).toEqual([{ kind: "enum", value: "SOLIDWALL" }, { kind: "enum", value: "MOVABLE" }]);
+    expect(both[0]?.guid).not.toEqual(both[1]?.guid);
+    expect(types(decode(chosen([second.id], on).bytes))).toEqual([both[1]]);
+    expect(types(decode(chosen([first.id], on).bytes))).toEqual([both[0]]);
   });
 
   it("keeps the ROOF type GlobalId when a FLOOR of the same type sorts first", () => {
