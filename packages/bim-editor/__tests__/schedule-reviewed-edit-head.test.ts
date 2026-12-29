@@ -3,7 +3,7 @@ import { createShowcaseDemoModel } from '@permitzip/bim-first-party/seed'
 import { asRevision, partDefinition, type Actor, type Command, type ModelState, type ScheduleDefinitionV2 } from '@permitzip/bim-kernel'
 import {
   InMemoryCommitStore, LocalScheduleClient, LocalScheduleRunner, Sequencer, SyncScheduleConnection,
-  kernelScheduleEvaluator, previewSchedulePlan, type ScheduleEvent,
+  kernelScheduleEvaluator, previewSchedulePlan, schedulePlanChanged, type ScheduleEvent,
 } from '@permitzip/bim-sync'
 import { commit, levelRecord, modelOf } from '../../bim-kernel/__tests__/q7-fixtures'
 import { KernelCellPlanner } from '../src/editor/schedules/schedule-planner'
@@ -47,7 +47,7 @@ describe('a reviewed schedule edit is pinned to the head it was planned on', () 
     expect(plan.affectedElementIds).toBeUndefined()
   })
 
-  it('keys a type edit by the instances it reaches, even when the command and count stay the same', () => {
+  function typeSchedule() {
     const viewId = 'type-review-schedule'
     const typeId = 'reviewed-marker'
     const partType = partDefinition('Synthetic marker', {
@@ -70,6 +70,42 @@ describe('a reviewed schedule edit is pinned to the head it was planned on', () 
       levelId: 'lvl-1', position: { x: 0, y: 0 }, mark: 'SHOWN',
     })
     const before = commit(placed, { type: 'create_view', viewId, name: definition.name, viewType: 'schedule', props: { scheduleV2: definition } })
+    return { viewId, typeId, partType, before }
+  }
+
+  it('refuses a paste when hidden siblings switch the values they would receive', () => {
+    const { viewId, typeId, partType, before } = typeSchedule()
+    const second = commit(before, {
+      type: 'place_part', partId: 'other', typeId: 'other-type', partType: { ...partType, typeName: 'Other marker' },
+      levelId: 'lvl-1', position: { x: 2000, y: 0 }, mark: 'SHOWN',
+    })
+    const siblings = (firstId: string, secondId: string) => {
+      const first = commit(second, {
+        type: 'place_part', partId: firstId, typeId, levelId: 'lvl-1', position: { x: 1000, y: 0 }, mark: 'HIDDEN',
+      })
+      return commit(first, {
+        type: 'place_part', partId: secondId, typeId: 'other-type', levelId: 'lvl-1', position: { x: 3000, y: 0 }, mark: 'HIDDEN',
+      })
+    }
+    let model = siblings('a', 'b')
+    const rows = rowsOf(model, viewId)
+    const planner = new KernelCellPlanner({ model: () => model })
+    const batch = { source: 'paste', edits: [
+      { rowKey: 'representative', columnId: 'zone_note', value: 'West' },
+      { rowKey: 'other', columnId: 'zone_note', value: 'East' },
+    ] } as const
+    const prior = planner.plan(rows, batch)
+    expect(prior.affectedElementIds).toEqual(['a', 'b', 'other', 'representative'])
+    model = siblings('b', 'a')
+    const next = planner.plan(rows, batch)
+    expect(next.command).toEqual(prior.command)
+    expect(next.typeScope).toEqual(prior.typeScope)
+    expect(next.affectedElementIds).toEqual(prior.affectedElementIds)
+    expect(schedulePlanChanged({ ...batch, previewKey: previewSchedulePlan(prior).previewKey }, next)).toMatchObject({ ok: false })
+  })
+
+  it('keys a type edit by the instances it reaches, even when the command and count stay the same', () => {
+    const { viewId, typeId, before } = typeSchedule()
     // A sibling the schedule filters out still takes the type's value.
     const withHiddenSibling = (partId: string) => commit(before, {
       type: 'place_part', partId, typeId, levelId: 'lvl-1', position: { x: 1000, y: 0 }, mark: 'HIDDEN',

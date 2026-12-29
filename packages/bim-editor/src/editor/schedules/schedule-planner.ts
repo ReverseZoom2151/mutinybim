@@ -1,4 +1,4 @@
-import { commandSchema, displayProfileOf, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
+import { commandSchema, displayProfileOf, hasElementTypeFields, type Command, type ModelState, type ScheduleDefinitionV2, type UnitSystem } from '@permitzip/bim-kernel'
 import { beginScheduleEdits, gridColumnDisplay, ScheduleDefinitionError, scheduleProfile, V1_SCHEDULE_PROFILE_ID, type RowSet, type ScheduleSession } from '@permitzip/bim-kernel/schedules'
 import { PROFILE_US_FEET_INCHES, type DisplayProfile } from '@permitzip/bim-units'
 import { createScheduleUnits, type ScheduleUnits } from '@permitzip/bim-schedules-ui'
@@ -122,6 +122,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
     if (typeof session === 'string') return { command: null, typeScope: [], refusals: batch.edits.map((e) => refusal(e, session)) }
     const commands: Command[] = []
     const affected = new Set<string>()
+    const typeTargets = new Set<string>()
     const refusals: CellRefusal[] = []
     const typeScope: TypeScopeImpact[] = []
     const groupedRows: GroupedRowImpact[] = []
@@ -140,6 +141,7 @@ export class KernelCellPlanner implements CellCommandPlanner {
       for (const id of plan.affectedElementIds) affected.add(id)
       const heading = rows.columns.find((c) => c.id === edit.columnId)?.heading ?? edit.columnId
       if (plan.scope === 'type' && plan.confirm) {
+        for (const id of plan.affectedElementIds) typeTargets.add(id)
         typeScope.push({ typeLabel: plan.typeLabel, instanceCount: plan.affectedElementIds.length, columnHeading: heading })
       } else if (plan.scope === 'instance' && plan.confirm) {
         groupedRows.push({ rowKey: edit.rowKey, itemCount: plan.affectedElementIds.length, columnHeading: heading, message: plan.confirm, ...(plan.lockedCount ? { lockedCount: plan.lockedCount } : {}) })
@@ -152,7 +154,14 @@ export class KernelCellPlanner implements CellCommandPlanner {
     const reviewed = typeScope.length > 0 || groupedRows.length > 0
     const command = combineCommands(commands, label, reviewed ? model.revision : undefined)
     if (!command) return { command: null, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals: [...refusals, ...batch.edits.filter((e) => !refusals.some((r) => r.rowKey === e.rowKey && r.columnId === e.columnId)).map((e) => refusal(e, SEVERAL_COMMANDS_NOT_YET))] }
-    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals, ...(reviewed ? { affectedElementIds: [...affected].sort() } : {}) }
+    const affectedElementIds = reviewed ? [...affected].sort() : undefined
+    // A paste can swap hidden siblings between two edited types without
+    // changing either count or the union of ids. Record each binding once.
+    const affectedTypeIds = typeTargets.size ? affectedElementIds?.map(id => {
+      const el = typeTargets.has(id) ? model.elements[id] : undefined
+      return el && (el.kind === 'part' || hasElementTypeFields(el)) ? el.typeId ?? null : null
+    }) : undefined
+    return { command, typeScope, ...(groupedRows.length > 0 ? { groupedRows } : {}), refusals, affectedElementIds, affectedTypeIds }
   }
 
   explain(rows: RowSet, cell: CellRef): string | null {

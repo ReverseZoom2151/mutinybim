@@ -111,6 +111,8 @@ export interface CellCommandPlanner {
      * while the instances it reaches change, so the preview key pins these too.
      */
     readonly affectedElementIds?: readonly string[];
+    /** Type at the same index in affectedElementIds, or null for an instance edit. */
+    readonly affectedTypeIds?: readonly (string | null)[];
   };
   explain?(rows: RowSet, cell: CellRef): string | null;
 }
@@ -128,7 +130,7 @@ function reviewedCommand(command: Command | null): Command | null {
  * unlocked count. The comparison stays local. Server locks still apply on commit, and
  * a reviewed command's pinned head refuses anything that lands after the last plan. */
 function schedulePreviewKey(plan: SchedulePlan): string {
-  return canonicalJson([reviewedCommand(plan.command), plan.typeScope, plan.groupedRows ?? [], plan.affectedElementIds ?? []]);
+  return canonicalJson([reviewedCommand(plan.command), plan.typeScope, plan.groupedRows ?? [], plan.affectedElementIds ?? [], plan.affectedTypeIds ?? []]);
 }
 
 export function previewSchedulePlan(plan: SchedulePlan): EditPreview {
