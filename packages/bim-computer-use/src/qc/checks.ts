@@ -92,11 +92,35 @@ export function checkControlContrast(controls: readonly ControlSnapshot[], cappe
   return { id: "control-contrast", status: "pass", summary: `all ${controls.length} visible controls with text meet WCAG AA contrast`, findings: [] };
 }
 
+/** The largest a data swatch may be, in CSS pixels, each way. */
+export const DATA_SWATCH_MAX_PX = 24;
+const BACKGROUND_PROPS = new Set(["background", "background-color"]);
+
+/**
+ * A decorative data swatch: a small dot or chip, hidden from assistive tech and holding no text, whose only literal
+ * colour is its background. It shows a colour the person chose for their model (a work group's colour, say), which is
+ * data, not a theme breach. Anything else with a literal colour is still a finding.
+ */
+export function isDataSwatch(item: InlineColour): boolean {
+  const el = item.element;
+  return !!el && el.ariaHidden && !el.hasText && el.width <= DATA_SWATCH_MAX_PX && el.height <= DATA_SWATCH_MAX_PX
+    && el.props.length > 0 && el.props.every((prop) => BACKGROUND_PROPS.has(prop));
+}
+
 export function checkColourSource(inline: readonly InlineColour[], capped: boolean): CheckResult {
-  const findings = inline.map((item) => ({ testid: item.testid, what: `${item.tag} sets ${item.prop} to a colour that is not a --mutiny-* variable` }));
-  if (findings.length) return { id: "colour-source", status: "fail", summary: `${findings.length} inline colour(s) outside the sheet paper do not come from a --mutiny-* variable`, findings: cap(findings), ...(capped ? { notRead: "the styled-element list was capped" } : {}) };
-  if (capped) return { id: "colour-source", status: "unknown", summary: "the styled-element list was capped, so absence cannot be shown", findings: [], notRead: "styled-element cap" };
-  return { id: "colour-source", status: "pass", summary: "no inline colour outside the sheet paper bypasses the --mutiny-* variables", findings: [] };
+  const swatches = inline.filter(isDataSwatch);
+  const findings = inline.filter((item) => !isDataSwatch(item)).map((item) => ({ testid: item.testid, what: `${item.tag} sets ${item.prop} to a colour that is not a --mutiny-* variable` }));
+  // Neither a pass nor a fail for them: each is named, so a reader sees what was left alone.
+  const named = [...new Set(swatches.map((item) => `${item.testid ?? "(no testid)"} ${item.tag} ${item.prop}`))];
+  const dataColours = named.length ? `data colour (not checked): ${named.slice(0, MAX_FINDINGS).join(", ")}${named.length > MAX_FINDINGS ? `, and ${named.length - MAX_FINDINGS} more` : ""}` : "";
+  const notRead = (...parts: string[]) => {
+    const text = [...parts, dataColours].filter(Boolean).join("; ");
+    return text ? { notRead: text } : {};
+  };
+  if (findings.length) return { id: "colour-source", status: "fail", summary: `${findings.length} inline colour(s) outside the sheet paper do not come from a --mutiny-* variable`, findings: cap(findings), ...notRead(capped ? "the styled-element list was capped" : "") };
+  if (capped) return { id: "colour-source", status: "unknown", summary: "the styled-element list was capped, so absence cannot be shown", findings: [], ...notRead("styled-element cap") };
+  const left = named.length ? `; ${named.length} data colour swatch(es) were not checked` : "";
+  return { id: "colour-source", status: "pass", summary: `no inline colour outside the sheet paper bypasses the --mutiny-* variables${left}`, findings: [], ...notRead() };
 }
 
 export function checkPaper(paper: PaperSnapshot): CheckResult {

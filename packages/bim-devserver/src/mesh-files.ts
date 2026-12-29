@@ -4,6 +4,9 @@
  * it keeps, so its exports and drawings have them too.
  *
  *   GET /api/local/mesh-files/<sha384:hex>   the file (immutable: it is named by its content)
+ *
+ * A disposable Showcase for screen checks (`screen-qc.ts`) keeps no folder: it serves only the files its build made
+ * in memory, and refuses to keep any other.
  */
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -14,8 +17,29 @@ import { CONTENT_DIGEST_RE, isVisualFile, meshFileBodies, meshFileKey, type Mesh
 export const MESH_FILES_ROUTE = "/api/local/mesh-files/";
 
 export interface LocalMeshFiles extends MeshFileStore {
+  /** False for a store that only serves the Showcase's own files: its `put` refuses, so nothing may be brought in. */
+  readonly keepsFiles: boolean;
   /** Answers `GET /api/local/mesh-files/<digest>`; false for any other request. */
   handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean>;
+}
+
+/** The dev server's store: none without the editor or with a remote model server, read-only for a disposable Showcase. */
+export function devMeshFiles(mode: { readonly editor: boolean; readonly disposable: boolean; readonly externalAuthority: boolean }, dir: string): LocalMeshFiles | null {
+  if (!mode.editor || mode.externalAuthority) return null;
+  return mode.disposable ? showcaseMeshFiles() : localMeshFiles(dir);
+}
+
+/** Only the files the Showcase's build made in memory, served by digest. It reads and writes no folder and keeps nothing. */
+export function showcaseMeshFiles(): LocalMeshFiles {
+  const get = async (digest: string): Promise<Uint8Array | null> => (CONTENT_DIGEST_RE.test(digest) ? meshFileBodies.file(null, digest) : null);
+  return {
+    keepsFiles: false,
+    get,
+    async put() {
+      throw new Error("This disposable Showcase keeps no files. Nothing was changed.");
+    },
+    handle: (req, res, url) => serveMeshFile(req, res, url, get),
+  };
 }
 
 export function localMeshFiles(dir: string): LocalMeshFiles {
@@ -31,6 +55,7 @@ export function localMeshFiles(dir: string): LocalMeshFiles {
     return meshFileBodies.file(null, digest);
   };
   return {
+    keepsFiles: true,
     get,
     async put(digest, bytes, modelId) {
       const file = where(digest);
@@ -48,28 +73,30 @@ export function localMeshFiles(dir: string): LocalMeshFiles {
         if (why) console.error("[bim-devserver/mesh-files] a stored mesh file couldn't be loaded", { digest, why });
       }
     },
-    async handle(req, res, url) {
-      if (!url.pathname.startsWith(MESH_FILES_ROUTE)) return false;
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        res.writeHead(405, { allow: "GET, HEAD" }).end();
-        return true;
-      }
-      let digest: string;
-      try {
-        digest = decodeURIComponent(url.pathname.slice(MESH_FILES_ROUTE.length));
-      } catch {
-        // Broken %-escapes: a bad request, not a server fault.
-        res.writeHead(400, { "content-type": "text/plain", "cache-control": "no-store" }).end("This isn't a mesh file name.");
-        return true;
-      }
-      const bytes = CONTENT_DIGEST_RE.test(digest) ? await get(digest) : null;
-      if (!bytes) {
-        res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" }).end("No mesh file with this digest is kept here.");
-        return true;
-      }
-      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(bytes.length), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
-      res.end(req.method === "HEAD" ? undefined : bytes);
-      return true;
-    },
+    handle: (req, res, url) => serveMeshFile(req, res, url, get),
   };
+}
+
+async function serveMeshFile(req: IncomingMessage, res: ServerResponse, url: URL, get: (digest: string) => Promise<Uint8Array | null>): Promise<boolean> {
+  if (!url.pathname.startsWith(MESH_FILES_ROUTE)) return false;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { allow: "GET, HEAD" }).end();
+    return true;
+  }
+  let digest: string;
+  try {
+    digest = decodeURIComponent(url.pathname.slice(MESH_FILES_ROUTE.length));
+  } catch {
+    // Broken %-escapes: a bad request, not a server fault.
+    res.writeHead(400, { "content-type": "text/plain", "cache-control": "no-store" }).end("This isn't a mesh file name.");
+    return true;
+  }
+  const bytes = CONTENT_DIGEST_RE.test(digest) ? await get(digest) : null;
+  if (!bytes) {
+    res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" }).end("No mesh file with this digest is kept here.");
+    return true;
+  }
+  res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(bytes.length), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+  res.end(req.method === "HEAD" ? undefined : bytes);
+  return true;
 }

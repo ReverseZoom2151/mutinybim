@@ -11,6 +11,7 @@ This slice only looks and reads. It does not click, type or call a model.
 In one terminal, start a fresh Showcase with the disposable mode enabled.
 Leave it unopened. This mode binds to 127.0.0.1, uses the in-memory model
 server, and disables local linked files, saved drawing sets and custom libraries.
+It serves the Showcase's own mesh files from memory, read-only, and keeps no others.
 
 ```sh
 BIM_DEV_DISPOSABLE_QC=1 npm run demo
@@ -35,7 +36,12 @@ look saves the viewport, the toolbar and the sheet paper, and runs four checks:
 
 - controls with no accessible name (from the accessibility tree);
 - text contrast of visible controls (WCAG AA);
-- inline colours outside the sheet that do not come from a `--mutiny-*` variable;
+- inline colours outside the sheet that do not come from a `--mutiny-*` variable.
+  A decorative data swatch is left alone and named in the check's "not read"
+  line as a data colour (not checked): an `aria-hidden` element with no text,
+  24 px or smaller, whose only literal colour is its background (the active
+  work group's dot shows the colour its owner chose). Any other literal colour
+  is a finding;
 - the sheet paper stays black on white.
 
 It writes `report.json`, `trace.jsonl` and the captures to a new private folder

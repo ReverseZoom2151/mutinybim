@@ -1,3 +1,4 @@
+import { drawingCaps, withDrawingCapitals } from "./drawing-caps";
 import type { StackedRunLayout } from "../drawing/stacked-runs";
 import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
@@ -5,6 +6,7 @@ import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
 import { paperTextWidth, readableAngleDeg } from "./text-layout";
+import { inlineCenters, inlineCount, inlineGapMm, type InlineCenters } from "./inline-codes";
 export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { segmentAxisLengthMm, segmentAxisMidpoint } from "../routing/geometry";
@@ -26,7 +28,7 @@ import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, 
 import { fieldProviderRegistry } from "../fields/providers";
 import { directClassesOf } from "../registry/recognition";
 import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
-import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
+import { fillTemplate, parseFieldTemplate, type TemplateFieldSpan, type TemplatePart } from "../fields/template";
 import { drawnTarget, landsOnBody } from "./drawn-target";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
@@ -831,6 +833,7 @@ export interface AnnotationBox {
 export interface AnnotationDrawContext {
   /** Plan-only displacement of the ink. Model anchors and dimensions stay in place. */
   readonly runLayout?: StackedRunLayout;
+  readonly codeCenters?: InlineCenters;
   /** Settings are optional: dimensions and tags whose style names no units print in `settings.unitSystem`. */
   readonly model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
   /** The view the item is drawn in (null: a sheet). */
@@ -1521,25 +1524,48 @@ export interface TagRenderOptions extends TagFieldOptions {
 
 /** A style's lines filled in for one element. A line whose every field is empty is left out. */
 export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
+  return styleLines(model, el, lines, opts);
+}
+
+function styleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}, printed?: string[], firstLineOnly = false): string[] {
   const out: string[] = [];
+  const spans: TemplateFieldSpan[] | undefined = printed ? [] : undefined;
   for (const line of lines) {
-    // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
+    if (spans) spans.length = 0;
     const kept = keepFallbackLine(line);
     const parsed = parseFieldTemplate(kept.template);
+    let text: string;
     if (parsed.ok) {
-      const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts));
-      if ((filled.any || kept.keep) && filled.text.trim()) out.push(...filled.text.trim().split("\n"));
-      continue;
+      const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts), spans);
+      if (!filled.any && !kept.keep) continue;
+      text = filled.text;
+    } else {
+      let any = tagTemplateFields(line).length === 0;
+      let delta = 0;
+      text = line.replace(/\{([^{}]{1,60})\}/g, (token: string, raw: string, index: number) => {
+        const path = raw.trim();
+        const v = tagFieldValue(model, el, path, opts);
+        if (v) {
+          any = true;
+          spans?.push({ path, start: index + delta, end: index + delta + v.length });
+        }
+        delta += v.length - token.length;
+        return v;
+      });
+      if (!any) continue;
     }
-    const fields = tagTemplateFields(line);
-    let any = fields.length === 0;
-    const text = line.replace(/\{([^{}]{1,60})\}/g, (_m, raw: string) => {
-      const v = tagFieldValue(model, el, raw.trim(), opts);
-      if (v) any = true;
-      return v;
-    });
-    // A field may wrap its own long text, a slab note say: each line of it is a line of the tag.
-    if (any && text.trim()) out.push(...text.trim().split("\n"));
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split("\n");
+    out.push(...parts);
+    // Columns keep only the first rendered line. A partial mark does not identify a schedule row.
+    if (printed && spans) {
+      const end = firstLineOnly ? text.length - text.trimStart().length + (parts[0]?.length ?? 0) : text.length;
+      for (const span of spans) {
+        const value = text.slice(span.start, span.end).trim();
+        if (value && value === text.slice(span.start, Math.min(span.end, end)).trim()) printed.push(span.path);
+      }
+    }
   }
   if (out.length > 0 && opts.prefix) out[0] = `${opts.prefix}${out[0]}`;
   if (out.length > 0 && opts.suffix) out[out.length - 1] = `${out[out.length - 1]}${opts.suffix}`;
@@ -1698,6 +1724,10 @@ function appendDetailRefLine(model: Pick<ModelState, "elements">, spec: TagSpec,
 
 /** Side-by-side compartment texts when the tag's style defines `columns`; null otherwise. */
 export function tagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
+  return renderTagColumns(model, spec);
+}
+
+function renderTagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec, printed?: string[]): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1706,11 +1736,11 @@ export function tagColumns(model: Pick<ModelState, "elements"> & { readonly sett
   for (let i = 0; i < style.columns.length; i++) {
     const col = style.columns[i];
     if (col === undefined) throw new Error(`Column ${i + 1} of this tag style is missing. Edit the style and set it again.`);
-    const lines = renderTagStyleLines(model, el, [col], {
+    const lines = styleLines(model, el, [col], {
       units: style.units,
       ...(i === 0 && style.prefix ? { prefix: style.prefix } : {}),
       ...(i === style.columns.length - 1 && style.suffix ? { suffix: style.suffix } : {}),
-    });
+    }, printed, true);
     const text = lines[0]?.trim() ?? "";
     if (text) rendered.push(text);
   }
@@ -1722,11 +1752,15 @@ export function tagColumns(model: Pick<ModelState, "elements"> & { readonly sett
  * A ceiling's height prints in the model's units (`settings.unitSystem`): feet and inches when it has none.
  */
 export function tagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
+  return renderTagLines(model, spec);
+}
+
+function renderTagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec, printed?: string[]): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
   if (style) {
-    const lines = renderTagStyleLines(model, el, style.lines, { units: style.units, prefix: style.prefix, suffix: style.suffix });
+    const lines = styleLines(model, el, style.lines, { units: style.units, prefix: style.prefix, suffix: style.suffix }, printed);
     if (lines.length > 0) return appendDetailRefLine(model, spec, lines);
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
@@ -1737,8 +1771,16 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     if (text) return appendDetailRefLine(model, spec, [text]);
   }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
-  const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
-  const param = (name: string): string => tagFieldValue(model, el, name);
+  const mark = () => {
+    const text = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
+    if (text) printed?.push("mark");
+    return text;
+  };
+  const param = (name: string) => {
+    const value = tagFieldValue(model, el, name);
+    if (value) printed?.push(name);
+    return value;
+  };
   const typeName = partType?.kind === "part_type" ? partType.definition.typeName : "typeName" in el && typeof el.typeName === "string" ? el.typeName : "";
   const baseLines = ((): string[] => {
     switch (template) {
@@ -1749,43 +1791,50 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark() || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
         if (text) return [text];
         if (el.kind === "run_segment") return [sizeLabel(el.size, unitSystemOf(model))];
-        return [mark || "?"];
+        return [mark() || "?"];
       }
       case "duct_size_insulation":
       case "pipe_size_insulation":
         if (el.kind === "run_segment") return [`${insulatedSizeLabel(el.size, el.insulation)}${verticalRunTagSuffix(model, el)}`];
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
-        return [mark || "?"];
+        return [mark() || "?"];
       case "air_terminal": {
         const rawFlow = param("cfm") || param("airflow");
         const flow = Number(rawFlow);
         const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
-        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
+        return [mark() || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
-        return [mark || typeName || "?"];
+        return [mark() || typeName || "?"];
       case "fixture":
-        return [mark || typeName || "?"];
+        return [mark() || typeName || "?"];
       case "mark":
         if (el.kind === "ceiling") return [ceilingHeightText(el, unitSystemOf(model))];
-        return [mark || "?"];
+        return [mark() || "?"];
       case "fields":
         return (spec.fields ?? ["mark"]).map((f) => param(f) || "-");
       case "name_number": {
         const lines = [param("name"), param("number")].filter((l) => l !== "");
-        return lines.length > 0 ? lines : [mark || "?"];
+        return lines.length > 0 ? lines : [mark() || "?"];
       }
       default:
-        return [mark || "?"];
+        return [mark() || "?"];
     }
   })();
   return appendDetailRefLine(model, spec, baseLines);
+}
+
+/** Follow the same columns, style, template and fallback as the tag head. A rating can equal a mark without being one. */
+export function tagPrintsMark(model: ModelState, spec: TagSpec): boolean {
+  const printed: string[] = [];
+  if (!renderTagColumns(model, spec, printed)) renderTagLines(model, spec, printed);
+  return printed.includes("mark");
 }
 
 function autoTemplate(model: Pick<ModelState, "elements">, el: BimElement): TagTemplate {
@@ -1944,13 +1993,16 @@ function tagHeadLayout(model: Pick<ModelState, "elements">, spec: TagSpec) {
   const isSpaceTag = host?.kind === "room" || host?.kind === "space";
   const textLook = resolveTextStyle(model, isSpaceTag ? "space_label" : "tag", tagStyle?.textStyleId);
   const size = tagTextSizeMm(model, spec);
-  const words = (values: string[]) => textLook?.uppercase || isSpaceTag ? values.map((s) => s.toUpperCase()) : values;
+  const words = (values: string[]) => textLook?.uppercase || isSpaceTag ? values.map((s) => drawingCaps(s)) : values;
   const rawColumns = tagColumns(model, spec);
   const columns = rawColumns ? words(rawColumns) : null;
   const lines = columns ? [] : words(tagLines(model, spec) ?? ["?"]);
-  const colLayout = columns ? tagColumnLayout(columns, size) : null;
-  const { w, h } = colLayout ?? tagHeadSize(lines, size);
-  return { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h };
+  // Grip snapping and placement also measure tags outside a sheet draw.
+  return withDrawingCapitals(organizationOf({ elements: model.elements, connections: [] }).printCapitals, () => {
+    const colLayout = columns ? tagColumnLayout(columns, size) : null;
+    const { w, h } = colLayout ?? tagHeadSize(lines, size);
+    return { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h };
+  });
 }
 
 /** A tag's paper box as drawn in a view: its words, style, shape and turn. Null without a head. */
@@ -2018,23 +2070,24 @@ export function inlineCodeGapsOnSegment(
   view: ViewElement | null,
   seg: Extract<BimElement, { kind: "run_segment" }>,
   padPaperMm = 2.0,
+  printed?: Pick<AnnotationDrawContext, "codeCenters" | "scale">,
 ): Array<readonly [number, number]> {
   if (seg.flex || view?.props?.showLineCodes === false) return [];
   const lineCode = systemLineCode(model.elements, seg.systemId);
   if (!lineCode) return [];
-  const scale = view?.props?.scale ?? 48;
+  const scale = printed?.scale ?? view?.props?.scale ?? 48;
   const segLen = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
   if (segLen < 1) return [];
-  const paperLen = segLen / scale;
-  const textSize = 1.8;
-  const gapPaper = lineCode.length * textSize * 1.0 + 2.8;
-  if (paperLen < gapPaper + 12) return [];
-  const pitchPaper = Math.max(55, gapPaper + 24);
-  const count = Math.max(1, Math.floor((paperLen - 12) / pitchPaper));
-  const halfT = ((gapPaper / 2 + padPaperMm) * scale) / segLen;
+  const gapPaper = inlineGapMm(lineCode);
+  const layout = printed?.codeCenters ?? inlineCenters(model, view);
+  const centers = layout?.get(seg.id);
+  // A bare element collection has no plan layout. Only then use the unshifted pitch.
+  const count = layout ? centers?.length ?? 0 : inlineCount(segLen / scale, gapPaper);
   const gaps: Array<readonly [number, number]> = [];
   for (let i = 0; i < count; i++) {
-    const centerT = (i + 0.5) / count;
+    const placed = centers?.[i];
+    const centerT = placed?.t ?? (i + 0.5) / count;
+    const halfT = (((placed?.gapMm ?? gapPaper) / 2 + padPaperMm) * scale) / segLen;
     gaps.push([Math.max(0, centerT - halfT), Math.min(1, centerT + halfT)]);
   }
   return gaps;
@@ -2124,7 +2177,7 @@ function openingEdgeInSection(model: Pick<ModelState, "elements">, view: ViewEle
  *   so a cabinet's leader meets the cabinet rather than the floor under it.
  * - For a wall, roof, railing or other body there: the nearest place that shows (`tagTarget`).
  */
-export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2, offset?: Vec2 | null): Vec2 | null {
+export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2, offset?: Vec2 | null, printed?: Pick<AnnotationDrawContext, "codeCenters" | "scale">): Vec2 | null {
   const origin = tagTarget(model, view, spec, towardModel);
   if (!origin) return null;
   const base = offset ? add(origin, offset) : origin;
@@ -2151,7 +2204,7 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
         const rawProj = towardModel ? ((towardModel.x - a.x) * dx + (towardModel.y - a.y) * dy) / len2 : 0.5;
         // Start from projected tag position along the segment interior when within span, else midpoint.
         const initialT = towardModel && rawProj >= 0.08 && rawProj <= 0.92 ? rawProj : 0.5;
-        const gaps = inlineCodeGapsOnSegment(model, view, el);
+        const gaps = inlineCodeGapsOnSegment(model, view, el, 2, printed);
         const clearT = avoidInlineCodeT(initialT, gaps, rawProj);
         return { x: a.x + dx * clearT, y: a.y + dy * clearT };
       }
@@ -2291,7 +2344,7 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
   if (leader) {
     const toward = spec.elbow !== undefined && spec.elbow !== "auto" ? spec.elbow : head;
     const offset = ctx.runLayout?.offsets.get(spec.elementId) ?? ctx.runLayout?.fittingOffsets.get(spec.elementId);
-    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward, offset);
+    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward, offset, ctx);
     if (target) {
       const to = ctx.toPaper(target);
       if (spec.elbow !== undefined) {
