@@ -8,7 +8,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { buildSheetSceneFor, executeCommand, quantityHandoff, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import {
-  REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY,
+  showcaseInUnits, REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY,
 } from "@permitzip/bim-first-party/seed";
 import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { defineScript, documents, runScript, sliceModel } from "../src";
@@ -23,6 +23,14 @@ function print(model: ModelState) {
   expect(sheetProof(sheet, REFERENCE_AREA_SHEET).findings).toEqual([]);
   return sceneToSvg(scene).replace(/\u00a0/g, " ");
 }
+
+it("prints the calibrated page scale in project units without rounding to a drawing increment", () => {
+  const model = showcase();
+  const imperial = print(showcaseInUnits(model, "imperial")).replaceAll("&quot;", '"');
+  expect(imperial).toContain('1 page unit = 3.937"');
+  expect(imperial).not.toContain("1 page unit = 100 mm");
+  expect(print(showcaseInUnits(model, "metric"))).toContain("1 page unit = 100 mm");
+});
 
 it("G-929's table is the handoff row of two wings less the shaft, accepted against the page's digest", () => {
   const model = showcase();
