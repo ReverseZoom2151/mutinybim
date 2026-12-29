@@ -16,6 +16,7 @@ import {
   type SubmittalSelectionNotInBill,
 } from "./line-review";
 import { submittalsIn } from "./records";
+import type { SubmittalElement } from "./types";
 
 /**
  * Submittal revision comparison (#2346, second slice): two revisions of one
@@ -178,21 +179,26 @@ function readDocuments(side: SubmittalRevisionSide, which: string, reviewDate: s
 }
 
 /** Whether `later` supersedes `earlier`, directly or along a chain of supersedes links. */
-function supersedes(elements: Elements, later: string, earlier: string): boolean {
-  const byId = new Map(submittalsIn(elements).map((s) => [s.id as string, s]));
+function supersedes(byId: ReadonlyMap<string, SubmittalElement>, later: string, earlier: string): boolean {
   const seen = new Set<string>([later]);
-  const queue = [later];
-  while (queue.length > 0) {
-    const next = byId.get(queue.shift() as string);
+  for (const id of seen) {
+    const next = byId.get(id);
     for (const target of next ? supersededTargets(next) : []) {
       if (target === earlier) return true;
-      if (!seen.has(target)) { seen.add(target); queue.push(target); }
+      seen.add(target);
     }
   }
   return false;
 }
 
-const sorted = (ids: readonly string[]) => [...ids].sort().join(", ") || "none";
+// A part list is a set in submittalLineReview. Quote ids that would look
+// like multiple parts or like a missing value in the reported fields.
+function displayId(id: string | undefined, missing: string): string {
+  if (id === undefined) return missing;
+  return id === missing || /[",]/.test(id) ? JSON.stringify(id) : id;
+}
+
+const displayParts = (ids: readonly string[]) => ids.map((id) => displayId(id, "none")).join(", ") || "none";
 
 function needText(line: SubmittalBillLine): string {
   const need = line.need;
@@ -213,9 +219,13 @@ function needText(line: SubmittalBillLine): string {
 function fieldChanges(a: SubmittalBillLine, b: SubmittalBillLine): SubmittalLineFieldChange[] {
   const out: SubmittalLineFieldChange[] = [];
   const add = (field: SubmittalLineFieldChange["field"], previous: string, current: string) => { if (previous !== current) out.push({ field, previous, current }); };
-  add("partIds", sorted(a.partIds ?? []), sorted(b.partIds ?? []));
-  add("typeId", a.typeId ?? "none", b.typeId ?? "none");
-  add("variantId", a.variantId ?? "not stated", b.variantId ?? "not stated");
+  const oldParts = [...new Set(a.partIds)].sort();
+  const newParts = [...new Set(b.partIds)].sort();
+  if (oldParts.length !== newParts.length || oldParts.some((id, index) => id !== newParts[index])) {
+    out.push({ field: "partIds", previous: displayParts(oldParts), current: displayParts(newParts) });
+  }
+  add("typeId", displayId(a.typeId, "none"), displayId(b.typeId, "none"));
+  add("variantId", displayId(a.variantId, "not stated"), displayId(b.variantId, "not stated"));
   add("quantity", a.quantity === undefined ? "not stated" : String(a.quantity), b.quantity === undefined ? "not stated" : String(b.quantity));
   add("need", needText(a), needText(b));
   return out;
@@ -288,8 +298,11 @@ export function compareSubmittalRevisions(elements: Elements, input: SubmittalRe
   if (!prevRecord) throw new Error(`No submittal ${input.previous.submittalId} in the model`);
   if (!curRecord) throw new Error(`No submittal ${input.current.submittalId} in the model`);
   const sameRecord = prevRecord.id === curRecord.id;
-  if (!sameRecord && !supersedes(elements, curRecord.id, prevRecord.id)) {
+  if (!sameRecord && !supersedes(records, curRecord.id, prevRecord.id)) {
     throw new Error(`${curRecord.id} does not supersede ${prevRecord.id}: link the later record with documents.linkRecords, relation "supersedes"`);
+  }
+  if (!sameRecord && supersedes(records, prevRecord.id, curRecord.id)) {
+    throw new Error(`A supersedes cycle between ${prevRecord.id} and ${curRecord.id} makes the revision order ambiguous`);
   }
   const prevRevision = input.previous.revision ?? prevRecord.submittal.revision;
   const curRevision = input.current.revision ?? curRecord.submittal.revision;

@@ -156,4 +156,34 @@ describe("submittal revision comparison (#2346)", () => {
     expect(r.current.revision).toBe("2");
     expect(later.elements).toBe(before);
   });
+
+  it("compares the review's set of parts without mistaking display text for an id", () => {
+    const r = compare(m, {
+      previous: { submittalId: "SUB-1", lines: [
+        { id: "1", partIds: ["W-12", "W-13"] },
+        { id: "2", partIds: ["W-12", "W-13"] },
+        { id: "3", partIds: ["W-12"] },
+      ] },
+      current: { submittalId: "SUB-2", lines: [
+        { id: "1", partIds: ["W-13", "W-12", "W-13"] },
+        { id: "2", partIds: ["W-12, W-13"] },
+        { id: "3", partIds: ["W-12"], typeId: "none", variantId: "not stated" },
+      ] },
+    });
+    expect(r.lines.map((l) => [l.id, l.change, l.effect])).toEqual([
+      ["1", "unchanged", "neutral"],
+      ["2", "changed", "worsens"],
+      ["3", "changed", "worsens"],
+    ]);
+    expect(r.lines[2]?.fields.map((f) => f.field)).toEqual(["typeId", "variantId"]);
+    for (const f of r.lines.flatMap((l) => l.fields)) expect(f.previous).not.toBe(f.current);
+  });
+
+  it("follows an indirect supersedes link but rejects conflicting revision order", () => {
+    const chain = run(m, { type: "link_records", recordId: "SUB-9", link: { target: { kind: "submittal", id: "SUB-2" }, relation: "supersedes" } });
+    const input = { previous: rev0, current: { ...rev0, submittalId: "SUB-9" } };
+    expect(compare(chain, input).link).toBe("supersedes");
+    const cycle = run(chain, { type: "link_records", recordId: "SUB-1", link: { target: { kind: "submittal", id: "SUB-9" }, relation: "supersedes" } });
+    expect(() => compare(cycle, input)).toThrow(/cycle/i);
+  });
 });
