@@ -2917,6 +2917,22 @@ export default defineScript({
     expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
   }, 120_000);
 
+  it("bids-per-package with showcase levels two HVAC bids within BP-23: other trades are no gap there, bid B's part line is (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bids-per-package"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const [whole, within] = result.report as unknown as [
+      { label: string; value: { gaps: number; codes: string[] } },
+      { label: string; value: { package: { id: string; elements: number; unmatchedCodes: string[] }; lines: { code: string }[]; gaps: { code: string; missingIn: string[]; partialIn: string[] }[] } },
+    ];
+    expect(whole.label).toBe("Against the whole phase");
+    expect(whole.value.codes.some((c) => !c.startsWith("23"))).toBe(true);
+    expect(within.label).toBe("Within the HVAC package");
+    expect(within.value.package).toEqual({ id: "BP-23", label: "HVAC", elements: 28, unmatchedCodes: [] });
+    expect(within.value.lines.every((l) => l.code.startsWith("23"))).toBe(true);
+    expect(within.value.gaps).toEqual([{ code: "firm:csi_2018:23 64 26", missingIn: [], partialIn: ["hvac-b"] }]);
+    expect(whole.value.gaps).toBeGreaterThan(within.value.gaps.length);
+  }, 120_000);
+
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
     const result = await run("blocking-input");
     expect(result.steps).toBe(0);

@@ -87,6 +87,7 @@ import { showcaseCommissioningSheet } from "./showcase-commissioning";
 import { showcaseInstallProgress } from "./showcase-install-progress";
 import { showcaseSpoolSheets } from "./showcase-spool-sheets";
 import { showcaseBidPackagesSheet } from "./showcase-bid-packages";
+import { showcaseBidsPerPackageSheet } from "./showcase-bids-per-package";
 import { showcaseInstallSheet } from "./showcase-install-sheet";
 import { showcasePcfLineworkSheet } from "./showcase-pcf-linework";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
@@ -11013,6 +11014,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSpoolSheets(m));
   // G-990 (#2284): Building B split into five bid packages by CSI code, with a live coverage check (one gap on purpose).
   m = runCmds(m, showcaseBidPackagesSheet(m));
+  // G-971 (#2284): two HVAC bids leveled within the HVAC package alone, against all of Building B for contrast.
+  m = runCmds(m, showcaseBidsPerPackageSheet(m));
   // M-730 (#2288): RTU-1's install sheet, three steps a person wrote, each step's parts read live from the model.
   m = runCmds(m, showcaseInstallSheet(m));
   // P-118 (#2388): straight pipes read from a synthetic PCF as reference linework, live through a hidden linked drawing's frame.
