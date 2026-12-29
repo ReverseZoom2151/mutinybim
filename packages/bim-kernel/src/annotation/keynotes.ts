@@ -1,3 +1,4 @@
+import { drawingCaps } from "./drawing-caps";
 import { hiddenById } from "../categories/element";
 import { categoryLook } from "../categories/resolve";
 import { activeCategoryRegistry, draftingCategoryId, type CategoryRegistry } from "../categories/registry";
@@ -129,7 +130,7 @@ export function placedTagFilter(model: ModelState, view: ViewElement, window: An
 }
 
 /** The filter for a view drawn at `scale`, on its own crop. */
-function placedTagsAt(model: ModelState, view: ViewElement, scale: number): (item: DrawingItem) => boolean {
+export function placedTagsAt(model: ModelState, view: ViewElement, scale: number): (item: DrawingItem) => boolean {
   return placedTagFilter(model, view, annotationWindow(view, effectiveCrop(model, view, viewContentItems(model, view)), scale));
 }
 
@@ -239,7 +240,7 @@ export function renderKeynotesTable(model: Pick<ModelState, "elements">, spec: K
     const row = byKey.get(key);
     if (row?.group && row.group !== group) {
       group = row.group;
-      lines.push(row.group.toUpperCase());
+      lines.push(drawingCaps(row.group));
     }
     lines.push(`${key}  ${row ? row.text : `(not in ${spec.table.name})`}`);
   }
