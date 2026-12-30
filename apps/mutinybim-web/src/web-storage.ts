@@ -12,9 +12,8 @@ import { scopedObjectStore } from "@permitzip/bim-object-store/scoped";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { eachInTurn, type SyncHub } from "@permitzip/bim-sync";
 import type { WebConfig } from "./config";
-import type { ifcReferences } from "./ifc-references";
-export type WebIfcReferences = Omit<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome"> &
-  Partial<Pick<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome">>;
+import { diskIfcReferences } from "./ifc-disk-store";
+import type { WebIfcReferences } from "./ifc-references";
 import { storedContent, type ModelContent } from "./model-content";
 import { figureBringer, storedFigures, withOurPeople } from "./offered-figures";
 import type { WebUploads } from "./uploads";
@@ -41,6 +40,8 @@ export interface WebModels extends Pick<ModelStore,
 >, NotePublicationModels {
   /** A custom model authority may omit hosted branch review. */
   mergesFor?: ModelStore["mergesFor"];
+  /** Branch landing hooks for proposing changes from a linked IFC model. */
+  importLandDeps?: ModelStore["importLandDeps"];
   /** Facts about a model without handing over all of it. Absent: they are read from its head. */
   summaryOf?: ModelStore["summaryOf"];
   revisionOf?: ModelStore["revisionOf"];
@@ -48,6 +49,9 @@ export interface WebModels extends Pick<ModelStore,
   savedVersions?: ModelStore["savedVersions"];
   /** #2390: a read-only summary of one saved version. Absent: this host can't show saved versions to people it is shared with. */
   savedVersionSummary?: ModelStore["savedVersionSummary"];
+  /** #1000: selectable Main/branch targets and exact saved-revision reads for portable native export. */
+  exportTargets?: ModelStore["exportTargets"];
+  readRevision?: ModelStore["readRevision"];
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
   /** Set when a model is kept in one file and that file has grown large. Absent: this host keeps models another way. */
   largeFile?: ModelStore["largeFile"];
@@ -62,9 +66,9 @@ export interface WebModels extends Pick<ModelStore,
   changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
 }
 
-/** Hosts that support templates supply both operations and the records marker. */
+/** Hosts that support templates or portable imports supply the corresponding creator hooks. */
 export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel"> &
-  Partial<Pick<ModelCreator, "fromTemplate" | "template">>;
+  Partial<Pick<ModelCreator, "fromTemplate" | "template" | "importPackage" | "importReceipt">>;
 
 /** One cohesive backend. A host must supply every member; no local fallback is mixed in. */
 export interface WebStorage<Models extends WebModels = WebModels> {
@@ -156,8 +160,9 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
     return found ? (await models.copyAdmission(baseId, modelId, person, found.access !== "view"))?.canWrite ?? false : false;
   };
   models.setFileBringer(eachInTurn(figureBringer(figures, content, db), lookBringer({ library, content, db, mayWrite })));
+  const ifc = hosted ? hosted.ifc : diskIfcReferences(path.join(config.dataDir, "linked-ifc"), { hasSpace });
   return {
-    models, creator, files, library, content, pictures, figures, ...(hosted && { uploads: hosted.uploads, ifc: hosted.ifc }),
+    models, creator, files, library, content, pictures, figures, ...(hosted && { uploads: hosted.uploads }), ...(ifc && { ifc }),
     beginShutdown() {
       checks.stop();
       models.beginShutdown();
