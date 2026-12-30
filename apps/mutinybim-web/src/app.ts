@@ -80,7 +80,7 @@ import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPla
 import type { LargeModelFile } from "./model-file-size";
 import { ANSWERED_WINDOW, buildModelAudience } from "./model-audience";
 import { releasesPage, organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, savedVersionPage, savedVersionSharePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
-import { SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
+import { findSavedVersion, SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
 import { permissions } from "./organization-permissions";
 import type { Audience, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
@@ -2528,7 +2528,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         return html(res, 409, messagePage(config, user, "Saved version unavailable", problem.message,
           { href: "/models", label: "Back to my models" }), SAVED_VERSION_PAGE);
       }
-      if (!read) return missing();
+      if (!read || !findSavedVersion([read.version], modelId, versionId, revision) || read.summary.revision !== revision) return missing();
       const shares = forOwner ? (await db.sharesOf(modelId)).filter((share) => share.grant_id) : [];
       // Ownership can change while reading the recipient list. Recheck before returning any names or links.
       const model = await allowedModel();
@@ -3370,7 +3370,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           branchReview = { version, id: detail.id, review, model: target, actions: detail.actions };
         } catch { return unavailable(); }
       }
-      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), canShareSavedVersions: pageAccess === "owner" && !!models.savedVersionSummary, accountReviewMarkers: !!(models.savedVersions && db.mainReviewMarker && db.setMainReviewMarker), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       const opening = branchReview && {
         title: branchReview.review.title, project: branchReview.review.project,
         mainRevision: branchReview.review.mainRevision, copyRevision: branchReview.model.revision,

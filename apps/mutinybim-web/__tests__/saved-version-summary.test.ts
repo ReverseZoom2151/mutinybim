@@ -168,6 +168,34 @@ test("a former owner gets no recipients when ownership transfers during the shar
   } finally { await f.app.close(); }
 }, 60_000);
 
+test("a host response with the wrong model, version or summary revision never reaches the recipient", async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.account("owner@example.test", "Owner");
+    const viewer = await f.account("reviewer@example.test", "Reviewer");
+    const modelId = await f.model(owner.user.id, "pinned-model");
+    const host = await f.app.models.host(modelId);
+    const version = await host.registry.saveVersion({ modelId, revision: 0, name: "Review", savedBy: owner.user.id });
+    await f.app.db.share({ modelId, userId: viewer.user.id, role: "view", invitedBy: owner.user.id });
+    const [grant] = await f.app.db.sharesOf(modelId);
+    if (!grant?.grant_id) throw new Error("No personal share");
+    const link = savedVersionPath(version, grant.grant_id);
+    const summary = { revision: 0, elements: 1, connections: 0, byKind: { level: 1 }, levels: ["Wrong summary"] };
+    const read = jest.spyOn(f.app.models, "savedVersionSummary");
+    for (const mismatch of [
+      { version: { ...version, modelId: "other" }, summary },
+      { version: { ...version, versionId: "different" }, summary },
+      { version: { ...version, revision: 1 }, summary },
+      { version, summary: { ...summary, revision: 1 } },
+    ]) {
+      read.mockResolvedValueOnce(mismatch);
+      const reply = await f.get(link, viewer.cookie);
+      expect(reply.status).toBe(404);
+      expect(await reply.text()).not.toContain("Wrong summary");
+    }
+  } finally { await f.app.close(); }
+}, 60_000);
+
 test("a saved version whose history is gone says so, and never shows the current model", async () => {
   const f = await fixture();
   try {
