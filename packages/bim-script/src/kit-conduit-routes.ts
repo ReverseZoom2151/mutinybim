@@ -185,36 +185,41 @@ function readEnd(model: ModelState, given: ConduitRouteEnd, name: "start" | "end
   return { at: { x: info.position.x, y: info.position.y }, out, on, ownerId };
 }
 
-export type Piece = Extract<BimElement, { kind: "run_segment" | "run_fitting" }>;
+type Piece = Extract<BimElement, { kind: "run_segment" | "run_fitting" }>;
 const isPiece = (el: BimElement | undefined): el is Piece => el?.kind === "run_segment" || el?.kind === "run_fitting";
 
-export interface Trial { readonly model: ModelState; readonly pieces: readonly Piece[]; readonly bendDeg: number; readonly lengthMm: number }
+export interface Trial { readonly model: ModelState; readonly pieces: readonly Piece[]; readonly bendDeg: number; readonly lengthMm: number; readonly straightMm: number }
 
 /** Builds one route on a copy. An end piece the route carried straight on counts by how much it grew. `routes.comparePreview` builds its choices with it too. */
 export function buildRouteTrial(model: ModelState, cmd: RouteRun): Trial | { readonly refused: string } {
   const r = executeCommand(model, cmd);
   if (!r.ok) return { refused: r.error.message };
   const pieces: Piece[] = [];
-  let bendDeg = 0, lengthMm = 0;
+  let bendDeg = 0, lengthMm = 0, straightMm = 0;
   for (const id of r.changedIds) {
     const el = r.model.elements[id], before = model.elements[id];
     if (!isPiece(el)) continue;
     if (el.kind === "run_segment") {
       const grown = straightPiece(r.model.elements, el).lengthMm - (before?.kind === "run_segment" ? straightPiece(model.elements, before).lengthMm : 0);
       if (before && Math.abs(grown) < 1e-3) continue;
+      straightMm += grown;
       lengthMm += grown;
     } else {
       if (before) continue;
       const frame = elbowFrame(el, r.model.elements);
-      if (frame) {
-        bendDeg += frame.turnDeg;
+      if (frame) bendDeg += frame.turnDeg;
+      // Mitred profile bends have no elbow frame. Follow their centreline to
+      // the corner from each face, using the actual fitting takeoffs.
+      if (frame || cmd.domain === "profile") {
         const body = fittingBody(r.model.elements, el);
-        lengthMm += body.radiusMm === undefined ? Object.values(body.takeoffs).reduce((a, b) => a + b, 0) : body.radiusMm * frame.turnDeg * (Math.PI / 180);
+        lengthMm += frame && body.radiusMm !== undefined && body.radiusMm > 0
+          ? body.radiusMm * frame.turnDeg * (Math.PI / 180)
+          : Object.values(body.takeoffs).reduce((a, b) => a + b, 0);
       }
     }
     pieces.push(el);
   }
-  return { model: r.model, pieces, bendDeg, lengthMm };
+  return { model: r.model, pieces, bendDeg, lengthMm, straightMm };
 }
 
 /** The bend the kernel would place, read off a trial corner with long legs. */

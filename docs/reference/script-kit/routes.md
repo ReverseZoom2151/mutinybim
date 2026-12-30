@@ -1480,8 +1480,8 @@ Search phrases: compare route options past a wall, which busway route is clear, 
  * Draws a synthetic wall across the straight line between a busway's two
  * ends, then asks routes.comparePreview about four routes a person has in
  * mind: straight through, a tight detour, a wider one and a diagonal. Each is
- * built on a copy and measured against the wall. Nothing is drawn until you
- * run again with draw_best set: then only the choice ranked first is drawn.
+ * built on a copy and measured against the wall. The example stages the wall
+ * in either mode. Set draw_best to also stage the first-ranked busway route.
  */
 import { building, defineScript, routes, units, type RouteChoiceResult } from "@permitzip/bim-script";
 

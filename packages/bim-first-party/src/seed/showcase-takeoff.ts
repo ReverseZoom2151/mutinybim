@@ -2,6 +2,7 @@
 import { RUN_PARTS_GROUP } from "./showcase-run-parts";
 import { METAL_DECK_GROUP } from "./showcase-metal-deck";
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
+import { ROUTE_COMPARE_GROUP } from "./showcase-route-compare";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
 import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
@@ -158,6 +159,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
  * Keep the membership list separate from bounded schedule filters. */
 export const SHOWCASE_STUDY_GROUPS = [
   WALL_DEVICE_TRIAL_GROUP,
+  ROUTE_COMPARE_GROUP,
   PONDING_GROUP,
   PIPE_PLAN_HEADINGS_GROUP,
   CSV_FILL_GROUP,

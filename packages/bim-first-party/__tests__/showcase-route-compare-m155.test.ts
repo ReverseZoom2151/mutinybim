@@ -2,11 +2,12 @@
 /** @jest-environment node */
 import { executeCommand, sheetProof, withUpgradePolicy, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { defineScript, routes, runScript, sliceModel, units, type RouteComparison } from "@permitzip/bim-script";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { copyOfShowcase } from "../src/seed/showcase-copy";
+import { isShowcaseStudyGroup } from "../src/seed/showcase-takeoff";
 import { ROUTE_COMPARE_ASK, ROUTE_COMPARE_NOTE, ROUTE_COMPARE_ROWS, ROUTE_COMPARE_RUN, ROUTE_COMPARE_SHEET, ROUTE_COMPARE_TABLE, ROUTE_COMPARE_WALL } from "../src/seed/showcase-route-compare";
 
 describe("Showcase M-155 route options compared", () => {
-  const model = createShowcaseDemoModel();
+  const model = copyOfShowcase();
 
   it("draws the choice the kit ranks first, and prints what it found", async () => {
     // The same question, before the busway was drawn.
@@ -40,6 +41,9 @@ describe("Showcase M-155 route options compared", () => {
     const drawn = Object.values(model.elements).filter((el): el is RunSegment => el.kind === "run_segment" && el.id.startsWith(ROUTE_COMPARE_RUN));
     const corners = [start, ...choices[2].via, end];
     expect(drawn).toHaveLength(corners.length - 1);
+    for (const item of [model.elements[ROUTE_COMPARE_WALL], ...drawn]) {
+      expect(isShowcaseStudyGroup(item?.groupId)).toBe(true);
+    }
     for (const seg of drawn) expect(seg.start.z).toBeCloseTo(elevationMm, 3);
     expect(JSON.stringify(model.elements[ROUTE_COMPARE_TABLE])).toContain("Clear, ranked 1, drawn here");
   }, 120_000);

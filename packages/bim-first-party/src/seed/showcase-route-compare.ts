@@ -70,7 +70,7 @@ export function showcaseRouteCompareSheet(model: ModelState): readonly Command[]
     { type: "assign_elements_to_group", ids, groupId: ROUTE_COMPARE_GROUP },
     {
       type: "create_view", viewId: PLAN, name: "Busway past a wall", viewType: "floor_plan", crop: { min: at(-600, -2000), max: at(6600, 3200) },
-      props: { level: "Level 1", discipline: "electrical", scale: 50, showLineCodes: false, groupDisplay: { [ROUTE_COMPARE_GROUP]: "show" } },
+      props: { level: "Level 1", discipline: "electrical", scale: 25, showLineCodes: false, groupDisplay: { [ROUTE_COMPARE_GROUP]: "show" } },
     },
     { type: "create_sheet", sheetId: ROUTE_COMPARE_SHEET, number: "M-155", name: "ROUTE OPTIONS COMPARED", discipline: "mechanical", group: "Mechanical", sortOrder: 455 },
     { type: "place_viewport", viewportId: "vp-m155-plan", sheetId: ROUTE_COMPARE_SHEET, viewId: PLAN, center: { x: 402, y: 330 } },

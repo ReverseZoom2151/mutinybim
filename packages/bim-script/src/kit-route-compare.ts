@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elbowFrame, fittingBody, lengthText, fineLengthText, reviewRouteSelection, straightPiece, unitSystemOf, type Command, type RunSize } from "@permitzip/bim-kernel";
+import { isLiveElement, lengthText, fineLengthText, reviewRouteSelection, unitSystemOf, type Command, type RunSize } from "@permitzip/bim-kernel";
 import { aabbOfPoints, bodiesNear, clearanceGap, elementShape, isTangentJoint, type Convex } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -115,17 +115,6 @@ function checkPoint(p: PlanPoint | undefined, what: string): void {
   lengthMm(p?.y, `${what} y`);
 }
 
-/**
- * Along the centreline through one fitting: round a bend's arc, or out to each face for a mitred one (a busway
- * bend envelope has no radius: its body reaches its takeoff along each leg from the corner).
- */
-function alongFittingMm(trial: Trial, f: Extract<Trial["pieces"][number], { kind: "run_fitting" }>): number {
-  const frame = elbowFrame(f, trial.model.elements);
-  const body = fittingBody(trial.model.elements, f);
-  if (frame && body.radiusMm !== undefined && body.radiusMm > 0) return body.radiusMm * frame.turnDeg * (Math.PI / 180);
-  return Object.values(body.takeoffs).reduce((sum, t) => sum + t, 0);
-}
-
 type Obstruction =
   | { readonly id: string; readonly name: string; readonly pieces: readonly Convex[] }
   | { readonly id: string; readonly unknown: string }
@@ -169,7 +158,10 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
     const built = spec.choices.map((choice) => {
       const route = routeOf(choice);
       const trial = buildRouteTrial(model, command({ ...route, id: trialId }));
-      return { choice, route, trial };
+      const shapes = "refused" in trial ? [] : trial.pieces.map((piece) => ({
+        piece, pieces: elementShape(trial.model.elements, piece, () => null)?.pieces() ?? [],
+      }));
+      return { choice, route, trial, shapes };
     });
     const joined = (trial: Trial): string | null => {
       const systemId = trial.pieces[0]?.systemId;
@@ -181,15 +173,15 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
     };
 
     // Every body near any built choice, read once on the model as it stands.
-    const shapesOf = (trial: Trial) => trial.pieces.map((p) => ({ piece: p, pieces: elementShape(trial.model.elements, p, () => null)?.pieces() ?? [] }));
-    const allPoints = built.flatMap(({ trial }) => ("refused" in trial ? [] : shapesOf(trial).flatMap((s) => s.pieces.flatMap((c) => c.points))));
+    const allPoints = built.flatMap(({ shapes }) => shapes.flatMap((s) => s.pieces.flatMap((c) => c.points)));
     const obstructions: Obstruction[] = (() => {
       const box = allPoints.length ? aabbOfPoints(allPoints) : null;
       const found = box ? bodiesNear(model, { min: { x: box.min.x - clearMm - 1, y: box.min.y - clearMm - 1, z: box.min.z - clearMm - 1 }, max: { x: box.max.x + clearMm + 1, y: box.max.y + clearMm + 1, z: box.max.z + clearMm + 1 } }) : null;
       return [...new Set(spec.obstacles)].map((id): Obstruction => {
         const el = model.elements[id];
-        if (!el) return { id, unknown: `${id} isn't in the model, so it can't be measured.` };
+        if (!isLiveElement(el)) return { id, unknown: `${id} isn't in the model, so it can't be measured.` };
         if (!MEASURED_KINDS.has(el.kind)) return { id, unknown: `${id} is a ${el.kind.replace(/_/g, " ")}. This first version measures walls and parts only, so it can't be shown clear of it.` };
+        if (el.kind === "part" && el.planned !== undefined) return { id, unknown: `${id} is not placed, so its clearance can't be measured.` };
         const unread = found?.unread.find((u) => u.id === id);
         if (unread) return { id, unknown: `${unread.name} can't be measured: ${unread.why}.` };
         const body = found?.bodies.find((b) => b.id === id);
@@ -200,16 +192,14 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
     })();
     const unknownObstructions = obstructions.flatMap((o) => ("unknown" in o ? [o.unknown] : []));
 
-    const results = built.map(({ choice, route, trial }): RouteChoiceResult & { lengthMm: number } => {
+    const results = built.map(({ choice, route, trial, shapes }): RouteChoiceResult & { lengthMm: number } => {
       const base = { id: choice.id, rank: null, route };
       if ("refused" in trial) return { ...base, status: "refused", length: null, straightLength: null, fittings: null, reasons: [trial.refused], near: [], lengthMm: Infinity };
-      const straightMm = trial.pieces.reduce((sum, p) => sum + (p.kind === "run_segment" ? straightPiece(trial.model.elements, p).lengthMm : 0), 0);
-      const lengthMm = straightMm + trial.pieces.reduce((sum, p) => sum + (p.kind === "run_fitting" ? alongFittingMm(trial, p) : 0), 0);
+      const { lengthMm, straightMm } = trial;
       const measured = { length: len(lengthMm), straightLength: len(straightMm), fittings: trial.pieces.filter((p) => p.kind === "run_fitting").length, lengthMm };
       const notJoined = joined(trial);
       if (notJoined) return { ...base, ...measured, status: "refused", reasons: [notJoined], near: [] };
 
-      const shapes = shapesOf(trial);
       const blocked: string[] = [], close: string[] = [], unknown: string[] = [];
       const near: { id: string; name: string; gapMm: number | null }[] = [];
       if (shapes.some((s) => s.pieces.length === 0 && !isTangentJoint(trial.model.elements, s.piece))) unknown.push("Part of the route has no shape that can be measured.");

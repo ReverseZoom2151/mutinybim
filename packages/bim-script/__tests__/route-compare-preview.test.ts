@@ -95,6 +95,28 @@ describe("routes.comparePreview", () => {
     }
   }, 120_000);
 
+  it("does not rank a route clear of a named part that has no placement", async () => {
+    const planned = build([{ type: "plan_part", partId: "future", typeId: "future-type", partType: {
+      familyName: "Future obstacle", typeName: "Box", category: "generic", source: { kind: "builtin", libraryVersion: "qa" },
+      typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+      geometry: [{ kind: "cylinder", center: [0, 0, 500], axis: "z", radius: 150, height: 1000 }],
+      symbol: [{ kind: "circle", center: [0, 0], radius: 150 }],
+    } }]);
+    const r = await compare(planned, { obstacles: ["future"], choices: [{ id: "direct", via: [] }] });
+    expect(r.choices[0]).toMatchObject({ status: "unknown", rank: null, reasons: [expect.stringMatching(/future.*not placed/)] });
+    expect(r).toMatchObject({ ranked: [], best: null });
+  });
+
+  it("checks the tray body, including the specified gap at a wall end", async () => {
+    const r = await compare(model, {
+      size: routes.openRect(mm(200), mm(100), mm(2)),
+      system: { id: "tray", kind: "electrical.data_tray", name: "Data tray" },
+      choices: [{ id: "direct", via: [] }, { id: "limit", via: detour(1900) }],
+    });
+    expect(r.choices.map((c) => c.status)).toEqual(["blocked", "clear"]);
+    expect(r.best).toBe("limit");
+  });
+
   it("is clear of a wall far from every choice", async () => {
     const far = build([wall("W9", 20_000, -1500, 1500)]);
     const r = await compare(far, { obstacles: ["W9"], choices: [{ id: "direct", via: [] }] });
