@@ -91,6 +91,37 @@ describe("electrical.utilityBoundary", () => {
     expect(JSON.stringify(head)).toBe(before);
   });
 
+  it("withholds both positions when the saved level is deleted", async () => {
+    const head = await fixture();
+    const level = head.elements.L1;
+    if (level?.kind !== "level") throw new Error("Expected the service level");
+    const removed = { ...level, deleted: true };
+    const report = await reportOf({ ...head, elements: { ...head.elements, L1: removed } }, FULL);
+    expect(report).toMatchObject({
+      state: "unverified",
+      servicePoint: { endpoint: { state: "read", at: null } },
+      receiving: { state: "read", at: null },
+    });
+    expect(report.missing).toEqual([
+      "The service point service is on a level that isn't in the model.",
+      "The receiving equipment receiving is on a level that isn't in the model.",
+    ]);
+  });
+
+  it("uses an unstored built-in type but never revives a deleted model definition", async () => {
+    const head = await fixture();
+    const { [XFMR]: type, ...rest } = head.elements;
+    if (type?.kind !== "part_type") throw new Error("Expected the saved transformer type");
+    const builtin = await reportOf({ ...head, elements: rest }, FULL);
+    expect(builtin).toMatchObject({ state: "ready_for_review", servicePoint: { endpoint: { state: "read", voltage: { value: 480 } } } });
+    const removed = { ...type, deleted: true };
+    const deleted = await reportOf({ ...head, elements: { ...rest, [XFMR]: removed } }, FULL);
+    expect(deleted).toMatchObject({
+      state: "unverified", servicePoint: { endpoint: { state: "not_in_model", at: null } },
+      missing: ["The service point service has no available part type."],
+    });
+  });
+
   it("lists a stale charge, a wrong connector, a feeder to other ends and outstanding inputs, without filling them in", async () => {
     const head = await fixture();
     const report = await reportOf(head, {

@@ -130,13 +130,17 @@ function readEndpoint(model: ModelState, endpoint: UtilityEndpoint): UtilityEndp
   const part = Object.hasOwn(model.elements, endpoint.partId) ? model.elements[endpoint.partId] : undefined;
   if (!isLiveElement(part) || part.kind !== "part") return { ...none, state: "not_in_model" };
   const type = Object.hasOwn(model.elements, part.typeId) ? model.elements[part.typeId] : undefined;
-  const def = isLiveElement(type) && type.kind === "part_type" ? type.definition : builtinPartType(part.typeId)?.definition;
+  // A stored record supersedes the library, even if it has since been removed.
+  const def = type === undefined ? builtinPartType(part.typeId)?.definition
+    : isLiveElement(type) && type.kind === "part_type" ? type.definition : undefined;
   if (!def) return { ...none, state: "not_in_model" };
+  const level = Object.hasOwn(model.elements, part.levelId) ? model.elements[part.levelId] : undefined;
   const placed = {
     ...none,
     mark: part.mark ?? null,
     levelId: part.levelId,
-    at: Object.hasOwn(model.elements, part.levelId) ? { x: mm(part.position.x), y: mm(part.position.y), z: mm(partBaseMm(model, part)) } : null,
+    at: isLiveElement(level) && level.kind === "level" && Number.isFinite(level.elevationMm)
+      ? { x: mm(part.position.x), y: mm(part.position.y), z: mm(partBaseMm(model, part)) } : null,
   };
   if (!def.connectors.some((c) => c.domain === "electrical" && c.id === endpoint.connectorId)) return { ...placed, state: "not_electrical" };
   try {
@@ -155,10 +159,13 @@ function readEndpoint(model: ModelState, endpoint: UtilityEndpoint): UtilityEndp
 }
 
 function endpointGaps(what: string, e: UtilityEndpointReceipt, model: ModelState): string[] {
-  if (e.state === "not_in_model") return [`The ${what} ${e.partId} isn't in the model.`];
+  const part = model.elements[e.partId];
+  if (e.state === "not_in_model") {
+    if (isLiveElement(part) && part.kind === "part") return [`The ${what} ${e.partId} has no available part type.`];
+    return [`The ${what} ${e.partId} isn't in the model.`];
+  }
   if (e.state === "not_electrical") return [`The ${what} ${e.partId} has no electrical connector ${e.connectorId}.`];
   if (e.state === "formula_error") return [`The ${what} ${e.partId} has a formula that could not be evaluated for connector ${e.connectorId}.`];
-  const part = model.elements[e.partId];
   const out: string[] = [];
   if (part?.kind === "part" && part.planned !== undefined) out.push(`The ${what} ${e.partId} is planned but not yet placed.`);
   if (!e.at) out.push(`The ${what} ${e.partId} is on a level that isn't in the model.`);
