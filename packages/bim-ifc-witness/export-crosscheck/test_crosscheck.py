@@ -4,12 +4,16 @@ The pure parts and the skip path need nothing but Python. The tiny-fixture tests
 IfcOpenShell is installed, and say they were skipped otherwise.
 """
 from contextlib import redirect_stdout
+from copy import deepcopy
 from hashlib import sha384
 from io import StringIO
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 
 import crosscheck as checker
 
@@ -159,6 +163,70 @@ TINY_EXPORT = {
                  "IfcPipeSegment": {"elements": 1, "withPropertySet": 0, "withQuantitySet": 0}},
     "warnings": [],
 }
+
+
+class EvidenceTest(TestCase):
+    def test_duplicate_missing_ids_do_not_hide_real_duplicates(self):
+        value = "0" * 22
+        result = checker.global_id_findings([None, value, value, None])
+        self.assertFalse(result["ok"])
+        self.assertEqual((result["invalid_count"], result["duplicate_count"]), (2, 2))
+        self.assertCountEqual(result["duplicates"], [None, value])
+
+    def test_missing_known_count_is_not_a_zero(self):
+        expected = dict(TINY_EXPORT["counts"])
+        del expected["openings"]
+        result = checker.compare_counts(expected, TINY_EXPORT["counts"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["missing"], ["openings"])
+
+    def test_missing_zero_coverage_is_not_evidence(self):
+        expected = deepcopy(TINY_EXPORT["coverage"])
+        del expected["IfcPipeSegment"]["withQuantitySet"]
+        result = checker.compare_coverage(expected, TINY_EXPORT["coverage"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["mismatched"], [
+            {"entity": "IfcPipeSegment", "field": "withQuantitySet", "export": None, "file": 0}
+        ])
+
+    def test_required_sections_survive_to_the_overall_verdict(self):
+        observed = tuple(TINY_EXPORT[k] for k in ("counts", "coverage", "by_entity"))
+        model = SimpleNamespace(schema="IFC4X3_ADD2", by_type=lambda *a, **kw: [])
+        reader = SimpleNamespace(open=lambda _: model)
+        capture = {"file": "showcase.ifc", "size_bytes": 1, "sha384": "1" * 96}
+
+        def check(metadata):
+            return checker.crosscheck(reader, capture["file"], dict(capture, metadata=metadata), geometry=False)
+
+        with patch.object(checker, "observe", return_value=observed), \
+                patch.object(checker, "check_spatial", return_value={"ok": True}), \
+                patch.object(checker, "check_schema", return_value={"ok": True}):
+            self.assertEqual(check(TINY_EXPORT)["status"], "pass")
+            for name, key in (("coverage", "set_coverage"), ("by_entity", "by_entity")):
+                result = check({k: v for k, v in TINY_EXPORT.items() if k != name})
+                self.assertEqual(result["status"], "fail", name)
+                self.assertFalse(result["checks"][key]["ok"])
+            self.assertEqual(check(dict(TINY_EXPORT, by_entity={}))["status"], "fail")
+
+    def test_room_body_must_build_and_bodyless_elements_remain_visible(self):
+        rep = SimpleNamespace(RepresentationIdentifier="Body")
+        room = SimpleNamespace(Representation=SimpleNamespace(Representations=[rep]), id=lambda: 7,
+                               is_a=lambda: "IfcSpace", GlobalId="1" * 22)
+        wall = SimpleNamespace(is_a=lambda: "IfcWall")
+        rows = {"IfcProduct": [room, wall], "IfcElement": [wall]}
+        model = SimpleNamespace(by_type=lambda name, **kw: rows[name])
+        shape = SimpleNamespace(id=7, guid=room.GlobalId, type="IfcSpace", geometry=SimpleNamespace(verts=[1, 2, 3]))
+        it = SimpleNamespace(initialize=lambda: False, get=lambda: shape, next=lambda: False)
+        geom = SimpleNamespace(settings=lambda: None, iterator=lambda *a, **kw: it)
+        with patch.dict(sys.modules, {"ifcopenshell": SimpleNamespace(geom=geom), "ifcopenshell.geom": geom}):
+            result = checker.check_geometry(model, [])
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["failed"], ["IfcSpace " + room.GlobalId])
+            self.assertEqual(result["no_body_by_class"], {"IfcWall": 1})
+            it.initialize = lambda: True
+            self.assertTrue(checker.check_geometry(model, [])["ok"])
+            shape.geometry.verts[2] = float("nan")
+            self.assertFalse(checker.check_geometry(model, [])["ok"])
 
 
 @skipUnless(IFCOPENSHELL, "IfcOpenShell is not installed")

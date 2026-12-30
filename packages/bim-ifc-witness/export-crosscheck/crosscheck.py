@@ -46,7 +46,7 @@ def global_id_findings(ids):
         "ok": not invalid and not duplicates,
         "total": len(ids),
         "invalid_count": len(invalid), "invalid": invalid[:SHOWN],
-        "duplicate_count": len(duplicates), "duplicates": sorted(set(duplicates))[:SHOWN],
+        "duplicate_count": len(duplicates), "duplicates": sorted(set(duplicates), key=lambda v: (v is not None, str(v)))[:SHOWN],
     }
 
 
@@ -108,8 +108,10 @@ def compare_counts(expected, observed):
             matched[key] = observed[key]
         else:
             mismatched.append({"key": key, "export": expected[key], "file": observed[key]})
+    missing = sorted(set(observed) - set(expected))
     return {
-        "ok": not mismatched,
+        "ok": not mismatched and not missing,
+        "missing": missing,
         "matched": matched,
         "mismatched": mismatched,
         "unchecked": sorted(set(expected) - set(observed)),
@@ -119,7 +121,8 @@ def compare_counts(expected, observed):
 def compare_by_entity(expected, observed):
     """by_entity lists only what the export chose to count, so only its keys are compared."""
     mismatched = [{"entity": k, "export": v, "file": observed.get(k, 0)} for k, v in sorted(expected.items()) if observed.get(k, 0) != v]
-    return {"ok": not mismatched, "entities": len(expected), "mismatched": mismatched}
+    missing = ["by_entity"] if observed and not expected else []
+    return {"ok": not mismatched and not missing, "missing": missing, "entities": len(expected), "mismatched": mismatched}
 
 
 def compare_coverage(expected, observed):
@@ -127,8 +130,8 @@ def compare_coverage(expected, observed):
     for entity in sorted(set(expected) | set(observed)):
         want, have = expected.get(entity, {}), observed.get(entity, {})
         for field in ("elements", "withPropertySet", "withQuantitySet"):
-            if want.get(field, 0) != have.get(field, 0):
-                mismatched.append({"entity": entity, "field": field, "export": want.get(field, 0), "file": have.get(field, 0)})
+            if want.get(field) != have.get(field):
+                mismatched.append({"entity": entity, "field": field, "export": want.get(field), "file": have.get(field)})
     return {"ok": not mismatched, "classes": len(observed), "mismatched": mismatched}
 
 
@@ -143,7 +146,9 @@ def summarize(report):
             lines.append(f"- {name}: skipped ({check['skipped']})")
             continue
         detail = ""
-        if check.get("mismatched"):
+        if check.get("missing"):
+            detail = ": missing from the export: " + ", ".join(check["missing"])
+        elif check.get("mismatched"):
             first = check["mismatched"][0]
             label = first.get("key") or first.get("entity")
             extra = f" {first['field']}" if "field" in first else ""
@@ -309,7 +314,8 @@ def check_geometry(model, warnings):
     import ifcopenshell.geom as geom  # noqa: PLC0415 (optional)
 
     elements = _all(model, "IfcElement")
-    with_body = [row for row in elements if _has_body(row)]
+    # IfcSpace can have a Body but is not an IfcElement. The separate no-body inventory is for elements.
+    with_body = [row for row in _all(model, "IfcProduct") if _has_body(row)]
     no_body = {}
     for row in elements:
         if not _has_body(row):
@@ -357,10 +363,8 @@ def crosscheck(ifcopenshell, ifc_path, capture, geometry=True):
         "global_ids": global_id_findings([row.GlobalId for row in _all(model, "IfcRoot")]),
         "spatial": check_spatial(model),
     }
-    if "by_entity" in metadata:
-        checks["by_entity"] = compare_by_entity(metadata["by_entity"], by_entity)
-    if "coverage" in metadata:
-        checks["set_coverage"] = compare_coverage(metadata["coverage"], coverage)
+    checks["by_entity"] = compare_by_entity(metadata.get("by_entity", {}), by_entity)
+    checks["set_coverage"] = compare_coverage(metadata.get("coverage", {}), coverage)
     checks["geometry"] = check_geometry(model, metadata.get("warnings", [])) if geometry else {"ok": True, "skipped": "--skip-geometry"}
     checks["schema"] = check_schema(model)
     return {
