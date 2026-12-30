@@ -23,6 +23,52 @@ const read = (rows: readonly string[], extra: Partial<CostRateTableSpec> = {}) =
   costSourceFromTable(["Code,Item,Measure,Unit,Rate", ...rows].join("\n"), { ...spec, ...extra }, measures);
 
 describe("costSourceFromTable", () => {
+  it("reads quoted spreadsheet cells in a tab paste and preserves the rate unit", () => {
+    const table = 'Code\tItem\tMeasure\tUnit\tRate\nA\t"Steel\tplate"\tqto.area\tSF\t1,250.00';
+    const { source } = costSourceFromTable(table, { ...spec, unitSpellings: { SF: "ft2" } }, measures);
+    expect(source.rates()).toMatchObject([{ description: "Steel\tplate", per: "ft2", unitRate: { minor: 125000 } }]);
+    expect(() => costSourceFromTable(table.replace('plate"', 'plate'), spec, measures)).toThrow(/never closed/);
+  });
+
+  it("refuses ambiguous unit mappings instead of changing scale silently", () => {
+    const row = ["A,a,qto.length,ft,12"];
+    expect(() => read(row, { unitSpellings: { ft: "m" } })).toThrow(/unitSpellings/);
+    expect(() => read(row, { unitSpellings: { LF: "ft", " LF ": "m" } })).toThrow(/unitSpellings/);
+  });
+
+  it("detects conflicting prices before rounding and bounds long conflict reports", () => {
+    const rows = Array.from({ length: 100 }, (_, i) => "A,a,qto.length,ft," + (i ? "1.001" : "1.002"));
+    const { source, report } = read([...rows, "B,b,qto.length,ft,01.0010", "B,b,qto.length,ft,1.001"]);
+    expect(source.rates().map((r) => r.classification?.code)).toEqual(["B"]);
+    expect(report.repeated).toEqual([{ row: 103, sameAs: 102 }]);
+    expect(report.rejected).toHaveLength(100);
+    expect(report.rejected[0]?.why.length).toBeLessThan(200);
+  });
+
+  it("uses the same owner and currency for validation, pricing and access", () => {
+    let currencies = 0;
+    let owners = 0;
+    const { source } = costSourceFromTable("Code,Item,Measure,Unit,Rate\nA,a,qto.count,ea,1500.5", {
+      ...spec,
+      get currency() { return ++currencies === 1 ? "JPY" : "USD"; },
+      party: { ...spec.party, get id() { return ++owners === 1 ? "gc-1" : "other"; } },
+    }, measures);
+    expect(source.rates()[0]).toMatchObject({ unitRate: { minor: 1501, currency: "JPY" }, provenance: { ownedBy: { party: "gc-1" } } });
+    expect(canReadCostSource(source, "gc-1")).toBe(true);
+    expect(canReadCostSource(source, "other")).toBe(false);
+    expect([currencies, owners]).toEqual([1, 1]);
+  });
+
+  it("refuses blank party ids and non-text selectors", () => {
+    expect(() => read([], { party: { ...spec.party, id: " " } })).toThrow(/party/);
+    expect(() => read([], { visibility: { kind: "shared_with", parties: [" "] } })).toThrow(/party id/);
+    expect(() => read([], { target: { selector: ["classId"] } as never })).toThrow(/selector/);
+  });
+
+  it("does not take a numeric classification code as its own price", () => {
+    expect(() => read(["1234,a,qto.count,ea,350"], { columns: { ...spec.columns, rate: "Code" } })).toThrow(/column/);
+  });
+
   it("reads each row into a classified rate in whole minor units, with provenance", () => {
     const { source, report } = read(["05 12 00,Steel columns,qto.length,ft,145.00", "23 64 26,CRAH unit,qto.count,ea,\"68,000\""]);
     expect(report).toMatchObject({ rows: 2, accepted: 2, rounded: 0, rejected: [], repeated: [], delimiter: "comma" });

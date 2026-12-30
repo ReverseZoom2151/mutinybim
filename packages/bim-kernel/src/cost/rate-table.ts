@@ -95,8 +95,7 @@ export function costRateTableCanonicalText(text: string): string {
 }
 
 function cellsOf(text: string, delimiter: "comma" | "tab"): string[][] {
-  if (delimiter === "tab") return text.split("\n").map((line) => line.split("\t"));
-  const cells = csvCells(text);
+  const cells = csvCells(text, delimiter === "tab" ? "\t" : ",");
   if (!Array.isArray(cells)) throw new CostRateTableError(`The table's row ${cells.row} ${cells.why}.`);
   return cells;
 }
@@ -107,7 +106,7 @@ function requireText(value: unknown, what: string): string {
 }
 
 /** A rate cell in major units ("42.5", "1,250.00") to whole minor units, and whether it was rounded. Null: not a rate. */
-function minorOf(cell: string, digits: number): { readonly minor: number; readonly rounded: boolean } | null {
+function minorOf(cell: string, digits: number): { readonly minor: number; readonly ratio: ReturnType<typeof decimalRatio>; readonly rounded: boolean } | null {
   if (!RATE_TEXT.test(cell)) return null;
   let ratio: ReturnType<typeof decimalRatio>;
   try {
@@ -120,7 +119,7 @@ function minorOf(cell: string, digits: number): { readonly minor: number; readon
   const scaled = numerator * 10n ** BigInt(digits);
   const minor = roundMinorRatio(scaled, denominator, "half-away-from-zero");
   if (minor > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-  return { minor: Number(minor), rounded: scaled % denominator !== 0n };
+  return { ratio, minor: Number(minor), rounded: scaled % denominator !== 0n };
 }
 
 /**
@@ -133,10 +132,12 @@ function minorOf(cell: string, digits: number): { readonly minor: number; readon
 export function costSourceFromTable(text: string, spec: CostRateTableSpec, measures: ReadonlyMap<string, Pick<MeasureDef, "kind">>): CostRateTableImport {
   if (typeof text !== "string") throw new CostRateTableError("Give the table as text: CSV or tab-separated, with a header row.");
   if (text.length > COST_RATE_TABLE_MAX_CHARS) throw new CostRateTableError(`The table is ${text.length} characters; the most read at once is ${COST_RATE_TABLE_MAX_CHARS}.`);
+  const { currency, party } = spec;
+  const owner = party?.id;
   requireText(spec.id, "the source's id");
   requireText(spec.basis, "the source's basis");
-  if (!spec.party || typeof spec.party.id !== "string" || spec.party.id === "") throw new CostRateTableError("Give the party that owns the rates, with its id.");
-  if (!isCurrencyCode(spec.currency)) throw new CostRateTableError(`"${String(spec.currency)}" isn't a currency code (three capital letters, like USD).`);
+  if (typeof owner !== "string" || owner.trim() === "") throw new CostRateTableError("Give the party that owns the rates, with its id.");
+  if (!isCurrencyCode(currency)) throw new CostRateTableError(`"${String(currency)}" isn't a currency code (three capital letters, like USD).`);
   if (!ISO_DATE.safeParse(spec.effectiveDate).success) throw new CostRateTableError("Give effectiveDate as an ISO 8601 date, like 2027-03-01.");
   const sharing = spec.visibility;
   if (!sharing || (sharing.kind !== "party_only" && !(sharing.kind === "shared_with" && Array.isArray(sharing.parties)))) {
@@ -152,14 +153,19 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   }
   const system = target && typeof target === "object" && "system" in target ? requireText(target.system, "target.system") : null;
   const selector = target && typeof target === "object" && "selector" in target ? target.selector : null;
-  if (!system && !["classId", "groupKey", "typeId", "sizeGroup", "systemKind"].includes(String(selector))) {
+  if (!system && (typeof selector !== "string" || !["classId", "groupKey", "typeId", "sizeGroup", "systemKind"].includes(selector))) {
     throw new CostRateTableError('Say what the code column holds: target: { system: "<classification system>" } or target: { selector: "classId" | "groupKey" | "typeId" | "sizeGroup" | "systemKind" }.');
   }
   const spellings = new Map<string, string>();
   const spellingRows = new Map<string, { readonly to: string; readonly rows: number[] }>();
   for (const [from, to] of Object.entries(spec.unitSpellings ?? {})) {
     if (typeof to !== "string" || !isUnitCode(to)) throw new CostRateTableError(`unitSpellings maps "${from}" to "${String(to)}", which isn't a bim-units code.`);
-    spellings.set(from.trim(), to);
+    const key = from.trim();
+    const previous = spellings.get(key);
+    if (!key || (isUnitCode(key) && key !== to) || (previous !== undefined && previous !== to)) {
+      throw new CostRateTableError(`unitSpellings needs an unambiguous spelling for "${from}" without changing an existing unit code.`);
+    }
+    spellings.set(key, to);
   }
 
   const canonical = costRateTableCanonicalText(text);
@@ -191,15 +197,17 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     code: columnOf("code"), measure: columnOf("measure"), per: columnOf("per"), rate: columnOf("rate"),
     description: optionalColumn("description"), currency: optionalColumn("currency"),
   };
+  const mappedColumns = Object.values(at).filter((index) => index !== null);
+  if (new Set(mappedColumns).size !== mappedColumns.length) throw new CostRateTableError("Use a distinct column for each price list field.");
   if (table.length - 1 > COST_RATE_TABLE_MAX_ROWS) throw new CostRateTableError(`The table has ${table.length - 1} rows; the most read at once is ${COST_RATE_TABLE_MAX_ROWS}.`);
 
-  const digits = currencyMinorDigits(spec.currency);
+  const digits = currencyMinorDigits(currency);
   const rejected: CostRateTableRejection[] = [];
   const repeated: { row: number; sameAs: number }[] = [];
-  type Candidate = { readonly row: number; readonly code: string; readonly rate: CostRate; readonly rounded: boolean };
+  type Candidate = { readonly row: number; readonly code: string; readonly rate: CostRate; readonly ratio: ReturnType<typeof decimalRatio>; readonly rounded: boolean };
   const byKey = new Map<string, Candidate[]>();
   let rows = 0;
-  const provenance = Object.freeze({ ownedBy: Object.freeze({ party: spec.party.id }), source: spec.id, date: spec.effectiveDate });
+  const provenance = Object.freeze({ ownedBy: Object.freeze({ party: owner }), source: spec.id, date: spec.effectiveDate });
 
   for (let i = 1; i < table.length; i++) {
     const cells = (table[i] ?? []).map((cell) => cell.trim());
@@ -224,8 +232,8 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     const per = mapped ?? written;
     if (!mapped && !isUnitCode(per)) { reject(`unit "${written}" isn't a bim-units code and isn't in unitSpellings`); continue; }
     if (!unitAllowed(def.kind as Kind, per)) { reject(`unit "${written}"${mapped ? ` (${mapped})` : ""} isn't a ${def.kind}, which ${measure} is`); continue; }
-    const currency = cell(at.currency);
-    if (currency !== "" && currency !== spec.currency) { reject(`currency ${currency} isn't the source's ${spec.currency}`); continue; }
+    const rowCurrency = cell(at.currency);
+    if (rowCurrency !== "" && rowCurrency !== currency) { reject(`currency ${rowCurrency} isn't the source's ${currency}`); continue; }
     const rateText = cell(at.rate);
     if (rateText === "") { reject("rate is blank"); continue; }
     const amount = minorOf(rateText, digits);
@@ -238,7 +246,7 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     const description = cell(at.description);
     const rate: CostRate = {
       ...(system ? { classification: Object.freeze({ system, code }) } : { [selector as string]: code }),
-      unitRate: money(amount.minor, spec.currency),
+      unitRate: money(amount.minor, currency),
       ...(description ? { description } : {}),
       measure,
       per,
@@ -246,7 +254,7 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     };
     const key = `${code}\u0000${measure}`;
     const list = byKey.get(key) ?? [];
-    list.push({ row, code, rate, rounded: amount.rounded });
+    list.push({ row, code, rate, ratio: amount.ratio, rounded: amount.rounded });
     byKey.set(key, list);
   }
 
@@ -256,7 +264,9 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     const first = list[0];
     if (!first) continue;
     // Two rates for one code and measure: neither is taken, so the line shows unpriced instead of guessing.
-    const conflict = list.find((c) => c.rate.unitRate.minor !== first.rate.unitRate.minor || c.rate.per !== first.rate.per);
+    // Distinct pasted prices can round to the same minor unit.
+    const conflict = list.find((c) => c.rate.per !== first.rate.per ||
+      c.ratio.numerator * first.ratio.denominator !== first.ratio.numerator * c.ratio.denominator);
     if (conflict) {
       // Name a conflicting pair once. Each rejected row already has its own number.
       const why = `${first.rate.measure} for this code has different rates on rows ${first.row}, ${conflict.row}`;
@@ -273,10 +283,10 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   const rates = Object.freeze(accepted.map((r) => Object.freeze(r)));
   const source: CostSourceDef = Object.freeze({
     id: spec.id,
-    party: Object.freeze({ kind: spec.party.kind, id: spec.party.id, label: spec.party.label }),
+    party: Object.freeze({ kind: party.kind, id: owner, label: party.label }),
     basis: spec.basis,
     ...(spec.basisLevel !== undefined ? { basisLevel: spec.basisLevel } : {}),
-    currency: spec.currency,
+    currency,
     effectiveDate: spec.effectiveDate,
     visibility,
     rates: () => rates,
