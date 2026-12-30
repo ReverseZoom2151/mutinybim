@@ -113,6 +113,7 @@ partsInteractions = parts:interactions_1
 partsInteractions2 = parts:interactions_2
 partsInteractions3 = parts:interactions_3
 partsLineHost = parts:line_host
+partsLinkedCopy = parts:linked_copy
 partsLinkedWallFace = parts:linked_wall_face
 partsLongTextValues = parts:long_text_values
 partsMaterials = parts:materials_1
@@ -120,6 +121,7 @@ partsPackValues = parts:pack_values
 partsPartHost = parts:part_host
 partsPointComponentHost = parts:point_component_host
 partsPositionValues = parts:position_values_1
+partsSavedOperations = parts:saved_operations
 partsSavedSlider = parts:saved_slider
 partsSchematic = parts:schematic_1
 partsSections = parts:sections_1
@@ -163,6 +165,7 @@ servicesRegistry = services:registry
 signoffsCheckingContext = signoffs:checking_context
 signoffsDispositions = signoffs:dispositions
 siteCrs = site:crs
+siteLargeMassing = site:large_massing
 siteLocation = site:location
 slabsEdgeThickening = slabs:edge_thickening
 spacesBounded = spaces:bounded
@@ -172,6 +175,7 @@ spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
 spacesReferenceAreaDeductions = spaces:reference-area-deductions
 spacesReferenceMeasurements = spaces:reference-measurements
+spacesReferenceRegions = spaces:reference-regions
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
 submittalsRecords = submittals:records
@@ -207,6 +211,7 @@ viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
 viewsHatchedElements = views:hatched_elements
 viewsHiddenElements = views:hidden_elements
+viewsHideUnplacedMarks = views:hide_unplaced_marks
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
 viewsPartMarkFilter = views:part_mark_filter
@@ -338,6 +343,7 @@ parts:interactions_1
 parts:interactions_2
 parts:interactions_3
 parts:line_host
+parts:linked_copy
 parts:linked_wall_face
 parts:long_text_values
 parts:materials_1
@@ -345,6 +351,7 @@ parts:pack_values
 parts:part_host
 parts:point_component_host
 parts:position_values_1
+parts:saved_operations
 parts:saved_slider
 parts:schematic_1
 parts:sections_1
@@ -390,6 +397,7 @@ services:registry
 signoffs:checking_context
 signoffs:dispositions
 site:crs
+site:large_massing
 site:location
 slabs:edge_thickening
 spaces:bounded
@@ -399,12 +407,14 @@ spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
+spaces:reference-regions
 spaces:separators
 submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
 validity:reliance
+values:basis
 views:analysis_overlay
 views:annotated_3d
 views:chart
@@ -418,6 +428,7 @@ views:halftone_elements
 views:hash_marks
 views:hatched_elements
 views:hidden_elements
+views:hide_unplaced_marks
 views:linked_hidden_elements
 views:marker_level
 views:part_mark_filter
@@ -551,6 +562,7 @@ parts:interactions_1
 parts:interactions_2
 parts:interactions_3
 parts:line_host
+parts:linked_copy
 parts:linked_wall_face
 parts:long_text_values
 parts:materials_1
@@ -558,6 +570,7 @@ parts:pack_values
 parts:part_host
 parts:point_component_host
 parts:position_values_1
+parts:saved_operations
 parts:saved_slider
 parts:schematic_1
 parts:sections_1
@@ -603,6 +616,7 @@ services:registry
 signoffs:checking_context
 signoffs:dispositions
 site:crs
+site:large_massing
 site:location
 slabs:edge_thickening
 spaces:bounded
@@ -612,12 +626,14 @@ spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
+spaces:reference-regions
 spaces:separators
 submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
 validity:reliance
+values:basis
 views:analysis_overlay
 views:annotated_3d
 views:chart
@@ -631,6 +647,7 @@ views:halftone_elements
 views:hash_marks
 views:hatched_elements
 views:hidden_elements
+views:hide_unplaced_marks
 views:linked_hidden_elements
 views:marker_level
 views:part_mark_filter
