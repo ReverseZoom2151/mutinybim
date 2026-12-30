@@ -1,7 +1,7 @@
 import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds, type ModelState } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportReportOf, exportTargets, projectModelForExport, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { checkIdsOnIfc, readIdsRule, readIfcForIds, type IdsFindingReason, type IdsIfcFile, type IdsRule } from "@permitzip/bim-ifc/ids-check";
+import { prepareIdsCheck, readIfcForIds, type IdsFindingReason, type IdsIfcFile, type IdsRule } from "@permitzip/bim-ifc/ids-check";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -313,10 +313,10 @@ const IDS_FAILURES_LISTED = 100;
 const IDS_EXPORT_MAX_BYTES = 256 * 1024 * 1024;
 
 /**
- * The export last read for an IDS check, by the working model it was written from. A script that checks several IDS
+ * Keep only the latest export for each script, even when its undo history retains earlier model revisions. A script that checks several IDS
  * documents without editing in between writes and reads the file once; an edit makes a new model, so a new file.
  */
-const IDS_EXPORTS = new WeakMap<ModelState, { readonly projectId: string; readonly file: IdsIfcFile | { readonly status: "not-checked"; readonly code: string; readonly reason: string }; readonly elementOfGuid: ReadonlyMap<string, string> }>();
+const IDS_EXPORTS = new WeakMap<ScriptContext, { readonly model: ModelState; readonly projectId: string; readonly file: IdsIfcFile | { readonly status: "not-checked"; readonly code: string; readonly reason: string }; readonly elementOfGuid: ReadonlyMap<string, string> }>();
 
 const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, storeyId: true, systemId: true, slabBottomMm: true, slabThicknessMm: true });
 
@@ -346,10 +346,10 @@ export const ifc = {
         scope: { kind: "model" as const },
       };
       // An IDS this step can't read is answered before anything is written.
-      const rule = readIdsRule(ids);
+      const rule = prepareIdsCheck(ids, { findingsLimit: IDS_FAILURES_LISTED });
       if ("status" in rule) return notChecked(`${rule.reason} (${rule.code})`);
-      const cached = IDS_EXPORTS.get(model);
-      let read = cached?.projectId === input.project.id ? cached : undefined;
+      const cached = IDS_EXPORTS.get(ctx);
+      let read = cached?.model === model && cached.projectId === input.project.id ? cached : undefined;
       if (!read) {
         let written: { readonly bytes: Uint8Array; readonly globalIds: Readonly<Record<string, unknown>> };
         try {
@@ -371,12 +371,12 @@ export const ifc = {
         }
         const elementOfGuid = new Map<string, string>();
         for (const [elementId, guid] of Object.entries(written.globalIds)) if (typeof guid === "string") elementOfGuid.set(guid, elementId);
-        read = { projectId: input.project.id, file: readIfcForIds(written.bytes, { maxIfcBytes: IDS_EXPORT_MAX_BYTES }), elementOfGuid };
-        IDS_EXPORTS.set(model, read);
+        read = { model, projectId: input.project.id, file: readIfcForIds(written.bytes, { maxIfcBytes: IDS_EXPORT_MAX_BYTES }), elementOfGuid };
+        IDS_EXPORTS.set(ctx, read);
       }
       const { file, elementOfGuid } = read;
       if ("status" in file) return notChecked(`${file.reason} (${file.code})`);
-      const result = checkIdsOnIfc(file, ids, { findingsLimit: IDS_FAILURES_LISTED });
+      const result = rule.check(file);
       if (result.status === "not-checked") return notChecked(`${result.reason} (${result.code})`);
       return {
         status: result.status,

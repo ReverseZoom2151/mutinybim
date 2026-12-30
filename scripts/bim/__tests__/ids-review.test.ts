@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStep } from "@permitzip/bim-ifc";
-import { readIfcForIds, checkIdsOnIfc } from "@permitzip/bim-ifc/ids-check";
+import { prepareIdsCheck, readIfcForIds, checkIdsOnIfc } from "@permitzip/bim-ifc/ids-check";
 import { checkPinnedIfcIds, MAX_PINNED_IDS_BYTES } from "../ifc-ids-check";
 import { issueSyntheticIfc } from "./ids-fixtures/issued-example";
 
@@ -23,6 +23,22 @@ it("checks a user-authored Name rule on the actual issued IFC and matches the ex
   });
   expect(check(issueSyntheticIfc(["Entrée & Est"]).bytes)).toMatchObject({ status: "pass", checked: 1, passed: 1, failed: 0, findings: [] });
   expect(check(issueSyntheticIfc([]).bytes)).toMatchObject({ status: "fail", checked: 0, failed: 0, reason: "no-required-objects" });
+});
+
+it("keeps a checked rule independent of the XML buffer and counts all failures across files", () => {
+  const xml = Uint8Array.from(ids);
+  const prepared = prepareIdsCheck(xml, { findingsLimit: 1 });
+  if ("status" in prepared) throw new Error(prepared.reason);
+  xml.fill(0);
+  const one = readIfcForIds(issueSyntheticIfc(["Entrée & Est"]).bytes);
+  const two = readIfcForIds(issueSyntheticIfc(["Other Door", "Another Door"]).bytes);
+  if ("status" in one || "status" in two) throw new Error("Expected two readable files");
+  expect(prepared.check(one)).toMatchObject({ status: "pass", checked: 1 });
+  const result = prepared.check(two);
+  expect(result).toMatchObject({ status: "fail", checked: 2, failed: 2 });
+  if (result.status !== "fail") throw new Error("Expected failures");
+  expect(result.findings).toHaveLength(1);
+  expect(prepared.check(one)).toMatchObject({ status: "pass", checked: 1 });
 });
 
 it("refuses a conflicting IDS encoding even when the UTF-8 bytes and both pins match", () => {

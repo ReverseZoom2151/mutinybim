@@ -270,12 +270,14 @@ export interface IfcIdsCheckOptions {
   readonly maxIfcBytes?: number;
 }
 
-const utf8Length = (value: Uint8Array | string) => typeof value === "string" ? new TextEncoder().encode(value).length : value.length;
+// Reject an already oversized string before allocating a UTF-8 copy of it.
+const exceedsBytes = (value: Uint8Array | string, limit: number) =>
+  value.length > limit || (typeof value === "string" && new TextEncoder().encode(value).length > limit);
 const notChecked = (code: IdsNotCheckedCode, reason: string): IfcIdsCheck => ({ status: "not-checked", code, reason });
 
 /** Read the IDS document's one rule, or say why it can't be checked, without any IFC file. */
-export function readIdsRule(ids: Uint8Array | string): IdsRule | Extract<IfcIdsCheck, { status: "not-checked" }> {
-  if (utf8Length(ids) > MAX_IDS_CHECK_IDS_BYTES) return { status: "not-checked", code: "input-limit", reason: "The IDS exceeds this verifier's 64 KiB limit." };
+function readIdsRule(ids: Uint8Array | string): IdsRule | Extract<IfcIdsCheck, { status: "not-checked" }> {
+  if (exceedsBytes(ids, MAX_IDS_CHECK_IDS_BYTES)) return { status: "not-checked", code: "input-limit", reason: "The IDS exceeds this verifier's 64 KiB limit." };
   try { return readRule(readIdsXml(typeof ids === "string" ? ids : new TextDecoder("utf-8", { fatal: true }).decode(ids))); }
   catch (error) {
     return { status: "not-checked", ...(error instanceof OutsideProfile ? { code: "unsupported-ids", reason: error.message } : { code: "unreadable-ids", reason: "The file is not well-formed UTF-8 XML." }) };
@@ -292,7 +294,7 @@ export interface IdsIfcFile {
 /** Read one IFC file for IDS checks: one complete STEP file in IFC4X3_ADD2, within the size limit. */
 export function readIfcForIds(ifc: Uint8Array | string, options: Pick<IfcIdsCheckOptions, "maxIfcBytes"> = {}): IdsIfcFile | Extract<IfcIdsCheck, { status: "not-checked" }> {
   const maxIfc = options.maxIfcBytes ?? MAX_IDS_CHECK_IFC_BYTES;
-  if (utf8Length(ifc) > maxIfc) return { status: "not-checked", code: "input-limit", reason: `The IFC exceeds this verifier's ${Math.floor(maxIfc / (1024 * 1024))} MiB limit.` };
+  if (exceedsBytes(ifc, maxIfc)) return { status: "not-checked", code: "input-limit", reason: `The IFC exceeds this verifier's ${Math.floor(maxIfc / (1024 * 1024))} MiB limit.` };
   try {
     const text = typeof ifc === "string" ? ifc : new TextDecoder("utf-8", { fatal: true }).decode(ifc);
     if (!/^\s*ISO-10303-21;/.test(text) || !/ENDSEC;\s*END-ISO-10303-21;\s*$/.test(text)) return { status: "not-checked", code: "unreadable-ifc", reason: "Expected one complete UTF-8 STEP file." };
@@ -371,12 +373,19 @@ function evaluate(step: StepFile, rule: IdsRule, limit: number): IfcIdsCheck {
   };
 }
 
-const findingsLimitOf = (options: IfcIdsCheckOptions) => Math.max(0, Math.floor(options.findingsLimit ?? IDS_FINDINGS_LIMIT));
+/** Validate the XML before starting a potentially expensive export. Keep the parsed rule for the check. */
+export function prepareIdsCheck(ids: Uint8Array | string, options: Pick<IfcIdsCheckOptions, "findingsLimit"> = {}) {
+  const rule = readIdsRule(ids);
+  if ("status" in rule) return rule;
+  const limit = Math.max(0, Math.floor(options.findingsLimit ?? IDS_FINDINGS_LIMIT));
+  Object.freeze(rule); // a returned result must not change the next check
+  return { check: (file: IdsIfcFile): IfcIdsCheck => evaluate(file[READ], rule, limit) };
+}
 
 /** Check a file read with `readIfcForIds` against one IDS document. The file is not read again. */
 export function checkIdsOnIfc(file: IdsIfcFile, ids: Uint8Array | string, options: Pick<IfcIdsCheckOptions, "findingsLimit"> = {}): IfcIdsCheck {
-  const rule = readIdsRule(ids);
-  return "status" in rule ? rule : evaluate(file[READ], rule, findingsLimitOf(options));
+  const prepared = prepareIdsCheck(ids, options);
+  return "status" in prepared ? prepared : prepared.check(file);
 }
 
 /**
@@ -386,11 +395,11 @@ export function checkIdsOnIfc(file: IdsIfcFile, ids: Uint8Array | string, option
  */
 export function checkIfcIds(ifc: Uint8Array | string, ids: Uint8Array | string, options: IfcIdsCheckOptions = {}): IfcIdsCheck {
   const maxIfc = options.maxIfcBytes ?? MAX_IDS_CHECK_IFC_BYTES;
-  if (utf8Length(ifc) > maxIfc || utf8Length(ids) > MAX_IDS_CHECK_IDS_BYTES) {
+  if (exceedsBytes(ifc, maxIfc) || exceedsBytes(ids, MAX_IDS_CHECK_IDS_BYTES)) {
     return notChecked("input-limit", `The files exceed this verifier's ${Math.floor(maxIfc / (1024 * 1024))} MiB IFC or 64 KiB IDS limit.`);
   }
-  const rule = readIdsRule(ids);
-  if ("status" in rule) return rule;
+  const prepared = prepareIdsCheck(ids, options);
+  if ("status" in prepared) return prepared;
   const file = readIfcForIds(ifc, options);
-  return "status" in file ? file : evaluate(file[READ], rule, findingsLimitOf(options));
+  return "status" in file ? file : prepared.check(file);
 }
