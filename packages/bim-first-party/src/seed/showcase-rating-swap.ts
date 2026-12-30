@@ -44,7 +44,7 @@ const H1 = 3658; // 12 ft, as Level 1's walls.
 export function showcaseRatingSwap(): readonly Command[] {
   return [
     // The example states an acoustic rating for this assembly alone.
-    { type: "create_element_type", typeId: "type-rating-swap-partition", name: 'Interior Partition — 5" Acoustic Gypsum, STC 45', forKinds: ["wall"], values: { "material.layer_set": "architecture.int_partition_gypsum", "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR", "architecture.acoustic_rating": "STC 45" } },
+    { type: "create_element_type", typeId: "type-rating-swap-partition", name: 'Interior Partition — STC 45 Acoustic Gypsum', forKinds: ["wall"], values: { "material.layer_set": "architecture.int_partition_gypsum", "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR", "architecture.acoustic_rating": "STC 45" } },
     { type: "create_element_type", typeId: RATING_SWAP_DOOR_TYPE, name: "HM Door 3070, 45 min, STC 45", forKinds: ["opening"], values: { "arch.fire_rating": "45 min", "architecture.acoustic_rating": "STC 45" } },
     { type: "create_element_type", typeId: RATING_SWAP_PROPOSED_TYPE, name: "HM Door 3070, 45 min", forKinds: ["opening"], values: { "arch.fire_rating": "45 min" } },
     // Isolated, hidden and demolished before New Construction, like the A-103 type-swap fixtures beside it.
@@ -89,15 +89,16 @@ export function showcaseRatingSwap(): readonly Command[] {
       },
     },
     { type: "place_viewport", viewportId: "vp-a1140-rating-swap", sheetId: RATING_SWAP_SHEET, viewId: RATING_SWAP_PLAN, center: { x: 95, y: 150 } },
-    { type: "place_viewport", viewportId: "vp-a1140-rating-swap-elevation", sheetId: RATING_SWAP_SHEET, viewId: RATING_SWAP_ELEVATION, center: { x: 292, y: 226 } },
+    // Leave the full handover table above the elevation and its title clear of the title block.
+    { type: "place_viewport", viewportId: "vp-a1140-rating-swap-elevation", sheetId: RATING_SWAP_SHEET, viewId: RATING_SWAP_ELEVATION, center: { x: 266, y: 225 } },
     {
       type: "create_text_note", itemId: "note-a1140-rating-swap", ownerId: RATING_SWAP_SHEET, at: { x: 19, y: 22 }, width: 150, textSize: 2.4,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: A DOOR TYPE SWAP, CHECKED AGAINST EVERY RATING", bold: true }] },
-        { runs: [{ text: "Door RS1 is a 45-minute, STC 45 hollow-metal door in the interior partition type (5\" acoustic gypsum, STC 45). The proposed type keeps the 45-minute fire rating but has no sound class." }] },
+        { runs: [{ text: "Door RS1 is a 45-minute, STC 45 hollow-metal door in the interior partition type (acoustic gypsum, STC 45). The proposed type keeps the 45-minute fire rating but has no sound class." }] },
         { runs: [{ text: "The block reads fire resistance, smoke barrier and sound class the same way: the door's own value, else its type's. It prints each rating now and with the proposed type, the host wall's ratings, and what the swap would lose. Here it loses the STC." }] },
         { runs: [{ text: "The block is live. Edit the door, its type, the proposed type or the wall and it reprints. Nothing is retyped. Below: door RS1 in plan and in elevation." }] },
-        { runs: [{ text: "Run it: building.ratings(ctx, \"rating-swap-door\", { typeId: \"type-door-hm-45\" }) gives the same rows. The door-type-ratings example keeps a door whose swap would drop its STC and retypes one whose swap keeps both." }] },
+        { runs: [{ text: "Run building.ratings for door rating-swap-door with typeId type-door-hm-45 to get the same rows. The door-type-ratings example keeps a door whose swap would drop its STC and retypes one whose swap keeps both." }] },
       ],
     },
   ];
