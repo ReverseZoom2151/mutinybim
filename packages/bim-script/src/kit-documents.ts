@@ -1720,6 +1720,9 @@ export interface TagAuditSpec {
   readonly maxRows?: number;
 }
 
+const REFERENCE_REGION_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type">>({
+  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true,
+});
 const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
 
 /** `documents.tagAudit`'s answer. Every count lists the element ids behind it. */
@@ -4017,6 +4020,7 @@ export const documents = {
    * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
    */
   calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
+    assertKnownOptions(input, REFERENCE_REGION_OPTIONS, "documents.calibrateReferenceRegion");
     const regionId = input.regionId ?? ctx.id("region");
     ctx.edit({ ...input, type: "calibrate_reference_region", regionId });
     return regionId;
