@@ -23,9 +23,8 @@ function Way({ way }: { readonly way: AccessWay }) {
       <li className={ROW} data-way="share">
         <span className="min-w-0 basis-full sm:grow sm:basis-44"><strong>{way.name}</strong> <span className="text-(--mutiny-muted)">({way.email})</span></span>
         <span className="text-sm text-(--mutiny-muted)">
-          {way.invitation
-            ? <>Accepted an invitation to {way.invitation.email} on <Day iso={way.invitation.accepted} /></>
-            : <>Personal share since <Day iso={way.since} /></>}
+          Personal share since <Day iso={way.since} />
+          {way.invitation ? <> · Accepted an invitation to {way.invitation.email} on <Day iso={way.invitation.accepted} /></> : null}
         </span>
         <Badge variant="secondary">{ROLE[way.role]}</Badge>
       </li>

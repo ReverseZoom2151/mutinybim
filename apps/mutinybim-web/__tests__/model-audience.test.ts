@@ -189,6 +189,29 @@ describe("the Share page", () => {
     return raw.split(";")[0] ?? "";
   }
 
+  test("an owner who becomes an editor during a Share page read gets no audience", async () => {
+    const a = await start();
+    const alex = await signUp("alex@example.test", "Alex");
+    const bea = await signUp("bea@example.test", "Bea");
+    const owner = (await a.db.userByEmail("alex@example.test"))!.id;
+    const recipient = (await a.db.userByEmail("bea@example.test"))!.id;
+    await a.db.createModel({ id: "plant", ownerId: owner, name: "Plant room" });
+    await shareByInvitation(base, dataDir, { owner: alex, recipient: bea, modelId: "plant", email: "bea@example.test", role: "view" });
+    expect(await a.db.transfers.offer("handover", "plant", owner, recipient, "edit")).toMatchObject({ state: "open" });
+    const grants = a.db.teamGrantsOf.bind(a.db);
+    jest.spyOn(a.db, "teamGrantsOf").mockImplementationOnce(async (id) => {
+      expect(await a.db.transfers.respond("handover", recipient, "accept", 5)).toMatchObject({ state: "accepted" });
+      return grants(id);
+    });
+    const reply = await get("/models/plant/share", alex);
+    expect((await a.db.accessTo(owner, "plant"))?.access).toBe("edit");
+    expect(reply.status).toBe(403);
+    const page = await reply.text();
+    expect(page).not.toContain("who-can-open");
+    expect(page).not.toContain("bea@example.test");
+    expect(await (await get("/models/plant/share", bea)).text()).toContain("who-can-open");
+  });
+
   test("the owner sees each way in and the file reach, in light and dark; a person it is shared with gets no access list", async () => {
     const a = await start();
     const alex = await signUp("alex@example.test", "Alex");
@@ -213,6 +236,7 @@ describe("the Share page", () => {
       const card = page.slice(page.indexOf('data-testid="who-can-open"'));
       expect(card).toContain("Who can open this model");
       expect(card.match(/data-way="(\w+)"/g)).toEqual(['data-way="owner"', 'data-way="share"', 'data-way="team"']);
+      expect(card).toContain("Personal share since");
       expect(card).toContain("Accepted an invitation to bea@example.test");
       expect(card).toContain("Everyone listed can download this model&#x27;s 1 stored file");
       expect(card).toContain("Removed shares and role changes aren&#x27;t recorded today");

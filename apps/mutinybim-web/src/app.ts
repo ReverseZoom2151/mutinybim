@@ -1063,8 +1063,10 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW), db.files.of(model.id),
       db.organizations.read(user.id, model.id),
     ]);
+    // A handover can complete while the owner-only records are being read.
+    const current = await ownModel(user, model.id);
     const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, fileCount: files.length });
-    return sharePage(config, user, model, shares, { ...options, offer, invitations, audience, groups: directory.groups, mail: mailer !== null });
+    return sharePage(config, user, current, shares, { ...options, offer, invitations, audience, groups: directory.groups, mail: mailer !== null });
   }
 
   /** The Settings page, which knows whether this server sends email and lists active sessions. */
