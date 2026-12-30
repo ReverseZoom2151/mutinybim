@@ -106,7 +106,7 @@ export function showcaseIdsCheckSheet(): Command[] {
         { runs: [{ text: "CHECK THE IFC EXPORT AGAINST A CLIENT'S IDS FILE, FROM A SCRIPT.", bold: true }] },
         { runs: [{ text: "A read-only script calls ifc.checkIds(ctx, idsXml) with reads: { all: true }. It runs the same IFC writer as documents.exportModel(ctx, { format: \"ifc\" }), reads the file back and checks it against one buildingSMART IDS 1.0 document. Each failing door is named by its GlobalId and the model element it came from." }] },
         { runs: [{ text: `This first step reads one door specification with a literal Name or one literal text property. Anything else, like the classification below, is not checked and says why. ${from}` }] },
-        { runs: [{ text: "Example: ifc-check-ids. It writes no file and makes no edit to the model it checks." }] },
+        { runs: [{ text: "Example: ifc-check-ids. It leaves these doors unchanged. On a model without walls or openings it creates a sample level, wall and two doors." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g944-ids-check", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 130 }, title: "none" },

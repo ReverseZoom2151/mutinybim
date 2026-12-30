@@ -3176,7 +3176,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-check-ids",
     title: "Check the IFC export against IDS files",
-    builds: "Draws a wall with two doors and checks the IFC file an export would write against three buildingSMART IDS documents: one passes, one fails on a named door, and one asks for a classification this first step doesn't check yet. Showcase G-944 shows the same on its doors. Writes no file.",
+    builds: "Checks the exported doors against three buildingSMART IDS documents without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.",
     topics: ["ifc", "ids", "IDS 1.0", "information delivery specification", "buildingSMART", "check ifc", "validate ifc", "door", "property set", "G-944"],
   },
   {

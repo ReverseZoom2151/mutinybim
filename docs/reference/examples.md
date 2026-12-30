@@ -52555,7 +52555,7 @@ export default defineScript({
 
 ## Check the IFC export against IDS files
 
-Draws a wall with two doors and checks the IFC file an export would write against three buildingSMART IDS documents: one passes, one fails on a named door, and one asks for a classification this first step doesn't check yet. Showcase G-944 shows the same on its doors. Writes no file.
+Checks the exported doors against three buildingSMART IDS documents without writing a file. On a model with walls or openings it reports the checks shown on G-944 without editing. With neither present it creates a sample level, wall and two doors for the checks.
 
 Run it: `npm run example -- ifc-check-ids`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-check-ids.ts`](../../packages/bim-script/examples/ifc-check-ids.ts).
 
@@ -52574,11 +52574,11 @@ Run it: `npm run example -- ifc-check-ids`, or paste it to an assistant connecte
  * a literal Name, or one literal text property in a named property set. Any
  * other IDS is "not_checked" with the reason, never a pass.
  *
- * The script draws a wall with two doors, then checks three IDS documents:
- * every door is new work (passes), every door is named D-1 (fails on D-2),
- * and every door has a classification (not checked yet). Showcase sheet
- * G-944 shows the same three on the Showcase's own doors. Run it:
- * `npm run example -- ifc-check-ids`. Makes no file; the doors are the only edits.
+ * On a model with walls or openings the script checks the existing doors
+ * without edits, using the three checks printed on Showcase sheet G-944.
+ * On an empty model it creates a sample level, wall and two doors. It checks
+ * new work (passes), the name D-1 (fails on D-2) and classification (not checked).
+ * Run with npm run example -- ifc-check-ids or add --showcase to check G-944.
  */
 import { building, defineScript, ifc, units } from "@permitzip/bim-script";
 
@@ -52598,12 +52598,16 @@ function doorIds(name: string, requirement: string): string {
 </ids>`;
 }
 
-const NEW_WORK = doorIds("Every door is new work", `
-        <property dataType="IFCLABEL">
-          <propertySet><simpleValue>MutinyBIM_Organization</simpleValue></propertySet>
-          <baseName><simpleValue>Status</simpleValue></baseName>
-          <value><simpleValue>NEW</simpleValue></value>
-        </property>`);
+function propertyIds(name: string, set: string, key: string, value: string): string {
+  return doorIds(name, `<property dataType="IFCLABEL">
+    <propertySet><simpleValue>${set}</simpleValue></propertySet>
+    <baseName><simpleValue>${key}</simpleValue></baseName>
+    <value><simpleValue>${value}</simpleValue></value>
+  </property>`);
+}
+const ORIENTATION = propertyIds("Every door records which way it opens", "MutinyBIM_Placement", "OpensToward", "+Y");
+const EXISTING = propertyIds("Every door is existing work", "MutinyBIM_Organization", "Status", "EXISTING");
+const NEW_WORK = propertyIds("Every door is new work", "MutinyBIM_Organization", "Status", "NEW");
 const NAMED_D1 = doorIds("Every door is named D-1", `
         <attribute>
           <name><simpleValue>Name</simpleValue></name>
@@ -52619,23 +52623,29 @@ export default defineScript({
   // It checks the file an export of the whole model writes.
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Added two doors and checked them in the IFC export against three IDS files." },
   run(ctx) {
-    const mm = units.mm;
-    const level = building.level(ctx, { name: "IDS check", elevation: mm(0) });
-    const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(6000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
-    building.door(ctx, { wall, along: mm(1500), width: mm(914), height: mm(2134), mark: "D-1" });
-    building.door(ctx, { wall, along: mm(4500), width: mm(914), height: mm(2134), mark: "D-2" });
+    const sample = ctx.model.ofKind("wall").length === 0 && ctx.model.ofKind("opening").length === 0;
+    if (sample) {
+      ctx.note({ publicNote: "Added a sample level, wall and two doors for three IDS checks." });
+      const mm = units.mm;
+      const level = building.level(ctx, { name: "IDS check", elevation: mm(0) });
+      const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(6000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
+      building.door(ctx, { wall, along: mm(1500), width: mm(914), height: mm(2134), mark: "D-1" });
+      building.door(ctx, { wall, along: mm(4500), width: mm(914), height: mm(2134), mark: "D-2" });
+    }
 
-    // The export is written once for the three checks: the script edits nothing in between.
-    for (const [name, ids] of [["New work", NEW_WORK], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED]] as const) {
+    // Every document uses the same IFC export. No edits between checks.
+    const checks = sample
+      ? [["New work", NEW_WORK], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED]] as const
+      : [["Opens toward +Y", ORIENTATION], ["Existing work", EXISTING], ["Classified", CLASSIFIED]] as const;
+    for (const [name, ids] of checks) {
       const result = ifc.checkIds(ctx, ids);
       const spec = result.specs[0];
       ctx.report(name, spec
         ? { status: spec.status, doors: spec.applicable, passed: spec.passed, failed: spec.failed.map((f) => `${f.elementId ?? f.globalId}: ${f.reason}`) }
         : { status: result.status, reason: result.reason });
     }
-    ctx.label("Check two doors against three IDS files");
+    ctx.label(sample ? "Check two sample doors against three IDS files" : "Check the model’s doors against three IDS files");
   },
 });
 ```

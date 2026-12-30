@@ -14,11 +14,12 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import "@permitzip/bim-ifc";
 import { checkIfcIds } from "@permitzip/bim-ifc/ids-check";
-import { DEFAULT_SETTINGS, projectModelForAudience, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, projectModelForAudience, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { exportTo } from "@permitzip/bim-kernel/formats";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, ifc, runScript, sliceModel, units, type IfcIdsCheckRead, type ScriptContext } from "../src";
 import { IDS_CHECK_SHOWCASE_SHEET, IDS_CHECK_SHOWCASE_TABLE, SHOWCASE_IDS_CHECKS, showcaseIdsCheckRows, type IdsCheckRow } from "../../bim-first-party/src/seed/showcase-ids-check";
+import example from "../examples/ifc-check-ids";
 import { RECORDED_IDS_CHECKS } from "../../bim-first-party/src/seed/showcase-ids-check.recorded";
 
 installFirstPartyAddOns();
@@ -66,6 +67,27 @@ it("checks the doors the script just drew, names the failing one by element, and
   expect(failure?.globalId).toMatch(/^[0-9A-Za-z_$]{22}$/);
   expect(reads.opens).toMatchObject({ status: "pass", specs: [{ status: "pass", applicable: 2, passed: 2, failedCount: 0, failed: [] }] });
   expect(reads.third).toMatchObject({ status: "pass", specs: [{ applicable: 3, passed: 3 }] });
+});
+
+it("adds sample doors on an empty model then checks the existing doors without making another edit", async () => {
+  let model = empty();
+  const preview = () => runScript(example, {
+    slice: sliceModel(model, example.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:ifc-check-ids",
+  });
+  const sample = await preview();
+  if (sample.kind !== "edits") throw new Error(sample.kind);
+  expect(sample.report?.map((entry) => entry.label)).toEqual(["New work", "Named D-1", "Classified"]);
+  for (const command of sample.batches.flatMap((batch) => batch.commands)) {
+    const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+    if (!result.ok) throw new Error(result.error.message);
+    model = result.model;
+  }
+  const read = await preview();
+  expect(read).toMatchObject({ kind: "edits", batches: [], report: [
+    { label: "Opens toward +Y", value: { status: "pass", doors: 2 } },
+    { label: "Existing work", value: { status: "fail", doors: 2 } },
+    { label: "Classified", value: { status: "not_checked" } },
+  ] });
 });
 
 it("never passes an IDS it can't read, and says why", async () => {
