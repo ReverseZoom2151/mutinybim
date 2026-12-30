@@ -23,7 +23,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.elevationMarker`](#draftingelevationmarker): An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units.
 - [`drafting.groups`](#draftinggroups): Lists the detail groups in a view: each group's item count, shapes and extent.
 - [`drafting.graphicStyle`](#draftinggraphicstyle): Stores a reusable graphic style (an organization entry) and returns its id.
-- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
+- [`drafting.graphicsProfile`](#draftinggraphicsprofile): Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm.
+- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`.
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
 - [`drafting.refreshStructuralSymbol`](#draftingrefreshstructuralsymbol): Update only the TOSC line on a linked composite deck symbol.
@@ -495,7 +496,7 @@ export default defineScript({
 Stores a reusable graphic style (an organization entry) and returns its id. Pass the id as `style` on `drafting.region` (fill, hatch, grey, `cutPen` outline), or on `line`, `rect`, `circle`, `arc`, `polyline` and `spline` (`projectionPen`, `linePattern`, `tone`). An item's own weight, pattern, tone or fill wins over the style; an item with no `style` draws as before. A style can't be edited: store another for a different look. Each element keeps its own outline: nothing here treats two items of one style as one pour. A printed sheet is refused when a style sets something its item can't draw (a fill on a line, a projection pen on a region), or names a missing style.
 
 ```ts
-graphicStyle(ctx: ScriptContext, spec: { name: string; fill?: "opaque" | "transparent" | "hatch" | "solid"; hatch?: HatchPattern; spacing?: Measure; grey?: number; tone?: RegionTone; cutPen?: LineWeight2D; projectionPen?: LineWeight2D; linePattern?: LinePattern2D; id?: string }): string
+graphicStyle(ctx: ScriptContext, spec: { name: string; fill?: "opaque" | "transparent" | "hatch" | "solid"; hatch?: HatchPattern; spacing?: Measure; grey?: number; tone?: RegionTone; cutPen?: LineWeight2D; projectionPen?: LineWeight2D; linePattern?: LinePattern2D; lineRole?: string; id?: string }): string
 ```
 
 Topics: graphic style, style, concrete, poche, cut pen, projection pen, hatch, structural details, region style
@@ -562,15 +563,77 @@ export default defineScript({
 
 </details>
 
-## drafting.region
+## drafting.graphicsProfile
 
-Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
+Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm. A `drafting.graphicStyle` with a `lineRole` (`reinforcement`, `primary_member`, `cut_outline`, `finished_grade`, `secondary`, `annotation`, `material`) gives its items that role's width; an item's own `weight` wins. Widths only: geometry, wording, symbol sizes and text stay as they are. A new detail view with `discipline: "structure"` takes `struct.usgs-1` by default; pass `graphicsProfile: null` to `drafting.view` to decline it. Existing views keep what they have, and a view without a profile draws as before. Detail views only for now.
 
 ```ts
-region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+graphicsProfile(ctx: ScriptContext, spec: { view: string; profile: string | null }): void
 ```
 
-Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche
+Topics: graphics profile, line weight, lineweight, structural details, drafting standard, line role, annotation weight, hatch weight
+
+Search phrases: structural drawing line weights, graphics profile, USGS profile, professional structural detail lineweights, reinforcement heavier than concrete outline
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * A pad footing drawn with the structural graphics profile: a new structural detail view takes `struct.usgs-1`, and each graphic
+ * style says what its items are with `lineRole`, so the paper widths come from the profile.
+ *
+ * With the profile, bars print 0.50, cut concrete 0.35, finished grade 0.35, the dimension and leaders 0.13 and the
+ * earth hatch 0.09 mm. Without it (`drafting.graphicsProfile(ctx, { view, profile: null })`) the same items print at
+ * their styles' pens. The profile changes widths only. The sizes drawn are illustrations, not a design.
+ * Run with `npm run example -- structural-graphics-profile`.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const inch = units.in;
+const pt = (x: number, y: number) => ({ x: inch(x), y: inch(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const concrete = drafting.graphicStyle(ctx, { name: "Cut concrete", fill: "opaque", cutPen: "medium", lineRole: "cut_outline" });
+    const earth = drafting.graphicStyle(ctx, { name: "Earth under footing", fill: "hatch", hatch: "earth", cutPen: "thin", tone: "halftone", lineRole: "secondary" });
+    const bar = drafting.graphicStyle(ctx, { name: "Footing bar", projectionPen: "wide", lineRole: "reinforcement" });
+    const grade = drafting.graphicStyle(ctx, { name: "Grade", projectionPen: "medium", lineRole: "finished_grade" });
+
+    const view = drafting.view(ctx, { name: "PAD FOOTING ON PROFILE", scale: 24, discipline: "structure" });
+    drafting.region(ctx, { view, rect: { at: pt(-48, -30), width: inch(96), height: inch(30) }, style: earth });
+    drafting.region(ctx, { view, rect: { at: pt(-36, -18), width: inch(72), height: inch(18) }, style: concrete });
+    drafting.region(ctx, { view, rect: { at: pt(-12, 0), width: inch(24), height: inch(30) }, style: concrete });
+    drafting.line(ctx, { view, from: pt(-60, 0), to: pt(-12, 0), style: grade });
+    drafting.line(ctx, { view, from: pt(12, 0), to: pt(60, 0), style: grade });
+    drafting.path(ctx, { view, points: [pt(-33, -15), pt(33, -15)], style: bar });
+    for (const x of [-9, 9]) drafting.path(ctx, { view, points: [pt(x, 27), pt(x, -13), pt(x < 0 ? -24 : 24, -13)], bendRadius: inch(3), style: bar });
+    drafting.dimension(ctx, { view, from: pt(-36, -30), to: pt(36, -30), offset: inch(0.4), kind: "linear" });
+    drafting.note(ctx, { view, at: pt(84, 24), width: inch(1.6), text: "CAST-IN-PLACE CONCRETE PEDESTAL", leaders: [{ to: pt(12, 21), arrow: "filled_arrow" }] });
+    drafting.note(ctx, { view, at: pt(84, -6), width: inch(1.6), text: "BOTTOM BARS, SEE SCHEDULE", leaders: [{ to: pt(27, -15), arrow: "filled_arrow" }] });
+    drafting.fitCrop(ctx, view, { margin: inch(0.35) });
+
+    const sheet = documents.sheet(ctx, { number: "S-590", name: "STRUCTURAL GRAPHICS", discipline: "structure" });
+    documents.place(ctx, sheet, view, { x: inch(12), y: inch(9) });
+    ctx.note({ publicNote: "A detail on the structural graphics profile, to show its paper line widths." });
+    ctx.label("Pad footing on the structural graphics profile");
+  },
+});
+```
+
+</details>
+
+## drafting.region
+
+Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`. Halftone/screened tones still print grey and Black-only prints monochrome. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline. See region-colours.
+
+```ts
+region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; fillColour?: string; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+```
+
+Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche, region colour, region color, hatch colour, hatch color, fill colour, fill color, outline colour, setback hatch
 
 <details><summary>Example script</summary>
 
@@ -582,7 +645,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Roof Deck", scale: 16 });
-    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "metal_deck", tone: "halftone" });
+    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "diagonal", colour: "#1d4ed8", fillColour: "#dc2626" });
   },
 });
 ```

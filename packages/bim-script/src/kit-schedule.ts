@@ -22,7 +22,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptStageAtRow } from "./slice";
 import { billOfMaterialsRead, longLeadTimelineRead } from "./kit-bill-of-materials";
-import { assetRegisterRead } from "./kit-asset-register";
+import { assetHandoverRead, assetRegisterRead } from "./kit-asset-register";
 import { installStatusKit } from "./kit-install-status";
 import { onWorking, sliceOf, workingSlice } from "./working";
 
@@ -285,6 +285,15 @@ export const schedule = {
   assetRegister: assetRegisterRead,
 
   /**
+   * The asset register as a handover workbook's sheets: Contents, then COBie-shaped Type, Component,
+   * System and Job sheets, then Gaps (each value the model doesn't hold, each unreadable part, each part
+   * not placed yet). Same options and reads as `assetRegister`. MISSING marks a value the model doesn't
+   * hold; VARIES BY UNIT a type value the units differ on. Cells only; `mutiny export asset-register`
+   * writes them as an .xlsx workbook.
+   */
+  assetHandover: assetHandoverRead,
+
+  /**
    * Record elements installed or inspected on a day (#2291), or with `replace: true` back to not started. Each step
    * keeps its own day and recorder, so recording the inspection keeps the install. A step already recorded with
    * another day or name is refused unless `replace: true`; an inspection needs the install and can't predate it.
@@ -300,6 +309,16 @@ export const schedule = {
    * late elements. Steps recorded after the day don't count. Needs `reads: { all: true }`.
    */
   progress: installStatusKit.progress,
+
+  /**
+   * The installed-status view filter on a day: the classes the editor colours the live model by (inspected,
+   * installed, late, not installed yet, record can't be read), each with its element ids, in legend order. Only
+   * staged or recorded elements are classed. Needs `reads: { all: true }`.
+   */
+  installStatusFilter: installStatusKit.installStatusFilter,
+
+  /** A live key for the installed-status filter: pass `template` and `options` to `documents.placeCalcBlock`. Each class with its count on the day, named, never coloured. */
+  installStatusKeyBlock: installStatusKit.installStatusKeyBlock,
 
   /** A live progress block: pass `template` and `options` to `documents.placeCalcBlock`. It stores only the day (and stages, threshold) and reads the model on every draw. */
   progressBlock: installStatusKit.progressBlock,

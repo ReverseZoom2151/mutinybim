@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ChartDataSpec } from "./kit-charts";
+import { sequence } from "./kit-sequence";
+export type { DesignDayImport } from "@permitzip/bim-pack-thermal";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   SPACE_ROLE_KEY,
@@ -22,6 +25,12 @@ import {
 import {
   BUILT_IN_WEATHER_STATIONS,
   EPJSON_VERSION,
+  designDayImport,
+  designDayImportKeys,
+  type VelocityPlaybackInput,
+  velocityPlaybackKeys,
+  velocityPlaybackCommand,
+  type DesignDayImport,
   GAIN_KIND_SCHEDULE_PARAM,
   GAIN_SCHEDULE_PARAM,
   GAINS_ALWAYS_ON,
@@ -47,6 +56,17 @@ import {
   synthesizeClimateZoneEpw,
   preflightEpJson,
   verifyEquipmentCutSheet,
+  encodeTracerRuns,
+  tracerPassagesCommand, tracerPassagesKeys, type TracerPassagesInput,
+  tracerVolumeCommand,
+  tracerVolumeInputKeys,
+  type TracerVolumeInput,
+  tracerSliceCommand,
+  tracerSliceInputKeys,
+  type TracerSliceInput,
+  velocitySliceCommand,
+  velocitySliceInputKeys,
+  type VelocitySliceInput,
   type AnnualRunPeriodOptions,
   type BuildingTerrain,
   type CompareScenariosOptions,
@@ -96,6 +116,11 @@ import { compareMeasured, type CompareMeasuredSpec } from "./kit-measured-energy
 import type { MeasuredEnergyComparison } from "@permitzip/bim-pack-thermal";
 
 export type {
+  VelocityPlaybackInput,
+  TracerPassagesInput,
+  TracerVolumeInput,
+  TracerSliceInput,
+  VelocitySliceInput,
   CompiledRoomCapacitance,
   CompiledStagedRoom,
   CompiledStagedUnit,
@@ -445,9 +470,14 @@ export interface VentilationChartSpec {
   readonly title?: string;
 }
 
-/** What `placeStagedRunChart` draws. */
+const TRACER_PASSAGE_OPTIONS = new Set(tracerPassagesKeys);
+const TRACER_VOLUME_OPTIONS = new Set(tracerVolumeInputKeys);
+const TRACER_SLICE_OPTIONS = new Set(tracerSliceInputKeys);
+const VELOCITY_SLICE_OPTIONS = new Set(velocitySliceInputKeys);
+const DESIGN_DAY_IMPORT_OPTIONS = new Set(designDayImportKeys);
 const STAGED_CHART_OPTIONS = knownOptionKeys<StagedRunChartSpec>({ unit: true, show: true, designDay: true, id: true, title: true });
 
+/** What `placeStagedRunChart` draws. */
 export interface StagedRunChartSpec {
   readonly unit: string | { readonly id: string };
   /** `modes`: the minutes of each hour in each mode. `temperature` or `humidity`: its control room's. */
@@ -974,6 +1004,43 @@ export const thermal = {
     });
   },
 
+  /** Store supplied XYZ samples on a dedicated plan. Scrubbing in Thermal Loads leaves the print selection unchanged. */
+  importVelocityFrames(ctx: ScriptContext, viewId: string, spec: VelocityPlaybackInput): void {
+    const what = "thermal.importVelocityFrames";
+    assertKnownOptions(spec, new Set(velocityPlaybackKeys), what);
+    const command = onCompleteWorking(ctx, what, model => {
+      try {
+        return velocityPlaybackCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the samples."}`);
+      }
+    });
+    ctx.edit(command);
+  },
+
+  /**
+   * Import one external EnergyPlus design day. Give an unquoted two-column
+   * extract of eplusout.csv, Date/Time and one KEY:Variable [unit](TimeStep)
+   * column for 00:15 through 24:00. Use reads: { all: true }. Reimport with
+   * the same equipment, controller, step and seriesId to refresh every view.
+   * Input changes are tracked from import. The external model is not verified.
+   */
+  importDesignDay(ctx: ScriptContext, spec: DesignDayImport): ChartDataSpec {
+    const what = "thermal.importDesignDay";
+    assertKnownOptions(spec, DESIGN_DAY_IMPORT_OPTIONS, what);
+    const plan = onCompleteWorking(ctx, what, model => {
+      const step = sequence.review(ctx, spec.controllerId ?? spec.equipmentId).steps.find(s => s.id === spec.sequenceId);
+      if (!step) throw new ScriptRunError(`${what}: choose a sequence step on the specified controller or equipment.`);
+      try {
+        return designDayImport(model, spec, Object.values(step.refs));
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the import and its equipment."}`);
+      }
+    });
+    ctx.edit(plan.command);
+    return plan.data;
+  },
+
   /**
    * The saved EnergyPlus result of one packaged unit: the air leaving each of
    * its sections in each mode, and the EnergyPlus object behind each section.
@@ -1033,6 +1100,71 @@ export const thermal = {
       ...(spec.title !== undefined ? { title: spec.title } : {}),
       params: { unit: typeof spec.unit === "string" ? spec.unit : spec.unit.id, show: spec.show, ...(spec.designDay !== undefined ? { designDay: spec.designDay } : {}) },
     });
+  },
+
+  /**
+   * Draw external cell-centre speed magnitudes on a floor plan. First centre
+   * (x0Mm, y0Mm) is lower left. Columns increase in model +X, rows in +Y.
+   * Choose scale "room" to distinguish speeds above 0.1 m/s. Refresh retains the chosen scale.
+   * Reuse the plan and supply replacesRunId to refresh existing sheets.
+   */
+  setVelocitySlice(ctx: ScriptContext, viewId: string, spec: VelocitySliceInput): void {
+    const what = "thermal.setVelocitySlice";
+    assertKnownOptions(spec, VELOCITY_SLICE_OPTIONS, what);
+    const cmd = onCompleteWorking(ctx, what, model => {
+      try {
+        return velocitySliceCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the grid and space."}`);
+      }
+    });
+    ctx.edit(cmd);
+  },
+
+  /** Compress one binary air mask or one frame of air-cell concentration bands. */
+  encodeTracerRuns(values: readonly number[]): string {
+    return encodeTracerRuns(values);
+  },
+
+  /** Play sampled concentrations inside round passages with an existing tracer volume. */
+  setTracerPassages(ctx: ScriptContext, viewId: string, spec: TracerPassagesInput): void {
+    const what = "thermal.setTracerPassages";
+    assertKnownOptions(spec, TRACER_PASSAGE_OPTIONS, what);
+    ctx.edit(onCompleteWorking(ctx, what, model => {
+      try {
+        return tracerPassagesCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check passage samples."}`);
+      }
+    }));
+  },
+
+  /** Attach external three-dimensional samples to the matching timed tracer plan. */
+  setTracerVolume(ctx: ScriptContext, viewId: string, spec: TracerVolumeInput): void {
+    const what = "thermal.setTracerVolume";
+    assertKnownOptions(spec, TRACER_VOLUME_OPTIONS, what);
+    const cmd = onCompleteWorking(ctx, what, model => {
+      try {
+        return tracerVolumeCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the tracer volume and plan."}`);
+      }
+    });
+    ctx.edit(cmd);
+  },
+
+  /** Plot a local concentration snapshot and optionally play measured grids from the same run. */
+  setTracerSlice(ctx: ScriptContext, viewId: string, spec: TracerSliceInput): void {
+    const what = "thermal.setTracerSlice";
+    assertKnownOptions(spec, TRACER_SLICE_OPTIONS, what);
+    const cmd = onCompleteWorking(ctx, what, model => {
+      try {
+        return tracerSliceCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check the grid and space."}`);
+      }
+    });
+    ctx.edit(cmd);
   },
 
   /**
