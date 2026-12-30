@@ -25,6 +25,11 @@ class HttpClientTest(unittest.TestCase):
         self.server = fake_server.HttpServer()
         self.addCleanup(self.server.close)
 
+    def test_does_not_forward_session_headers_on_redirect(self) -> None:
+        url = self.server.url.rsplit("/", 1)[0] + "/redirect"
+        with self.assertRaisesRegex(ProtocolError, "302"):
+            CoreClient(url, headers={"authorization": "Bearer example"})
+
     def test_connects_and_lists_tools(self) -> None:
         with CoreClient(self.server.url, headers={"authorization": "Bearer t0ken"}) as bim:
             self.assertEqual(bim.server_info["serverInfo"]["name"], "fake")

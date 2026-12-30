@@ -132,6 +132,11 @@ class HttpServer:
                 self.end_headers()
 
             def do_POST(self) -> None:
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/mcp")
+                    self.end_headers()
+                    return
                 outer.headers_seen.append({k.lower(): v for k, v in self.headers.items()})
                 if self.path != "/mcp":
                     return self._error(404, "Not found: the MCP endpoint is /mcp.")

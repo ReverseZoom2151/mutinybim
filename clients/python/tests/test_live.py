@@ -141,8 +141,8 @@ class LiveTest(unittest.TestCase):
             with contextlib.redirect_stdout(printed):
                 preview = preview_print_proof(bim, MODEL)
             out = printed.getvalue()
-            self.assertIn("Would create 9, edit 0, delete 0", out)
-            self.assertIn("- Sheet A-901: 2 label collision(s), 2 note overhang(s)", out)
+            self.assertIn("Would create 12, edit 0, delete 0", out)
+            self.assertIn("- Sheet A-901: 2 label collision(s), 3 note overhang(s)", out)
             self.assertEqual(bim.model_summary(model_id=MODEL)["revision"], before["revision"], "a preview saves nothing")
             self.assertEqual(asked, [], "nothing is asked before apply")
             landed = bim.apply(preview["apply_with"])

@@ -113,12 +113,20 @@ class _Transport:
         raise NotImplementedError
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The configured MCP endpoint alone may receive credentials or session headers."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class _HttpTransport(_Transport):
     """Streamable HTTP: each request is a POST, answered with JSON or a stream of server-sent events."""
 
     def __init__(self, url: str, headers: Optional[Mapping[str, str]], timeout: float) -> None:
         self.url = url
         self.headers = dict(headers or {})
+        self.opener = urllib.request.build_opener(_NoRedirect())
         self.timeout = timeout
         self.session_id: Optional[str] = None
         self.protocol_version: Optional[str] = None
@@ -141,7 +149,7 @@ class _HttpTransport(_Transport):
             while not self.closed.is_set() and failures < 3:
                 req = urllib.request.Request(self.url, headers=self._headers("text/event-stream"), method="GET")
                 try:
-                    with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                    with self.opener.open(req, timeout=self.timeout) as res:
                         for got in _read_events(res):
                             if self.closed.is_set():
                                 return
@@ -170,7 +178,7 @@ class _HttpTransport(_Transport):
         headers = {"content-type": "application/json", **self._headers("application/json, text/event-stream")}
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            res = urllib.request.urlopen(req, timeout=self.timeout)
+            res = self.opener.open(req, timeout=self.timeout)
         except urllib.error.HTTPError as err:
             body = err.read().decode("utf-8", "replace")
             raise ProtocolError(f"POST {self.url} answered {err.code}: {_error_text(body)}") from None
@@ -214,7 +222,7 @@ class _HttpTransport(_Transport):
         if self.session_id:
             req = urllib.request.Request(self.url, headers=self._headers("application/json"), method="DELETE")
             try:
-                urllib.request.urlopen(req, timeout=self.timeout).close()
+                self.opener.open(req, timeout=self.timeout).close()
             except (urllib.error.URLError, OSError):
                 pass  # The session ends with the server either way.
             self.session_id = None
@@ -585,4 +593,3 @@ def _script(script: Script, reads: Optional[Mapping[str, Any]]) -> Optional[Mapp
 def tool_names(tools: Iterable[Mapping[str, Any]]) -> List[str]:
     """The names in a `list_tools` answer."""
     return [str(t.get("name")) for t in tools]
-
