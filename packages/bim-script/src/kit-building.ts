@@ -4758,8 +4758,14 @@ export const building = {
    */
   doorHandover(ctx: ScriptContext, doorIds: string | readonly string[]): readonly DoorHandoverRead[] {
     const helper = "building.doorHandover";
-    const ids = typeof doorIds === "string" ? [doorIds] : Array.isArray(doorIds) ? [...doorIds] : null;
-    if (!ids || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.trim() === "")) throw new ScriptRunError(`${helper}: pass a door id or a list of door ids.`);
+    const input: readonly unknown[] = typeof doorIds === "string" ? [doorIds] : Array.isArray(doorIds) ? doorIds : [];
+    const ids: string[] = [];
+    const invalid = () => new ScriptRunError(`${helper}: pass a door id or a list of door ids.`);
+    for (const id of input) {
+      if (typeof id !== "string" || !id.trim()) throw invalid();
+      ids.push(id);
+    }
+    if (!ids.length) throw invalid();
     return onCompleteWorking(ctx, helper, (model) => ids.map((id) => {
       const read = doorHandoverReview(model, id);
       if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);

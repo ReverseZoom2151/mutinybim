@@ -59,6 +59,7 @@ describe("building.doorHandover", () => {
   it("refuses a wall id, an empty list and a partial read", async () => {
     await expect(run((ctx) => { building.doorHandover(ctx, draw(ctx).wall); })).rejects.toThrow(/building\.doorHandover: "[^"]+" is a wall, not a door\./);
     await expect(run((ctx) => { draw(ctx); building.doorHandover(ctx, []); })).rejects.toThrow("building.doorHandover: pass a door id or a list of door ids.");
+    await expect(run((ctx) => { draw(ctx); building.doorHandover(ctx, new Array<string>(2)); })).rejects.toThrow("building.doorHandover: pass a door id or a list of door ids.");
     // A partial read can leave out what the review compares, so it is refused rather than read as "none".
     const saved = twoLevels();
     saved.ok({ type: "create_view", viewId: "v-plan", name: "Plan", viewType: "floor_plan", props: { level: "Level 1" } });
