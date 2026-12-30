@@ -15,7 +15,7 @@ import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
-import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { approvalPicture, approvalTitle, hasPullPicture, type PendingApproval } from "./assistant-approvals";
 import { savedByNewer } from "./approval-work";
 import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
@@ -25,6 +25,8 @@ import { isLinkedAlias } from "./linked-alias";
 import type { PrivateCopySharing } from "./models";
 import type { ModelSummary } from "./model-summary";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, type ModelFile, type ModelFileDetail } from "./model-files";
+import type { Directory } from "./organizations";
+import { Organizations, OrganizationShares } from "./organization-views";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
@@ -831,23 +833,34 @@ export function copyAccessPage(config: WebConfig, user: UserRow, model: ModelRow
   );
 }
 
+export function organizationsPage(config: WebConfig, user: UserRow, directory: Directory, mail: boolean): string {
+  return page(<Organizations directory={directory} actor={user.id} confirmed={!!user.email_confirmed_at} mail={mail} />, {
+    title: "Organizations", user: frameUser(user), quote: config.quote, scripts: ["/static/confirm.js"],
+  });
+}
+
 export interface ShareOptions {
+  readonly access?: ModelAccess;
+  readonly groups?: Directory["groups"];
   readonly email?: string;
   readonly flash?: Flash;
   readonly offer?: Transfer | null;
   readonly invitations?: readonly Invitation[];
-  /** Whether this server emails invitations. Without mail, the owner copies each link. */
+  /** Whether this server emails invitations. Without mail, the inviter copies each link. */
   readonly mail?: boolean;
   /** A link to copy, shown once right after an invitation is saved with mail off. */
   readonly link?: { readonly email: string; readonly url: string };
 }
 
 export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, shares: readonly ShareRow[], options: ShareOptions = {}): string {
+  const owner = user.id === model.owner_id;
+  const canInviteEditors = owner || options.access === "edit";
+  const intro = owner ? "Share with an organization or invite people by email." : "Invite people by email. Only the owner can change or remove personal shares.";
   const invitations = options.invitations ?? [];
   const now = new Date().toISOString();
   return page(
     <>
-      <PageTitle lede={`Invite people by email. They accept from their My models page, signed in with that address once it's confirmed, and then see the model there with your name. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
+      <PageTitle lede={`${intro} Recipients accept on My models after confirming their email. Anyone with access can invite others up to their own access level. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
       {options.link ? (
         <Card data-testid="invitation-link">
           <CardHeader>
@@ -864,6 +877,8 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </CardContent>
         </Card>
       ) : null}
+      {owner && <>
+      {!model.is_template && <OrganizationShares groups={options.groups ?? []} model={model.id} confirmed={!!user.email_confirmed_at} />}
       <Card>
         <CardHeader>
           <CardTitle>Owner and personal shares</CardTitle>
@@ -932,11 +947,13 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </ul> : <p className="text-(--mutiny-muted)">No invitations waiting.</p>}
         </CardContent>
       </Card>
+      </>}
       <Card>
         <CardHeader>
           <CardTitle>Invite someone</CardTitle>
           <CardDescription>{user.email_confirmed_at
-            ? "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
+            ? !canInviteEditors ? "You can invite people to view this model."
+              : "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
             : options.mail
               ? "Send a confirmation link from Settings to confirm your address before inviting someone."
               : "This server sends no email. Ask whoever runs it to confirm your address, or link a sign-in provider in Settings before inviting someone."}</CardDescription>
@@ -948,8 +965,8 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </Field>
           <Field>
             <Label htmlFor="share-role">Can</Label>
-            <NativeSelect id="share-role" name="role" defaultValue="edit">
-              <option value="edit">Edit</option>
+            <NativeSelect id="share-role" name="role" defaultValue={canInviteEditors ? "edit" : "view"}>
+              {canInviteEditors && <option value="edit">Edit</option>}
               <option value="view">View only</option>
             </NativeSelect>
           </Field>
@@ -958,7 +975,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </Button>
         </form> : <CardContent><Button asChild><a href="/settings">Go to Settings</a></Button></CardContent>}
       </Card>
-      {options.offer ? (
+      {owner && (options.offer ? (
         <Card>
           <CardHeader>
             <CardTitle>Ownership offered to {options.offer.recipient_name}</CardTitle>
@@ -991,7 +1008,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
             </ConfirmForm>
           </CardContent>
         </Card>
-      )}
+      ))}
       <div>
         <Button asChild variant="ghost">
           <a href="/models">← Back to my models</a>
@@ -1507,6 +1524,7 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   if (item.state !== "waiting") return null;
   return (
     <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
+      {hasPullPicture(item) && <input type="hidden" name="pictureReview" value={item.id} />}
       {stale ? null : (
         <Button type="submit" name="decision" value="approve" data-testid="approve">
           Approve
@@ -1540,6 +1558,7 @@ function LinkedScope({ item }: { item: PendingApproval }) {
 
 /** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
 function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
+  if (hasPullPicture(item)) return <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review picture</a></Button>;
   if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
   const review = <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>{outdated ? "See what changed" : "Review before and after"}</a></Button>;
   return (
@@ -1656,6 +1675,7 @@ function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; re
 
 export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", standing?: ApprovalStanding): string {
   const proposal = linkedProposal(item);
+  const picture = approvalPicture(item);
   const title = proposal ? item.summary : approvalTitle(item);
   const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
   const saved = savedByNewer(item.landing);
@@ -1700,6 +1720,12 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
       ) : read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
+      {picture && <CardContent>
+        <figure className="overflow-auto">
+          <img className="max-w-full" src={picture.dataUrl} alt={picture.alt} />
+          <figcaption className="break-words">{picture.alt}</figcaption>
+        </figure>
+      </CardContent>}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
       {item.state === "waiting" && standing?.state === "rebased" ? (
         <Alert role="status" data-testid="approval-rebased">

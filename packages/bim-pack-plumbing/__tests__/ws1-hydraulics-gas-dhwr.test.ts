@@ -385,6 +385,31 @@ describe("WS-1.2: Multi-story static head, root-relative water fields & outfall 
     expect(60 - 5 - (elevField?.value as number) - (fricField?.value as number)).toBeCloseTo(resField?.value as number, 1);
   });
 
+  it("says a balancing valve's loss is left out and passes nothing until it is known (#321)", () => {
+    const build = (family: string | null): ModelState => {
+      const m0 = apply(emptyModel("ws1-balancing"), [
+        { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+        { type: "place_part", partId: "src", typeId: "t:src", partType: WATER_SOURCE, levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "MTR" },
+        { type: "route_run", idPrefix: "r1", levelId: "L1", domain: "pipe", size: COPPER_1, elevationMm: 0, system: { id: "sys-cw", kind: "domestic_cold_water", name: "CW" }, points: [{ x: 10 * FT, y: 0 }, { x: 40 * FT, y: 0 }], from: { kind: "part", partId: "src", connectorId: "cw_out" } },
+      ]);
+      const open = Object.values(m0.elements).find((e): e is RunSegment => e.kind === "run_segment" && !e.links.end);
+      if (!open) throw new Error("the pipe has no open end");
+      return apply(m0, [
+        { type: "create_load_point", points: [{ hostId: open.id, port: "end", values: { wsfu_cold: 10 }, mark: "F-1" }] },
+        { type: "set_system_design", systemId: "sys-cw", design: { pipe: { supplyPressurePsi: 60, fixedLossesPsi: 5, minFixturePressurePsi: 15 } } },
+        ...(family ? [{ type: "place_run_accessory" as const, accessoryId: "cbv", segmentId: open.id, atMm: 5 * FT, family }] : []),
+      ]);
+    };
+    const read = (family: string | null) => {
+      const report = pipeSystemReportOf(build(family).elements, "sys-cw");
+      if (report?.kind !== "water") throw new Error("no water report");
+      return { pass: report.pass, omitted: report.warnings.filter((w) => w.elementId === "cbv" && /loss is omitted/.test(w.message)).length };
+    };
+    expect(read(null)).toEqual({ pass: true, omitted: 0 });
+    expect(read("pipe.valve.ball")).toEqual({ pass: true, omitted: 0 });
+    expect(read("pipe.valve.balancing")).toEqual({ pass: null, omitted: 1 });
+  });
+
   it("computes negative static head (pressure gain) when source sits on an upper penthouse floor", () => {
     const m = apply(emptyModel("ws1-penthouse"), [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
@@ -718,6 +743,35 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
       { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", dhwrBySystem: { "sys-dhwr": dhwrDesign } } },
     ]);
   }
+
+  it("withholds pump duty until the balancing loss is known and keeps known failures", () => {
+    const loop = (headFt: number, maxVelocityFps = 8) => apply(buildDhwr(headFt, { designFlowGpm: 2, maxVelocityFps, fittingAllowancePct: 0 }), [
+      { type: "place_run_accessory", accessoryId: "balance", segmentId: "dhwr-s1", atMm: 5 * FT, family: "pipe.valve.balancing" },
+    ]);
+    const check = (model: ModelState, expected: boolean | null) => {
+      const report = pipeSystemReportOf(model.elements, "sys-dhwr");
+      if (report?.kind !== "water") throw Error("Expected a return pressure report");
+      expect(report.pass).toBe(expected);
+      expect(report.dhwr?.pump?.meetsDuty).toBe(expected);
+      const sizing = runSizeSystem(model, "sys-dhwr");
+      expect(sizing.dhwr?.pump?.meetsDuty).toBe(expected);
+      return sizing;
+    };
+    const base = loop(25);
+    expect(check(base, null).findings).toContainEqual(expect.objectContaining({ elementId: "balance", severity: "warning" }));
+    check(loop(0.5), false);
+    const rated = (c: number, model = base) => apply(model, [
+      { type: "set_fitting_coefficient", fittingId: "balance", role: "body", c, by: "QA", at: "2026-01-01T00:00:00Z" },
+    ]);
+    // At 2 gpm through a 0.545 in. bore, K=2 costs 0.10 psi. K=100 pushes the head above 26.2 ft.
+    expect(check(rated(2), true).dhwr?.deviceLossPsi).toBeCloseTo(0.10, 2);
+    expect(check(rated(100), false).dhwr?.deviceLossPsi).toBeCloseTo(5.01, 2);
+    // A 2 ft/s limit forces the 0.785 in. bore. K loss at fixed flow scales with 1/D^4.
+    const larger = runSizeSystem(rated(100, loop(25, 2)), "sys-dhwr");
+    expect(larger.proposals[0]?.proposedIn).toBe(0.75);
+    expect(larger.dhwr?.deviceLossPsi).toBeCloseTo(5.01 * (0.545 / 0.785) ** 4, 2);
+    expect(larger.dhwr?.pump?.meetsDuty).toBe(true);
+  });
 
   it("hosts a return tee on the hot supply without mixing their flow walks or opening other connections", () => {
     const hot = { id: "hw", kind: "domestic_hot_water", name: "Hot supply" } as const;
