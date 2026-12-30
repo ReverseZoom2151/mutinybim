@@ -2757,8 +2757,6 @@ const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ 
 const CAD_OPENING_OPTIONS = knownOptionKeys<OpeningFromCadSpec>({
   underlay: true, line: true, wall: true, openingLayers: true, height: true, sill: true, tolerance: true, id: true, mark: true,
 });
-const CAD_LINE_OPTIONS = knownOptionKeys<OpeningFromCadSpec["line"]>({ from: true, to: true });
-const CAD_END_OPTIONS = knownOptionKeys<OpeningFromCadSpec["line"]["from"]>({ x: true, y: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
 const BCF_IMPORT_APPLY_OPTIONS = knownOptionKeys<BcfImportScriptOptions>({ projectId: true, topics: true });
 const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ number: true, name: true, id: true, parcelId: true, sources: true, proForma: true, showAmounts: true });
@@ -8520,9 +8518,6 @@ export const documents = {
    */
   openingFromCad(ctx: ScriptContext, spec: OpeningFromCadSpec): OpeningFromCadResult {
     assertKnownOptions(spec, CAD_OPENING_OPTIONS, "documents.openingFromCad");
-    assertKnownOptions(spec.line, CAD_LINE_OPTIONS, "documents.openingFromCad.line");
-    assertKnownOptions(spec.line.from, CAD_END_OPTIONS, "documents.openingFromCad.line.from");
-    assertKnownOptions(spec.line.to, CAD_END_OPTIONS, "documents.openingFromCad.line.to");
     const id = spec.id ?? ctx.id("cad-opening");
     const planned = onWorking(ctx, "documents.openingFromCad", (model) => {
       try { return planOpeningFromCad(model, spec, id); }

@@ -1653,7 +1653,10 @@ describe("createShowcaseDemoModel", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain(drawingCaps("Placed: OP-1, 1100 mm wide"));
     expect(svg).toContain(drawingCaps("which is not one of the named opening layers"));
-    expect(svg).toContain(drawingCaps("as an arc or polyline does"));
+    // The rejection wraps across SVG text runs when the drawing prints in capitals.
+    const printed = flat(svg);
+    expect(printed).toContain(drawingCaps("as an arc or polyline does"));
+    expect(printed).toContain(drawingCaps("Not placed, one chord of the arc on A-OPENING: The line continues into another line on an opening layer, as an arc or polyline does. Only a single straight line places an opening."));
     expect(sheetProof(model, sheet.id, { projectName: "Showcase" }).findings).toHaveLength(0);
   });
 

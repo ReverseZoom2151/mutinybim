@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { planUnderlayOpening, type ModelState, type UnderlayOpeningPlan } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 export interface OpeningFromCadSpec {
   /** The linked DXF or DWG underlay's id (from `documents.underlays`). */
@@ -24,13 +25,21 @@ export type OpeningFromCadResult =
   | { readonly status: "staged"; readonly openingId: string; readonly wall: string; readonly layer: string; readonly along: Measure; readonly width: Measure }
   | { readonly status: "not_placed"; readonly reason: string };
 
+const CAD_LINE_OPTIONS = knownOptionKeys<OpeningFromCadSpec["line"]>({ from: true, to: true });
+const CAD_END_OPTIONS = knownOptionKeys<OpeningFromCadSpec["line"]["from"]>({ x: true, y: true });
+
 /** The kernel plan for `documents.openingFromCad`, with the script's measures turned into millimetres. */
 export function planOpeningFromCad(model: ModelState, spec: OpeningFromCadSpec, openingId: string): UnderlayOpeningPlan {
+  const { line, tolerance, mark } = spec;
+  assertKnownOptions(line, CAD_LINE_OPTIONS, "documents.openingFromCad.line");
+  const { from, to } = line;
+  assertKnownOptions(from, CAD_END_OPTIONS, "documents.openingFromCad.line.from");
+  assertKnownOptions(to, CAD_END_OPTIONS, "documents.openingFromCad.line.to");
   return planUnderlayOpening(model, {
-    underlayId: spec.underlay, line: spec.line, wallId: spec.wall, openingLayers: spec.openingLayers,
+    underlayId: spec.underlay, line: { from, to }, wallId: spec.wall, openingLayers: spec.openingLayers,
     heightMm: measureIn(spec.height, "mm"), sillMm: measureIn(spec.sill, "mm"),
-    ...(spec.tolerance !== undefined ? { toleranceMm: measureIn(spec.tolerance, "mm") } : {}),
-    ...(spec.mark ? { mark: spec.mark } : {}),
+    ...(tolerance !== undefined ? { toleranceMm: measureIn(tolerance, "mm") } : {}),
+    ...(mark ? { mark } : {}),
   }, openingId);
 }
 

@@ -22,6 +22,7 @@ function base(): ModelState {
 
 type Line = { x1: number; y1: number; x2: number; y2: number; layer: string };
 interface Case {
+  readonly configure?: (spec: OpeningFromCadSpec) => OpeningFromCadSpec;
   readonly unit?: "mm" | "in";
   readonly rotationDeg?: number;
   readonly wallFrom?: { x: number; y: number };
@@ -44,7 +45,8 @@ async function run(c: Case) {
       const wall = building.wall(ctx, { level: LEVEL, from: { x: units.mm(from.x), y: units.mm(from.y) }, to: { x: units.mm(to.x), y: units.mm(to.y) },
         height: units.mm(3000), thickness: units.mm(200) });
       const { height = 1100, sill = 300, ...rest } = c.ask;
-      ctx.report("result", documents.openingFromCad(ctx, { underlay: drawing, wall, height: units.mm(height), sill: units.mm(sill), ...rest }));
+      const spec = { underlay: drawing, wall, height: units.mm(height), sill: units.mm(sill), ...rest };
+      ctx.report("result", documents.openingFromCad(ctx, c.configure ? c.configure(spec) : spec));
     },
   });
   const initial = base();
@@ -143,6 +145,40 @@ describe("documents.openingFromCad", () => {
     const line = { from: { get x() { return ++reads <= 2 ? 2400 : 2950; }, y: 0 }, to: { x: 3500, y: 0 } };
     const { model } = await run({ segments: [openingLine], ask: { ...ask, line } });
     expect(model.elements["op-1"]).toMatchObject({ offset: 2950, width: 1100 });
+  });
+
+  it("keeps the selected CAD line, endpoints and mark through validation and placement", async () => {
+    let lines = 0, starts = 0, marks = 0;
+    const other = { from: { x: 5000, y: 0 }, to: { x: 4000, y: 0 } };
+    const { model } = await run({
+      segments: [openingLine, { ...openingLine, x1: 4000, x2: 5000 }], ask,
+      configure: (spec) => ({
+        ...spec,
+        get line() {
+          return ++lines === 1 ? { get from() { return ++starts === 1 ? ask.line.from : other.from; }, to: ask.line.to } : other;
+        },
+        get mark() { return ++marks === 1 ? "OP-1" : "OP-2"; },
+      }),
+    });
+    expect(model.elements["op-1"]).toMatchObject({ mark: "OP-1", offset: 2950, width: 1100 });
+    expect([lines, starts, marks]).toEqual([1, 1, 1]);
+  });
+
+  it("keeps the requested CAD tolerance when deciding whether to place an opening", async () => {
+    let reads = 0;
+    const { result, model } = await run({
+      wallFrom: { x: 10_000, y: 20_040 }, wallTo: { x: 16_000, y: 20_040 }, segments: [openingLine], ask,
+      configure: (spec) => ({ ...spec, get tolerance() { return units.mm(++reads === 1 ? 5 : 50); } }),
+    });
+    expect(result).toMatchObject({ status: "not_placed", reason: expect.stringContaining("40 mm off") });
+    expect(model.elements["op-1"]).toBeUndefined();
+    expect(reads).toBe(1);
+  });
+
+  it.each(["height", "sill", "tolerance"] as const)("refuses a second unit label on CAD %s", async (key) => {
+    const mislabeled = { ...units.mm(20), unit: "ft" };
+    await expect(run({ segments: [openingLine], ask, configure: (spec) => ({ ...spec, [key]: mislabeled }) }))
+      .rejects.toThrow(/extra unit field/);
   });
 
   it("rejects a misspelt tolerance or a misplaced endpoint option", async () => {
