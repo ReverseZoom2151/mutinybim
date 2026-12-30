@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  builtinPartType, FormulaError, handoffSourceReceipt, isLiveElement, linkAdapterId, partBaseMm, resolveConnectors,
+  builtinPartType, FormulaError, handoffSourceReceipt, isLiveElement, linkAdapterId, partBaseMm, placementOf, resolveConnectors,
   type HandoffSourcePin, type HandoffSourceReceipt, type HandoffValue, type ModelState,
 } from "@permitzip/bim-kernel";
 import { currencyMinorDigits, isCurrencyCode, type MoneyAmount } from "@permitzip/bim-units";
@@ -134,13 +134,14 @@ function readEndpoint(model: ModelState, endpoint: UtilityEndpoint): UtilityEndp
   const def = type === undefined ? builtinPartType(part.typeId)?.definition
     : isLiveElement(type) && type.kind === "part_type" ? type.definition : undefined;
   if (!def) return { ...none, state: "not_in_model" };
-  const level = Object.hasOwn(model.elements, part.levelId) ? model.elements[part.levelId] : undefined;
+  const placement = placementOf(part);
+  const level = placement.state === "placed" && Object.hasOwn(model.elements, placement.levelId) ? model.elements[placement.levelId] : undefined;
   const placed = {
     ...none,
     mark: part.mark ?? null,
-    levelId: part.levelId,
-    at: isLiveElement(level) && level.kind === "level" && Number.isFinite(level.elevationMm)
-      ? { x: mm(part.position.x), y: mm(part.position.y), z: mm(partBaseMm(model, part)) } : null,
+    ...(placement.state === "placed" && isLiveElement(level) && level.kind === "level" && Number.isFinite(level.elevationMm)
+      ? { levelId: placement.levelId, at: { x: mm(placement.position.x), y: mm(placement.position.y), z: mm(partBaseMm(model, placement)) } }
+      : {}),
   };
   if (!def.connectors.some((c) => c.domain === "electrical" && c.id === endpoint.connectorId)) return { ...placed, state: "not_electrical" };
   try {
@@ -168,7 +169,7 @@ function endpointGaps(what: string, e: UtilityEndpointReceipt, model: ModelState
   if (e.state === "formula_error") return [`The ${what} ${e.partId} has a formula that could not be evaluated for connector ${e.connectorId}.`];
   const out: string[] = [];
   if (part?.kind === "part" && part.planned !== undefined) out.push(`The ${what} ${e.partId} is planned but not yet placed.`);
-  if (!e.at) out.push(`The ${what} ${e.partId} is on a level that isn't in the model.`);
+  else if (!e.at) out.push(`The ${what} ${e.partId} is on a level that isn't in the model.`);
   return out;
 }
 
@@ -184,8 +185,11 @@ function amountOf(model: ModelState, input: UtilityAmountInput): UtilityAmountRe
 /** An amount in words, in its own currency: `18,500.00 USD`. */
 export function utilityAmountText(amount: MoneyAmount): string {
   const digits = currencyMinorDigits(amount.currency);
-  const value = (amount.minor / 10 ** digits).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  return `${value} ${amount.currency}`;
+  // Split the integer before formatting so large amounts cannot round away a minor unit.
+  const raw = Math.abs(amount.minor).toString().padStart(digits + 1, "0");
+  const whole = Number(raw.slice(0, raw.length - digits)).toLocaleString("en-US");
+  const fraction = digits ? `.${raw.slice(-digits)}` : "";
+  return `${amount.minor < 0 ? "-" : ""}${whole}${fraction} ${amount.currency}`;
 }
 
 /** The utility boundary on a saved model. Call `utilityBoundaryInputProblem` first. */

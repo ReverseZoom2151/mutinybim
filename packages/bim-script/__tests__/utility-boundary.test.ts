@@ -5,6 +5,7 @@
  * saved revision.
  */
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { utilityAmountText } from "@permitzip/bim-pack-electrical";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { building, defineScript, electrical, equipment, runScript, sliceModel, units, type UtilityBoundaryReport, type UtilityBoundarySpec } from "@permitzip/bim-script";
 
@@ -69,6 +70,46 @@ const FULL: UtilityBoundarySpec = {
 };
 
 describe("electrical.utilityBoundary", () => {
+  it("keeps a planned panel's electrical facts without reporting placeholder coordinates", async () => {
+    const head = await fixture();
+    const saved = withUpgradePolicy(() => true, () => executeCommand(head, { type: "unplace_part", partId: "receiving" }));
+    if (!saved.ok) throw new Error(saved.error.message);
+    const planned = { ...saved.model, revision: (head.revision + 1) as Revision };
+    const report = await reportOf(planned, FULL);
+    expect(report.receiving).toMatchObject({ state: "read", levelId: null, at: null, voltage: { value: 208, unit: "V" } });
+    expect(report.servicePoint.endpoint.at?.z.value).toBe(1000);
+    expect(report.feeder?.state).toBe("ties_them");
+    expect(report.state).toBe("unverified");
+    expect(report.missing).toEqual(["The receiving equipment receiving is planned but not yet placed."]);
+    const same = await reportOf(planned, { ...FULL, servicePoint: { ...FULL.servicePoint, endpoint: FULL.receiving }, feederId: undefined });
+    expect(same.servicePoint.endpoint.at).toBeNull();
+    expect(same.missing).toEqual(["The service point receiving is planned but not yet placed."]);
+  });
+
+  it("refuses unsupported money options on either side before an amount can look evidenced", async () => {
+    const head = await fixture();
+    const amount = { minor: 100, currency: "USD", major: 5000 };
+    await expect(review(head, { ...FULL, estimate: { ...FULL.estimate!, amount } })).rejects.toThrow(/estimate amount.*major/);
+    await expect(review(head, { ...FULL, utilityCharge: { ...FULL.utilityCharge!, amount } })).rejects.toThrow(/utilityCharge amount.*major/);
+  });
+
+  it("identifies missing pin fields before trying to read a page", async () => {
+    const head = await fixture();
+    const bad = { ...FULL, estimate: { ...FULL.estimate, source: undefined } } as unknown as UtilityBoundarySpec;
+    await expect(review(head, bad)).rejects.toThrow(/estimate source.*locator/);
+    const partial = { ...letter, locator: undefined };
+    const incomplete = { ...FULL, servicePoint: { ...FULL.servicePoint, source: partial } } as unknown as UtilityBoundarySpec;
+    await expect(review(head, incomplete)).rejects.toThrow(/servicePoint source.*locator/);
+    const blank = await reportOf(head, { ...FULL, servicePoint: { ...FULL.servicePoint, source: { ...letter, locator: " " } } });
+    expect(blank.servicePoint.source?.status).toBe("unverified");
+  });
+
+  it("prints every quoted minor unit with the currency's own precision", () => {
+    expect(utilityAmountText({ minor: Number.MAX_SAFE_INTEGER, currency: "USD" })).toBe("90,071,992,547,409.91 USD");
+    expect(utilityAmountText({ minor: 1250, currency: "JPY" })).toBe("1,250 JPY");
+    expect(utilityAmountText({ minor: 3, currency: "KWD" })).toBe("0.003 KWD");
+  });
+
   it("reads both endpoints and keeps the estimate and the utility's charge apart, in their own currencies", async () => {
     const head = await fixture(), before = JSON.stringify(head);
     const report = await reportOf(head, { ...FULL, expected: { modelId: head.modelId, revision: head.revision } });
@@ -89,6 +130,21 @@ describe("electrical.utilityBoundary", () => {
     // Nothing adds, converts or compares the two amounts.
     expect(Object.keys(report)).not.toEqual(expect.arrayContaining(["total"]));
     expect(JSON.stringify(head)).toBe(before);
+  });
+
+  it("withholds a missing level reference without losing electrical facts", async () => {
+    const head = await fixture();
+    const { L1: _level, ...rest } = head.elements;
+    const report = await reportOf({ ...head, elements: rest }, FULL);
+    expect(report).toMatchObject({
+      state: "unverified",
+      servicePoint: { endpoint: { state: "read", levelId: null, at: null, voltage: { value: 480 } } },
+      receiving: { state: "read", levelId: null, at: null, voltage: { value: 208 } },
+    });
+    expect(report.missing).toEqual([
+      "The service point service is on a level that isn't in the model.",
+      "The receiving equipment receiving is on a level that isn't in the model.",
+    ]);
   });
 
   it("withholds both positions when the saved level is deleted", async () => {
