@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { currencyMinorDigits, decimalRatio, isCurrencyCode, isUnitCode, roundMinorRatio, unitAllowed, type Kind } from "@permitzip/bim-units";
-import { utf8Bytes } from "../authorship/canonical";
-import { contentDigestOfSync } from "../authorship/content-digest";
+import { contentDigestOfSync, parseContentDigest, utf8Bytes } from "@permitzip/bim-authorship";
+import { UnitError, money, currencyMinorDigits, decimalRatio, isCurrencyCode, isUnitCode, roundMinorRatio, unitAllowed, type Kind } from "@permitzip/bim-units";
+import { z } from "zod";
 import { csvCells } from "../csv-cells";
 import type { CostBasis, CostBasisLevel, CostParty, CostRate, CostSourceDef, CostVisibility, MeasureDef } from "../qto/types";
 
@@ -87,8 +87,7 @@ export const COST_RATE_TABLE_MAX_CHARS = 1_048_576;
 export const COST_RATE_TABLE_MAX_ROWS = 10_000;
 
 const RATE_TEXT = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?$/;
-const PIN = /^(sha384|sha512):[0-9a-f]+$/;
+const ISO_DATE = z.union([z.iso.date(), z.iso.datetime({ offset: true, local: true })]);
 
 /** The table text the digest covers. */
 export function costRateTableCanonicalText(text: string): string {
@@ -110,7 +109,14 @@ function requireText(value: unknown, what: string): string {
 /** A rate cell in major units ("42.5", "1,250.00") to whole minor units, and whether it was rounded. Null: not a rate. */
 function minorOf(cell: string, digits: number): { readonly minor: number; readonly rounded: boolean } | null {
   if (!RATE_TEXT.test(cell)) return null;
-  const { numerator, denominator } = decimalRatio(cell.replace(/,/g, ""));
+  let ratio: ReturnType<typeof decimalRatio>;
+  try {
+    ratio = decimalRatio(cell.replace(/,/g, ""));
+  } catch (err) {
+    if (err instanceof UnitError && err.code === "parse") return null;
+    throw err;
+  }
+  const { numerator, denominator } = ratio;
   const scaled = numerator * 10n ** BigInt(digits);
   const minor = roundMinorRatio(scaled, denominator, "half-away-from-zero");
   if (minor > BigInt(Number.MAX_SAFE_INTEGER)) return null;
@@ -131,14 +137,21 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   requireText(spec.basis, "the source's basis");
   if (!spec.party || typeof spec.party.id !== "string" || spec.party.id === "") throw new CostRateTableError("Give the party that owns the rates, with its id.");
   if (!isCurrencyCode(spec.currency)) throw new CostRateTableError(`"${String(spec.currency)}" isn't a currency code (three capital letters, like USD).`);
-  if (typeof spec.effectiveDate !== "string" || !ISO_DATE.test(spec.effectiveDate)) throw new CostRateTableError("Give effectiveDate as an ISO 8601 date, like 2027-03-01.");
-  const visibility = spec.visibility;
-  if (!visibility || (visibility.kind !== "party_only" && !(visibility.kind === "shared_with" && Array.isArray(visibility.parties)))) {
+  if (!ISO_DATE.safeParse(spec.effectiveDate).success) throw new CostRateTableError("Give effectiveDate as an ISO 8601 date, like 2027-03-01.");
+  const sharing = spec.visibility;
+  if (!sharing || (sharing.kind !== "party_only" && !(sharing.kind === "shared_with" && Array.isArray(sharing.parties)))) {
     throw new CostRateTableError('Give visibility as { kind: "party_only" } or { kind: "shared_with", parties: [...] }.');
   }
+  // A caller may reuse the input array for another import. Keep this reader's
+  // price list bound to the parties it was shared with at intake.
+  const visibility: CostVisibility = sharing.kind === "party_only" ? Object.freeze({ kind: "party_only" }) :
+    Object.freeze({ kind: "shared_with", parties: Object.freeze(sharing.parties.map((id) => requireText(id, "a party id"))) });
   const target = spec.target;
-  const system = target && "system" in target ? requireText(target.system, "target.system") : null;
-  const selector = target && "selector" in target ? target.selector : null;
+  if (target && typeof target === "object" && "system" in target && "selector" in target) {
+    throw new CostRateTableError("Choose just one code target, either a classification system or a selector.");
+  }
+  const system = target && typeof target === "object" && "system" in target ? requireText(target.system, "target.system") : null;
+  const selector = target && typeof target === "object" && "selector" in target ? target.selector : null;
   if (!system && !["classId", "groupKey", "typeId", "sizeGroup", "systemKind"].includes(String(selector))) {
     throw new CostRateTableError('Say what the code column holds: target: { system: "<classification system>" } or target: { selector: "classId" | "groupKey" | "typeId" | "sizeGroup" | "systemKind" }.');
   }
@@ -152,9 +165,9 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   const canonical = costRateTableCanonicalText(text);
   const digest = contentDigestOfSync(utf8Bytes(canonical), "sha384");
   if (spec.digest !== undefined) {
-    const pin = PIN.exec(String(spec.digest));
-    if (!pin) throw new CostRateTableError("Give the recorded digest as sha384: or sha512: and lowercase hex.");
-    const now = pin[1] === "sha384" ? digest : contentDigestOfSync(utf8Bytes(canonical), "sha512");
+    const pin = parseContentDigest(spec.digest);
+    if (!pin || pin.alg === "sha256") throw new CostRateTableError("Give the recorded digest as sha384: or sha512: and lowercase hex.");
+    const now = pin.alg === "sha384" ? digest : contentDigestOfSync(utf8Bytes(canonical), "sha512");
     if (now !== spec.digest) throw new CostRateTableError(`This table's digest is ${now}, not the recorded ${spec.digest}: the table has changed.`);
   }
 
@@ -186,7 +199,7 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   type Candidate = { readonly row: number; readonly code: string; readonly rate: CostRate; readonly rounded: boolean };
   const byKey = new Map<string, Candidate[]>();
   let rows = 0;
-  const provenance = { ownedBy: { party: spec.party.id }, source: spec.id, date: spec.effectiveDate };
+  const provenance = Object.freeze({ ownedBy: Object.freeze({ party: spec.party.id }), source: spec.id, date: spec.effectiveDate });
 
   for (let i = 1; i < table.length; i++) {
     const cells = (table[i] ?? []).map((cell) => cell.trim());
@@ -196,6 +209,10 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     const cell = (index: number | null) => (index === null ? "" : (cells[index] ?? ""));
     const code = cell(at.code);
     const reject = (why: string) => rejected.push({ row, code, why });
+    if (cells.length !== header.length) {
+      reject(`row has ${cells.length} cells but the header has ${header.length}. Check the separators${delimiter === "comma" ? " and quote values containing commas" : ""}.`);
+      continue;
+    }
     if (code === "") { reject("code is blank"); continue; }
     const measure = cell(at.measure);
     const def = measures.get(measure);
@@ -211,8 +228,8 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     if (currency !== "" && currency !== spec.currency) { reject(`currency ${currency} isn't the source's ${spec.currency}`); continue; }
     const rateText = cell(at.rate);
     if (rateText === "") { reject("rate is blank"); continue; }
-    const money = minorOf(rateText, digits);
-    if (!money) { reject(`rate "${rateText}" isn't a number (digits and an optional decimal point, no currency sign, not negative)`); continue; }
+    const amount = minorOf(rateText, digits);
+    if (!amount) { reject(`rate "${rateText}" isn't a number (digits and an optional decimal point, no currency sign, not negative)`); continue; }
     if (mapped) {
       const used = spellingRows.get(written) ?? { to: mapped, rows: [] };
       used.rows.push(row);
@@ -220,8 +237,8 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     }
     const description = cell(at.description);
     const rate: CostRate = {
-      ...(system ? { classification: { system, code } } : { [selector as string]: code }),
-      unitRate: { minor: money.minor, currency: spec.currency },
+      ...(system ? { classification: Object.freeze({ system, code }) } : { [selector as string]: code }),
+      unitRate: money(amount.minor, spec.currency),
       ...(description ? { description } : {}),
       measure,
       per,
@@ -229,21 +246,21 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
     };
     const key = `${code}\u0000${measure}`;
     const list = byKey.get(key) ?? [];
-    list.push({ row, code, rate, rounded: money.rounded });
+    list.push({ row, code, rate, rounded: amount.rounded });
     byKey.set(key, list);
   }
 
   const accepted: CostRate[] = [];
   let rounded = 0;
-  const rowsOf = (list: readonly Candidate[]) => list.map((c) => c.row);
   for (const list of byKey.values()) {
     const first = list[0];
     if (!first) continue;
     // Two rates for one code and measure: neither is taken, so the line shows unpriced instead of guessing.
-    const differ = list.some((c) => c.rate.unitRate.minor !== first.rate.unitRate.minor || c.rate.per !== first.rate.per);
-    if (differ) {
-      const all = rowsOf(list);
-      for (const c of list) rejected.push({ row: c.row, code: c.code, why: `${c.rate.measure} for this code has different rates on rows ${all.join(", ")}` });
+    const conflict = list.find((c) => c.rate.unitRate.minor !== first.rate.unitRate.minor || c.rate.per !== first.rate.per);
+    if (conflict) {
+      // Name a conflicting pair once. Each rejected row already has its own number.
+      const why = `${first.rate.measure} for this code has different rates on rows ${first.row}, ${conflict.row}`;
+      for (const c of list) rejected.push({ row: c.row, code: c.code, why });
       continue;
     }
     accepted.push(first.rate);
@@ -256,12 +273,12 @@ export function costSourceFromTable(text: string, spec: CostRateTableSpec, measu
   const rates = Object.freeze(accepted.map((r) => Object.freeze(r)));
   const source: CostSourceDef = Object.freeze({
     id: spec.id,
-    party: { kind: spec.party.kind, id: spec.party.id, label: spec.party.label },
+    party: Object.freeze({ kind: spec.party.kind, id: spec.party.id, label: spec.party.label }),
     basis: spec.basis,
     ...(spec.basisLevel !== undefined ? { basisLevel: spec.basisLevel } : {}),
     currency: spec.currency,
     effectiveDate: spec.effectiveDate,
-    visibility: spec.visibility,
+    visibility,
     rates: () => rates,
   });
   return {

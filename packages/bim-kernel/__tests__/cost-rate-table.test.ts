@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { costSourceFromTable, CostRateTableError, measureDefs, type CostRateTableSpec } from "../src";
+import { canReadCostSource, costSourceFromTable, CostRateTableError, measureDefs, type CostRateTableSpec } from "../src";
 
 const measures = new Map([
   ["qto.length", { kind: "length" }],
@@ -58,6 +58,33 @@ describe("costSourceFromTable", () => {
       { row: 9, code: "26 05 24", why: "unit is blank" },
     ]);
     expect(report).toMatchObject({ rows: 8, accepted: 0 });
+  });
+
+  it("never prices a split thousands separator at its leading digits", () => {
+    const { source, report } = read(["A,Panel,qto.count,ea,68,000", 'B,Panel,qto.count,ea,"68,000"']);
+    expect(report.rejected).toEqual([{ row: 2, code: "A", why: expect.stringMatching(/6 cells.*5/) }]);
+    expect(source.rates().map((r) => r.unitRate.minor)).toEqual([6_800_000]);
+  });
+
+  it("rejects an out-of-range decimal without losing other usable prices", () => {
+    const { report } = read([`A,Large,qto.count,ea,${"9".repeat(401)}`, "B,Bolt,qto.count,ea,1"]);
+    expect(report).toMatchObject({ accepted: 1, rejected: [{ row: 2, code: "A" }] });
+  });
+
+  it("captures the sharing decision and checks the actual effective day", () => {
+    const parties = ["shared"];
+    const { source } = read(["A,Bolt,qto.count,ea,1"], { visibility: { kind: "shared_with", parties }, effectiveDate: "2028-02-29T03:00:00Z" });
+    parties.push("new");
+    expect(canReadCostSource(source, "shared")).toBe(true);
+    expect(canReadCostSource(source, "new")).toBe(false);
+    expect(() => read([], { effectiveDate: "2027-02-29" })).toThrow(/effectiveDate/);
+    expect(() => read([], { effectiveDate: "2028-02-29T99:99" })).toThrow(/effectiveDate/);
+  });
+
+  it("keeps conflict reports bounded for every rejected line", () => {
+    const { report } = read(Array.from({ length: 500 }, (_, i) => `A,Bolt,qto.count,ea,${i}`));
+    expect(report.rejected).toHaveLength(500);
+    expect(report.rejected[0]?.why.length).toBeLessThan(160);
   });
 
   it("maps a unit only through the caller's spellings, and reports the rows each spelling was read on", () => {
