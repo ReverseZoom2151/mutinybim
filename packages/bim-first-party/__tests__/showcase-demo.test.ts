@@ -1977,6 +1977,7 @@ describe("createShowcaseDemoModel", () => {
       "G-946",
       "G-947",
       "G-948",
+      "G-949",
       "G-950",
       "G-951",
       "G-952",
@@ -3508,6 +3509,12 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["A-101 REVISION B: DWG AGAINST ITS PDF", "NOT ON THE PDF", "PDF shows it"]) expect(printed).toContain(drawingCaps(text));
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g948-cad-revision-pair")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-949") {
+        // The linked programme page and the review of its bands (showcase-pdf-gantt.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(30);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["PROGRAMME BANDS BY CONFIRMED DATES", "CONFIRMED", "PENDING", "end date"]) expect(printed).toContain(drawingCaps(text));
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g949-pdf-gantt")).toBe(true);
       } else if (sh.number === "M-794") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const label of ["0 min after release stopped", "20 min after release stopped", "S = Sample release", "Room air speed (m/s)"]) expect(printed).toContain(drawingCaps(label));
