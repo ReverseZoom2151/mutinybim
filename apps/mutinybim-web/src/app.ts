@@ -78,6 +78,7 @@ import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
+import { ANSWERED_WINDOW, buildModelAudience } from "./model-audience";
 import { releasesPage, organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, savedVersionPage, savedVersionSharePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
 import { permissions } from "./organization-permissions";
@@ -1066,10 +1067,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   /** Only the owner can see the roster, pending invitations and ownership offer. */
   async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string } } = {}, access?: ModelAccess): Promise<string> {
     if (model.owner_id !== user.id) return sharePage(config, user, model, [], { ...options, access, mail: mailer !== null });
-    const [shares, offer, invitations, directory] = await Promise.all([
-      db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.organizations.read(user.id, model.id),
+    const [shares, offer, invitations, teams, accepted, answered, files, directory] = await Promise.all([
+      db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.teamGrantsOf(model.id),
+      db.invitations.accepted(model.id), db.invitations.answered(model.id, user.id, ANSWERED_WINDOW), db.files.of(model.id),
+      db.organizations.read(user.id, model.id),
     ]);
-    return sharePage(config, user, model, shares, { ...options, offer, invitations, groups: directory.groups, mail: mailer !== null });
+    // A handover can complete while the owner-only records are being read.
+    const current = await ownModel(user, model.id);
+    const audience = buildModelAudience({ owner: user, shares, teams, accepted, answered, open: invitations, fileCount: files.length });
+    return sharePage(config, user, current, shares, { ...options, offer, invitations, audience, groups: directory.groups, mail: mailer !== null });
   }
 
   /** The Settings page, which knows whether this server sends email and lists active sessions. */
@@ -2505,29 +2511,30 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         "That saved version, or the share it was sent for, isn't available to this account.", { href: "/models", label: "Back to my models" }), SAVED_VERSION_PAGE);
       if (!forOwner && !SHARE_MARKER.test(last)) return missing();
       // The address names a share; it never grants one. Ask again after the slow read, so a share removed meanwhile counts.
-      const allowed = async (): Promise<boolean> => {
+      const allowedModel = async (): Promise<ModelRow | null> => {
         const found = await db.accessTo(user.id, modelId);
-        if (!found) return false;
-        if (forOwner) return found.access === "owner";
+        if (!found) return null;
+        if (forOwner) return found.access === "owner" ? found.model : null;
         const share = (await db.sharesOf(modelId)).find((row) => row.user_id === user.id);
-        return Boolean(share?.grant_id) && savedVersionPath(pinned, share?.grant_id ?? "") === pathname;
+        return share?.grant_id && savedVersionPath(pinned, share.grant_id) === pathname ? found.model : null;
       };
-      if (!await allowed() || !models.savedVersionSummary) return missing();
+      if (!await allowedModel() || !models.savedVersionSummary) return missing();
       let read;
       try {
         read = await models.savedVersionSummary(modelId, versionId, revision);
       } catch (problem) {
         if (!(problem instanceof SavedSummaryUnavailable)) throw problem;
-        if (!await allowed()) return missing();
+        if (!await allowedModel()) return missing();
         return html(res, 409, messagePage(config, user, "Saved version unavailable", problem.message,
           { href: "/models", label: "Back to my models" }), SAVED_VERSION_PAGE);
       }
-      if (!read || !await allowed()) return missing();
-      const found = await db.accessTo(user.id, modelId);
-      if (!found) return missing();
-      if (!forOwner) return html(res, 200, savedVersionPage(config, user, found.model, read.version, read.summary), SAVED_VERSION_PAGE);
-      const shares = (await db.sharesOf(modelId)).filter((share) => share.grant_id);
-      return html(res, 200, savedVersionSharePage(config, user, found.model, read.version, shares.map((share) => ({
+      if (!read) return missing();
+      const shares = forOwner ? (await db.sharesOf(modelId)).filter((share) => share.grant_id) : [];
+      // Ownership can change while reading the recipient list. Recheck before returning any names or links.
+      const model = await allowedModel();
+      if (!model) return missing();
+      if (!forOwner) return html(res, 200, savedVersionPage(config, user, model, read.version, read.summary), SAVED_VERSION_PAGE);
+      return html(res, 200, savedVersionSharePage(config, user, model, read.version, shares.map((share) => ({
         name: share.display_name, email: share.email, link: new URL(savedVersionPath(read.version, share.grant_id), config.origin).href,
       }))), SAVED_VERSION_PAGE);
     }

@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -58,8 +59,19 @@ test("the owner gets one link per share, and only that person opens it, while th
     const saved = await host.registry.saveVersion({ modelId, revision: 0, name: "Tuesday review", savedBy: owner.user.id });
     const setup = `/models/${modelId}/saved-versions/${saved.versionId}/0/share`;
 
+    // A team member can open the model, but has no personal grant for a saved-version link.
+    const db = new DatabaseSync(path.join(f.dataDir, "accounts.sqlite"));
+    try {
+      const now = new Date().toISOString();
+      db.prepare("INSERT INTO teams (id, name, owner_id, created_at) VALUES ('crew', 'Private crew', ?, ?)").run(owner.user.id, now);
+      db.prepare("INSERT INTO team_members (team_id, user_id, role, created_at) VALUES ('crew', ?, 'member', ?)").run(viewer.user.id, now);
+      db.prepare("INSERT INTO team_shares (model_id, team_id, role, created_at) VALUES (?, 'crew', 'view', ?)").run(modelId, now);
+    } finally { db.close(); }
+    expect((await f.app.db.accessTo(viewer.user.id, modelId))?.access).toBe("view");
     const none = await (await f.get(setup, owner.cookie)).text();
-    expect(none).toContain("Not shared with anyone yet");
+    expect(none).toContain("No personal shares yet");
+    expect(none).toContain("Team access alone does not create a link");
+    expect(none).not.toContain("Private crew");
     expect(links(none)).toHaveLength(0);
 
     expect(await f.app.db.share({ modelId, userId: viewer.user.id, role: "view", invitedBy: owner.user.id })).toBe(true);
@@ -115,6 +127,7 @@ test("the owner gets one link per share, and only that person opens it, while th
 
     // Removing the share ends the link, and sharing again makes a new one.
     expect((await f.post(`/models/${modelId}/share/${viewer.user.id}/delete`, {}, owner.cookie)).status).toBe(200);
+    expect((await f.app.db.accessTo(viewer.user.id, modelId))?.access).toBe("view");
     expect((await f.get(mine.pathname, viewer.cookie)).status).toBe(404);
     expect(await f.app.db.share({ modelId, userId: viewer.user.id, role: "view", invitedBy: owner.user.id })).toBe(true);
     expect((await f.get(mine.pathname, viewer.cookie)).status).toBe(404);
@@ -127,6 +140,31 @@ test("the owner gets one link per share, and only that person opens it, while th
     await host.registry.deleteVersion(modelId, saved.versionId);
     expect((await f.get(fresh.pathname, viewer.cookie)).status).toBe(404);
     expect((await f.get(setup, owner.cookie)).status).toBe(404);
+  } finally { await f.app.close(); }
+}, 60_000);
+
+test("a former owner gets no recipients when ownership transfers during the share list read", async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.account("owner@example.test", "Owner");
+    const viewer = await f.account("viewer@example.test", "Viewer");
+    const modelId = await f.model(owner.user.id, "handover");
+    const host = await f.app.models.host(modelId);
+    const saved = await host.registry.saveVersion({ modelId, revision: 0, name: "Before handover", savedBy: owner.user.id });
+    await f.app.db.share({ modelId, userId: viewer.user.id, role: "view", invitedBy: owner.user.id });
+    expect(await f.app.db.transfers.offer("transfer", modelId, owner.user.id, viewer.user.id, "edit")).toMatchObject({ state: "open" });
+    const list = f.app.db.sharesOf.bind(f.app.db);
+    jest.spyOn(f.app.db, "sharesOf").mockImplementationOnce(async (id) => {
+      const rows = await list(id);
+      expect(await f.app.db.transfers.respond("transfer", viewer.user.id, "accept", 5)).toMatchObject({ state: "accepted" });
+      return rows;
+    });
+    const response = await f.get(`/models/${modelId}/saved-versions/${saved.versionId}/0/share`, owner.cookie);
+    expect((await f.app.db.accessTo(owner.user.id, modelId))?.access).toBe("edit");
+    expect(response.status).toBe(404);
+    const page = await response.text();
+    expect(page).not.toContain(viewer.email);
+    expect(links(page)).toHaveLength(0);
   } finally { await f.app.close(); }
 }, 60_000);
 

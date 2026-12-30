@@ -30,6 +30,8 @@ import type { Release } from "./showcases";
 import type { Directory } from "./organizations";
 import { Organizations, OrganizationShares } from "./organization-views";
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
+import type { ModelAudience } from "./model-audience";
+import { WhoCanOpenCard } from "./who-can-open-card";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
 import { formatWhen, page, REVIEW_PAGE_WORDS, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
@@ -660,7 +662,7 @@ export function savedVersionSharePage(config: WebConfig, user: UserRow, model: M
   recipients: readonly { readonly name: string; readonly email: string; readonly link: string }[]): string {
   return page(
     <>
-      <PageTitle lede="Send a read-only summary of this saved version to someone the model is already shared with. The link works only for their account, and only while their share is in place.">
+      <PageTitle lede="Send a read-only summary of this saved version to someone with a personal share. Each link works only for that account while the share is active.">
         Share this saved version
       </PageTitle>
       <Card>
@@ -672,8 +674,8 @@ export function savedVersionSharePage(config: WebConfig, user: UserRow, model: M
           {recipients.length === 0 ? (
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>Not shared with anyone yet</EmptyTitle>
-                <EmptyDescription>Share the model with a person first. Their link appears here once they accept.</EmptyDescription>
+                <EmptyTitle>No personal shares yet</EmptyTitle>
+                <EmptyDescription>Team access alone does not create a link. Share the model directly with a person. Their link appears here once they accept.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
@@ -937,6 +939,8 @@ export interface ShareOptions {
   readonly mail?: boolean;
   /** A link to copy, shown once right after an invitation is saved with mail off. */
   readonly link?: { readonly email: string; readonly url: string };
+  /** Every way into the model, for its owner only. */
+  readonly audience?: ModelAudience;
 }
 
 export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, shares: readonly ShareRow[], options: ShareOptions = {}): string {
@@ -1040,6 +1044,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </ul> : <p className="text-(--mutiny-muted)">No invitations waiting.</p>}
         </CardContent>
       </Card>
+      {options.audience ? <WhoCanOpenCard audience={options.audience} /> : null}
       </>}
       <Card>
         <CardHeader>

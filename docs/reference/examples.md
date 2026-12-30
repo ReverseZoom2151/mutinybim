@@ -4,6 +4,90 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Name the elements a text note is about
+
+Places three synthetic duplex receptacles and one plain plan note naming all three via `about: [r1, r2, r3]`. Shows zero warnings while all three exist, deleting one is never blocked and triggers `note-about-missing-element`, and updating the note with `drafting.editNote` clears the warning.
+
+Run it: `npm run example -- note-about-elements`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/note-about-elements.ts`](../../packages/bim-script/examples/note-about-elements.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Name the elements a text note speaks for, and catch when one is deleted.
+ *
+ * One plain plan note often speaks for several elements without drawing leaders
+ * to each of them: "(3) DUPLEX, 44 IN. TO CENTER" beside three receptacles.
+ * Passing `about` to `drafting.note` stores those IDs on the note without
+ * drawing anything extra. Deleting a receptacle never waits for the note, and
+ * `checks.validate` (`note-about-missing-element`) warns that the note still
+ * names a deleted element.
+ */
+import { building, checks, defineScript, documents, drafting, equipment, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Name three synthetic duplex receptacles on one plain text note and verify missing-element warning." },
+  reads: { levels: true, kinds: ["wall", "part", "view", "sheet", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    building.walls(ctx, {
+      level,
+      points: [
+        { x: ft(0), y: ft(0) },
+        { x: ft(18), y: ft(0) },
+        { x: ft(18), y: ft(12) },
+        { x: ft(0), y: ft(12) },
+      ],
+      closed: true,
+      height: ft(10),
+      thickness: inch(6),
+    });
+
+    const plan = documents.planView(ctx, { name: "Power Plan", level, scale: 48 });
+
+    // Synthetic layout of three duplex receptacles along the south wall.
+    const r1 = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: { x: ft(4), y: inch(6) }, height: inch(44), mark: "R-1" });
+    const r2 = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: { x: ft(9), y: inch(6) }, height: inch(44), mark: "R-2" });
+    const r3 = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: { x: ft(14), y: inch(6) }, height: inch(44), mark: "R-3" });
+
+    // Record the three elements the note speaks for; draws nothing extra.
+    const noteId = drafting.note(ctx, {
+      view: plan,
+      at: { x: ft(6), y: ft(3) },
+      width: inch(2.4),
+      text: "(3) DUPLEX, 44 IN. TO CENTER",
+      about: [r1.id, r2.id, r3.id],
+    });
+
+    const beforeDelete = checks.clashReport(ctx, { scope: "all", onlyRules: ["note-about-missing-element"], detail: "compact" });
+
+    // Deleting an element never waits for a note; the documents check flags the stale note.
+    ctx.edit({ type: "delete_elements", ids: [r2.id], policy: "refuse" });
+    const afterDelete = checks.clashReport(ctx, { scope: "all", onlyRules: ["note-about-missing-element"], detail: "compact" });
+
+    // Update the note's text and `about` list to match the remaining two receptacles.
+    drafting.editNote(ctx, {
+      note: noteId,
+      text: "(2) DUPLEX, 44 IN. TO CENTER",
+      about: [r1.id, r3.id],
+    });
+    const afterFix = checks.clashReport(ctx, { scope: "all", onlyRules: ["note-about-missing-element"], detail: "compact" });
+
+    ctx.report("Text note about elements", {
+      noteId,
+      receptacles: [r1.id, r2.id, r3.id],
+      warningsBeforeDelete: (beforeDelete.findings ?? []).length,
+      warningsAfterDelete: (afterDelete.findings ?? []).map((f) => f.message),
+      warningsAfterFix: (afterFix.findings ?? []).length,
+    });
+    ctx.label("Attach elements to text note and catch deleted target");
+  },
+});
+```
+
 ## Export LandXML 1.2 as a downloadable file
 
 Queues a host-written LandXML 1.2 .xml file export (civil.exportLandXmlFile) covering the saved model's grading TIN surfaces, alignments, and civil pipe networks without overflowing ctx.report.
@@ -8862,6 +8946,74 @@ export default defineScript({
 });
 ```
 
+## Cast a sleeve into a wall and run a pipe through it
+
+A concrete wall with a pipe through it in a sleeve. Until the sleeve says which wall it is cast into (equipment.castIn) both it and the pipe are clashes with the wall. After, the pipe is a penetration to seal and a second pipe beside the sleeve is still a clash. A second sleeve stops 1 in. short of the far face: a cast-in-host error that says so, and its pipe still clashes.
+
+Run it: `npm run example -- cast-in-sleeve`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cast-in-sleeve.ts`](../../packages/bim-script/examples/cast-in-sleeve.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A sleeve cast into a wall, and the pipe through it.
+ *
+ * With no opening cut for them, a sleeve and its pipe both overlap the concrete, and a
+ * clash check lists both. `equipment.castIn` says which wall the sleeve is cast into.
+ * The check then asks something else of the sleeve: that it comes out at both faces.
+ * What is wholly in its bore meets no wall, and the pipe is listed as a penetration to
+ * seal instead.
+ *
+ * Here SL-1 is right and holds pipe A. Pipe B, 12 in. along, has no sleeve. SL-2 is
+ * 1 in. short of the far face, so it is reported and its pipe C is still a clash.
+ *
+ * Where the wall has an opening cut for the sleeve, none of this is needed: see
+ * `sleeve-openings`.
+ *
+ * Run it: `npm run example -- cast-in-sleeve`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. */
+const at = (xFt: number, yFt: number) => ({ x: ft(3600 + xFt), y: ft(1700 + yFt) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Name the wall a pipe sleeve is cast into, and see what the clash check still reports." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const wall = building.wall(ctx, { level, from: at(0, 0), to: at(12, 0), thickness: inch(8), height: ft(10), values: { mark: "W-1" } });
+    const height = ft(4);
+
+    const sleeve = (mark: string, xFt: number, longIn: number, yFt = 0) => {
+      const tube = parts.part("Pipe sleeve", { type: `5 in. x ${longIn} in.`, category: "generic" });
+      tube.cylinder({ axis: "y", diameter: inch(5), length: inch(longIn) }, { z: inch(0) });
+      tube.cylinder({ axis: "y", diameter: inch(4.5), length: inch(longIn + 1) }, { z: inch(0), cut: true });
+      return equipment.place(ctx, { level, type: ctx.id(`sleeve-${longIn}`), definition: tube.build(), at: at(xFt, yFt), height, mark }).id;
+    };
+    const pipe = (name: string, xFt: number) => routes.along(ctx, {
+      id: `cast-in-sleeve-${name}`, level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height,
+      system: { id: "cast-in-sleeve-water", kind: "domestic_cold_water", name: "Cold water (cast-in sleeve demo)" }, points: [at(xFt, -2), at(xFt, 2)],
+    }).segment(1);
+
+    // 10 in. long: an inch out of each face. SL-2 is 8 in. long and an inch off the wall's middle.
+    const right = sleeve("SL-1", 3, 10);
+    const short = sleeve("SL-2", 9, 8, -1 / 12);
+    const ids = [right, short, pipe("a", 3), pipe("b", 4), pipe("c", 9)];
+    const label = new Map([[wall, "W-1"], ...ids.map((id, i): [string, string] => [id, ["SL-1", "SL-2", "A", "B", "C"][i] ?? id])]);
+    const check = () => checks.clashes(ctx, { ids, onlyRules: ["clash-hard", "cast-in-host", "penetration"], scope: "all" })
+      .map((f) => `${f.rule}: ${f.elementIds.map((id) => label.get(id) ?? id).sort().join(" + ")}`).sort();
+
+    const before = check();
+    equipment.castIn(ctx, [right, short], wall);
+    ctx.report("A sleeve cast into a wall", { before, after: check() });
+    ctx.label("Cast two sleeves into a wall");
+  },
+});
+```
+
 ## A reinforcing cage cast into its pier
 
 Two concrete piers with a cage in each and a pipe through the first. Before the cages name their piers (equipment.castIn) a clash check lists both cages against their own concrete. After, the cage that fits is quiet, the one 9 in. too long is a cast-in-host error that says so, and the pipe still hits the first pier and its cage.
@@ -10327,6 +10479,70 @@ export default defineScript({
     }
     const next = start + items.length < all.length ? start + items.length : null;
     ctx.report("Annotations", { status: "listed", ownerId, kind: owner.kind, count: all.length, start, next, items });
+  },
+});
+```
+
+## Lift condensate with a generic pump
+
+Drains a low fan coil unit by gravity into the generic condensate pump and lifts the pump's discharge to an overhead condensate drain with routes.connectInto. The pump is not a product: its size is a placeholder and it states no rating. The script types the flow it needs and where that came from.
+
+Run it: `npm run example -- condensate-pump-lift`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/condensate-pump-lift.ts`](../../packages/bim-script/examples/condensate-pump-lift.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A fan coil unit whose drain can't fall to a receptor, lifted by a generic condensate pump.
+ *
+ * The unit drains by gravity into the pump. The pump's discharge rises to an
+ * overhead condensate drain that falls away again. Only the discharge may
+ * rise: the drain into the pump keeps its slope.
+ *
+ * The pump is generic. Its size and connections are placeholders, and it
+ * states no rating. The lift below is measured from the pipe drawn. The flow
+ * is an example: use your unit's own figure, then pick a pump rated for both.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- condensate-pump-lift`.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+// Clear of the building in the Showcase demo.
+const at = (x: number, y: number) => ({ x: ft(600 + x), y: ft(690 + y) });
+const UNIT = "example.low-fan-coil";
+const FLOW_GPM = 0.05;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Lift a fan coil unit's condensate to an overhead drain with a generic pump." },
+  reads: { levels: true, kinds: ["part", "part_type", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const body = parts.part("Sample fan coil unit", { category: "mechanical_equipment", type: "Floor standing" });
+    body.box({ length: inch(36), width: inch(12), height: inch(24) });
+    body.connector("front", { id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: inch(0.75), flowDirection: "out" });
+    ctx.edit({ type: "save_part_types", label: "Sample fan coil unit", types: [{ typeId: UNIT, definition: body.build() }] });
+
+    const system = { id: "lift-example-cd", kind: "condensate", name: "Condensate (lift example)" } as const;
+    const slope = { rise: inch(0.25), per: ft(1) };
+    const small = routes.pipe(inch(0.75), "pvc");
+
+    // The overhead drain, falling east, and the unit low on the floor.
+    const main = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(1.25), "pvc"), system, height: ft(9), slope, points: [at(2, 6), at(20, 6)] });
+    const unit = equipment.place(ctx, { level, type: UNIT, at: at(0, 0), height: ft(1), mark: "FCU-L1" });
+
+    const pump = equipment.place(ctx, {
+      level, type: "builtin:plumbing-condensate-pump@1", at: at(6, 0), height: inch(12), mark: "CP-L1",
+      values: { serves: "FCU-L1", pump_flow_needed_gpm: FLOW_GPM, pump_duty_source: "Example only" },
+    });
+    // Into the pump by gravity, then up and over to the drain. The discharge port is pumped, so the pipe may rise.
+    routes.along(ctx, { level, domain: "pipe", size: small, system, slope, from: unit.connector("condensate"), to: pump.connector("in"), points: [] });
+    const lift = routes.connectInto(ctx, { from: [{ elementId: pump.id, port: "out" }], into: main.segment(1) });
+    ctx.report("condensate-pump", { pump: pump.id, lift });
+    ctx.label("FCU-L1 drains to pump CP-L1, which lifts to the overhead drain");
   },
 });
 ```
@@ -27322,6 +27538,57 @@ export default defineScript({
 });
 ```
 
+## Utility service boundary for a handoff
+
+Reads the Showcase main service for an electrical engineer: the service point at switchboard MDP's feeder connector (480 V, 3 poles, read from the model), what the utility side and the customer side each provide as stated, the receiving equipment, a project estimate pinned to a page that is not linked (so it isn't evidenced), no charge from the utility, and three listed inputs, two with no page yet. The estimate and the utility's charge are never converted or added. Nothing is edited.
+
+Run it: `npm run example -- utility-boundary --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/utility-boundary.ts`](../../packages/bim-script/examples/utility-boundary.ts).
+
+```ts
+/**
+ * A utility service boundary for a handoff to an electrical engineer (Showcase sheet G-942, third table). Read-only:
+ * nothing is edited, so there is nothing to approve. The service point is a part and its electrical connector in the
+ * model. What each side provides is kept as stated. The project's estimate and the utility's charge stay two separate
+ * amounts with their own pins: never converted or added. Not a service size, an availability answer or a cost.
+ */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["mdp", "underlay-g942-utility-letter", "underlay-g942-service-estimate"], levels: true },
+  parameters: {},
+  run(ctx) {
+    // Neither page is linked in the Showcase, so both pins read as missing and the estimate isn't evidenced.
+    const letter = (locator: string) => ({ underlayId: "underlay-g942-utility-letter", digest: "sha256:" + "5e81".repeat(16), locator });
+    const report = electrical.utilityBoundary(ctx, {
+      servicePoint: {
+        identifier: "Main service at switchboard MDP",
+        endpoint: { partId: "mdp", connectorId: "feeder" },
+        utilitySide: "Pad transformer and service conductors up to the MDP line terminals",
+        customerSide: "MDP from its line terminals, and everything downstream",
+        source: letter("Service letter, point of delivery"),
+      },
+      // The service lands on MDP's own line terminals, so no feeder is needed between the two.
+      receiving: { partId: "mdp", connectorId: "feeder" },
+      estimate: {
+        reference: "Service estimate EST-04",
+        amount: { minor: 1_850_000, currency: "USD" },
+        source: { underlayId: "underlay-g942-service-estimate", digest: "sha256:" + "c07a".repeat(16), locator: "Estimate EST-04, service line" },
+      },
+      requiredInputs: [
+        { id: "fault-current", description: "Available fault current at the service point, from the utility" },
+        { id: "metering", description: "Meter location and type" },
+        { id: "letter", description: "Signed service letter", source: letter("Service letter, signature block") },
+      ],
+    });
+    ctx.report("Service point", { ...report.servicePoint, receiving: report.receiving, sameEquipment: report.sameEquipment });
+    ctx.report("Estimate and utility charge, kept apart", { estimate: report.estimate, utilityCharge: report.utilityCharge });
+    ctx.report("Still missing", report.missing);
+    ctx.report("Full utility boundary report", report);
+  },
+});
+```
+
 ## Power scenario
 
 Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.
@@ -31269,6 +31536,12 @@ Run it: `npm run example -- plumbing-riser`, or paste it to an assistant connect
  * fixture unit count, and it feeds the separate `plumbing.hunter_demand`
  * calc, whose answer is a water demand in gpm. The two totals are not
  * interchangeable, and the demand result is in gpm, not fixture units.
+ *
+ * Naming the drainage table: a DFU total depends on which table assigns each
+ * fixture's value — for 2 WCs and 1 lavatory, a made-up Table A (WC = 4,
+ * lav = 1) gives 9 DFU while a made-up Table B (WC = 3, lav = 1) gives 7 DFU
+ * (neither is an adopted code basis). See `plumbing-riser-dfu-tables.md` next
+ * to this file for the side-by-side worked note.
  *
  * The routes in this script are made in the same run. A later script tapping
  * an existing branch should include "run_segment" and "run_fitting" in
