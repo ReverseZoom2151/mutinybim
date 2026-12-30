@@ -143,3 +143,13 @@ describe("basisInputsOf and summarizeBasis", () => {
     expect(s.summary).toBe("No input has a known rung. Not recorded: wall w1 length. Rung not known here: wall w1 height (zz.future_rung).");
   });
 });
+
+it("respects an existing-conditions lock for both an entry and the record", () => {
+  const locked = ok(allPeers(() => executeElementCommand(model(), parse({
+    type: "lock_elements", elementIds: ["w1"], state: "existing", reason: "Surveyed wall",
+  }), { actorId: "fixture" })));
+  for (const change of [{ key: "height", basis: measured }, { basis: { maturity: "assumed" } }]) {
+    const result = run(locked, { type: "set_element_basis", elementId: "w1", ...change });
+    expect(result.ok ? "" : result.error.message).toMatch(/locked as existing conditions.*Surveyed wall/);
+  }
+});

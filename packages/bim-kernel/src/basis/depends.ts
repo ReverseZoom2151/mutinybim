@@ -69,7 +69,9 @@ export function basisInputsOf(el: BimElement, key?: string, set: PackSet = activ
   const ownRow = table.row(own.maturity);
   const recordRow = recordBasis ? table.row(recordBasis.maturity) : undefined;
   // If either rung is unknown, neither can safely supersede the other.
-  if (recordBasis && (!ownRow || !recordRow || recordRow.order < ownRow.order)) {
+  // A pack may register a rung at or below assumed. A placeholder is still a dependency.
+  const placeholder = recordBasis?.maturity === BASIS_PLACEHOLDER && own.maturity !== BASIS_PLACEHOLDER;
+  if (recordBasis && (placeholder || !ownRow || !recordRow || recordRow.order < ownRow.order)) {
     const { key: _key, ...whole } = recordInput;
     return [whole, valueInput];
   }

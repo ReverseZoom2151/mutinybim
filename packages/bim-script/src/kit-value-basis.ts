@@ -1,6 +1,7 @@
 import { basisInputsOf, summarizeBasis, type BasisInput, type BasisSummary } from "@permitzip/bim-kernel/basis";
 import { isLiveElement, storedField, type BimElement } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 /**
@@ -32,11 +33,17 @@ export interface ValueBasisResult<T = unknown> extends BasisSummary {
   readonly inputs: readonly BasisInput[];
 }
 
+const WRITE_KEYS = knownOptionKeys<ValueBasisWrite>({ elementId: true, key: true, basis: true });
+const REF_KEYS = knownOptionKeys<ValueRef>({ elementId: true, key: true });
+
 /** Record where one value (with `key`) or a whole record came from; `basis: null` clears it. */
 export function setValueBasis(ctx: ScriptContext, write: ValueBasisWrite): void {
-  if (!write || typeof write.elementId !== "string" || !write.elementId) throw new ScriptRunError('Name the element: building.setValueBasis(ctx, { elementId: "w1", key: "height", basis: { maturity: "measured" } }).');
-  if (write.basis === undefined) throw new ScriptRunError("Give a basis, or null to clear it.");
-  ctx.edit({ type: "set_element_basis", elementId: write.elementId, ...(write.key !== undefined ? { key: write.key } : {}), basis: write.basis });
+  const elementId = write?.elementId;
+  if (typeof elementId !== "string" || !elementId) throw new ScriptRunError('Name the element: building.setValueBasis(ctx, { elementId: "w1", key: "height", basis: { maturity: "measured" } }).');
+  assertKnownOptions(write, WRITE_KEYS, "building.setValueBasis");
+  const { key, basis } = write;
+  if (basis === undefined) throw new ScriptRunError("Give a basis, or null to clear it.");
+  ctx.edit({ type: "set_element_basis", elementId, ...(key !== undefined ? { key } : {}), basis });
 }
 
 // The records a result read, so a later result can tell when one changed under it.
@@ -84,18 +91,27 @@ export function valueBasisResult<T>(ctx: ScriptContext, inputs: readonly (ValueR
         for (const row of input.inputs) add(row);
         return input.value;
       }
-      const el = model.elements[input.elementId];
-      if (!isLiveElement(el)) throw new ScriptRunError(`No element "${input.elementId}" in what this script reads.`);
+      assertKnownOptions(input, REF_KEYS, "building.valueBasisResult");
+      const { elementId, key } = input;
+      const el = Object.hasOwn(model.elements, elementId) ? model.elements[elementId] : undefined;
+      if (!isLiveElement(el)) throw new ScriptRunError(`No element "${elementId}" in what this script reads.`);
       read.set(el.id, el);
-      for (const row of basisInputsOf(el, input.key)) add(row);
-      const value = valueOf(el, input.key);
+      for (const row of basisInputsOf(el, key)) add(row);
+      const value = valueOf(el, key);
       return typeof value === "object" && value !== null ? structuredClone(value) : value;
     });
     const list = [...rows.values()];
     // Resolve add-on rungs while the model's pack set is still in scope.
     return { values, list, read, summary: summarizeBasis(list) };
   });
-  const result = Object.freeze({ value: calculate(values), inputs: Object.freeze(list), ...summary });
+  const value = calculate(values);
+  // A calculation may stage edits. Its result must still describe the inputs it read.
+  onWorking(ctx, "building.valueBasisResult", (model) => {
+    for (const [id, el] of read) {
+      if (model.elements[id] !== el) throw new ScriptRunError(id + " changed during calculation. Work that result out again.");
+    }
+  });
+  const result = Object.freeze({ value, inputs: Object.freeze(list), ...summary });
   prior.set(result, read);
   return result;
 }

@@ -2693,6 +2693,8 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g019-record-evidence")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-112") {
+        expect(sh.title).toBe("VALUE SOURCES");
+        expect(scene.titleBlockFits ?? []).toEqual([]);
         // One small table of where each input of two results came from (building.valueBasisResult), plus the note.
         // The stair's width is measured but the stair is a placeholder, so its row and the summary say so.
         expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
