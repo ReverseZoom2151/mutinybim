@@ -6,6 +6,7 @@ import type { RunPoint } from "../routing/types";
 import type { ModelState } from "../types";
 import { underlayHostLevelId } from "./space-geometry";
 import { model3dToUnderlayPlane, underlayWorldGeometry, type ResolvedUnderlayFrame, type WorldUnderlaySegment } from "./underlay-plane";
+import { resolveUnderlayVectors } from "./underlay-vectors";
 
 interface LineworkRow {
   readonly layer: string;
@@ -56,18 +57,25 @@ function toMm(p: PointKey, gridMm: number): RunPoint {
 
 function readUnderlay(model: Pick<ModelState, "elements">, id: string) {
   const underlay = model.elements[id];
-  if (!isLiveElement(underlay) || underlay.kind !== "drawing_underlay" || !underlay.vectors || underlay.source.format === "image") {
+  if (!isLiveElement(underlay) || underlay.kind !== "drawing_underlay" || underlay.source.format === "image") {
     throw new Error(`Underlay "${id}" has no stored CAD or PDF vectors. Choose a linked vector drawing.`);
   }
+  const resolved = resolveUnderlayVectors(model.elements, underlay);
+  if (resolved.status === "missing") throw new Error(resolved.reason);
+  if (resolved.status === "none") {
+    throw new Error(`Underlay "${id}" has no stored CAD or PDF vectors. Choose a linked vector drawing.`);
+  }
+  const vectors = resolved.vectors;
   const levelId = underlayHostLevelId(underlay);
   const level = levelId ? model.elements[levelId] : undefined;
   if (levelId && (!isLiveElement(level) || level.kind !== "level")) throw new Error(`Underlay "${id}" needs its host level in the comparison. Read the levels or choose another drawing.`);
   // Compare saved linework, not presentation choices. Nothing here changes the underlay.
+  const { vectorsDigest: _digest, ...baseUnderlay } = underlay;
   const geometry = underlayWorldGeometry(model.elements, {
-    ...underlay,
+    ...baseUnderlay,
     hidden: false,
     hiddenLayers: [],
-    vectors: { ...underlay.vectors, layers: underlay.vectors.layers.map((layer) => ({ ...layer, visible: true })) },
+    vectors: { ...vectors, layers: vectors.layers.map((layer) => ({ ...layer, visible: true })) },
   });
   if (!geometry) throw new Error(`Underlay "${id}" has no usable placement. Set and check its scale and host plane first.`);
   const basis: LineworkBasis = {
