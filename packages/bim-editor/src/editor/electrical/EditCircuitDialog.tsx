@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import { CircleAlert, Ruler, Save, Trash2, X } from 'lucide-react'
-import { PERMITZIP_DESIGN_CRITERIA, type NecEdition } from '@permitzip/bim-calc'
-import { electricalNodeSizingReport, sizeFeederFromDemand, describeCircuit, distributionOf, feederTypeText, slotChoiceLabel, slotChoices, type ElectricalLoadEngine, planEditCircuit, linkLoad } from '@permitzip/bim-pack-electrical'
+import { CONDUCTOR_SIZES, PERMITZIP_DESIGN_CRITERIA, sizeLabel, type NecEdition } from '@permitzip/bim-calc'
+import { branchWireForVoltageDrop, readBranchWireSettings, electricalLinkDesign, electricalNodeSizingReport, sizeFeederFromDemand, describeCircuit, distributionOf, feederTypeText, slotChoiceLabel, slotChoices, type ElectricalLoadEngine, planEditCircuit, linkLoad } from '@permitzip/bim-pack-electrical'
 import { organizationOf, type ConductorSet, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
@@ -17,7 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import type { SubmitCommand } from '../views-sheets/types'
 
 /** Conductor sizes as drawings write them, smallest first. */
-export const WIRE_SIZES = ['14', '12', '10', '8', '6', '4', '3', '2', '1', '1/0', '2/0', '3/0', '4/0', '250', '300', '350', '400', '500'] as const
+export const WIRE_SIZES = CONDUCTOR_SIZES
 const DEFAULT_WIRE = 'default'
 
 /**
@@ -31,17 +31,18 @@ export interface FeederSizingContext {
   readonly engine: ElectricalLoadEngine
 }
 
-export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { readonly model: ModelState; readonly linkId: string; readonly submit: SubmitCommand; readonly onClose: () => void; readonly sizing?: FeederSizingContext }) {
+export function EditCircuitDialog({ model, linkId, submit, onClose, sizing, onWireSettings }: { readonly model: ModelState; readonly linkId: string; readonly submit: SubmitCommand; readonly onClose: () => void; readonly sizing?: FeederSizingContext; readonly onWireSettings?: () => void }) {
   const els = model.elements
   const link = els[linkId]
   const circuit = link?.kind === 'service_link' ? describeCircuit(els, link) : null
-  const conductors = link?.kind === 'service_link' ? link.electrical?.conductors : undefined
+  const design = link?.kind === 'service_link' ? electricalLinkDesign(link) : undefined
+  const conductors = design?.conductors
   const [description, setDescription] = useState(circuit?.description ?? '')
   const [breaker, setBreaker] = useState(circuit?.ratingA ? String(circuit.ratingA) : '')
   const [slotsKey, setSlotsKey] = useState(circuit?.positions.join(',') ?? '')
   const [wire, setWire] = useState<string>(conductors?.phaseSize ?? DEFAULT_WIRE)
   const [material, setMaterial] = useState<'cu' | 'al'>(conductors?.material ?? 'cu')
-  const [lengthFt, setLengthFt] = useState(link?.kind === 'service_link' && link.electrical?.lengthFt ? String(link.electrical.lengthFt) : '')
+  const [lengthFt, setLengthFt] = useState(design?.lengthFt ? String(design.lengthFt) : '')
   const [sized, setSized] = useState<string | null>(null)
   const [sizedSet, setSizedSet] = useState<ConductorSet | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -75,10 +76,18 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
     setSubmitError(refusal)
   }
   const breakerA = breaker.trim() === '' ? null : Number(breaker)
+  const emptyBranch = circuit.role === 'branch' && circuit.members.length === 0
+  const projectSize = circuit.role === 'branch' && !emptyBranch && (breakerA === 15 || breakerA === 20 || breakerA === 30)
+    ? readBranchWireSettings(els).copper[breakerA] : null
   const breakerBad = breakerA !== null && (!Number.isFinite(breakerA) || breakerA <= 0)
   const useSized = sizedSet !== null && sizedSet.phaseSize === wire && sizedSet.material === material
   const nextConductors: ConductorSet | null = wire === DEFAULT_WIRE ? null : useSized ? sizedSet : { sets: conductors?.sets ?? 1, phaseSize: wire, ...(conductors?.groundSize ? { groundSize: conductors.groundSize } : {}), ...(conductors?.neutralSize ? { neutralSize: conductors.neutralSize } : {}), material }
   const wireChanged = useSized ? JSON.stringify(sizedSet) !== JSON.stringify(conductors ?? null) : (conductors?.phaseSize ?? DEFAULT_WIRE) !== wire || (wire !== DEFAULT_WIRE && (conductors?.material ?? 'cu') !== material)
+  const breakerChanged = breakerA !== (circuit.ratingA ?? null)
+  const branchEdition = sizing?.edition ?? (sizing?.engine.rules.outsideNec ? null : undefined)
+  const override = (wireChanged || breakerChanged) && wire !== DEFAULT_WIRE && circuit.role === 'branch'
+    ? branchWireForVoltageDrop(model, link, wire, material, breakerA, branchEdition)
+    : null
   const lengthNum = lengthFt.trim() === '' ? null : Number(lengthFt)
   const lengthBad = lengthNum !== null && (!Number.isFinite(lengthNum) || lengthNum <= 0)
   const fedId = circuit.role === 'feeder' ? circuit.feeds?.elementId : undefined
@@ -103,11 +112,11 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   const plan = planEditCircuit(model, linkId, {
     description,
     ...(choices.length > 0 && slotsKey ? { positions: slotsKey.split(',').map(Number) } : {}),
-    ...(!breakerBad && breakerA !== (circuit.ratingA ?? null) ? { ratingA: breakerA } : {}),
-    ...(wireChanged ? { conductors: nextConductors } : {}),
-    ...(circuit.role === 'feeder' && !lengthBad ? { lengthFt: lengthNum } : {}),
+    ...(!breakerBad && breakerChanged ? { ratingA: breakerA } : {}),
+    ...(override?.conductors ? { conductors: override.conductors } : wireChanged && !override ? { conductors: nextConductors } : {}),
+    ...(!emptyBranch && !lengthBad ? { lengthFt: lengthNum } : {}),
   })
-  const why = breakerBad ? 'The breaker is amps, a number above 0.' : lengthBad ? 'The length is feet, a number above 0.' : !plan.ok && plan.reason !== 'Nothing changed.' ? plan.reason : null
+  const why = breakerBad ? 'The breaker is amps, a number above 0.' : lengthBad ? 'The length is feet, a number above 0.' : override?.refused ? override.refused : !plan.ok && plan.reason !== 'Nothing changed.' ? plan.reason : null
 
   const save = (e: React.FormEvent) => {
     e.preventDefault()
@@ -137,7 +146,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   return (
     <>
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="sm:max-w-lg" data-testid="edit-circuit-dialog">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid="edit-circuit-dialog">
           <form onSubmit={save} className="flex flex-col gap-4">
             <DialogHeader>
               <DialogTitle>Circuit {circuit.name}</DialogTitle>
@@ -204,17 +213,41 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value={DEFAULT_WIRE}>Default for the breaker</SelectItem>
+                      <SelectItem value={DEFAULT_WIRE}>{emptyBranch ? 'No wire specified' : 'Default for the breaker'}</SelectItem>
                       {WIRE_SIZES.map((w) => (
                         <SelectItem key={w} value={w}>
-                          #{w}
+                          {sizeLabel(w)}
                         </SelectItem>
                       ))}
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <FieldDescription>Upsize for voltage drop here; it prints as the real size.</FieldDescription>
+                {circuit.role === 'branch' && (
+                  <FieldDescription>
+                    {override?.conductors
+                      ? `Equipment ground ${sizeLabel(override.conductors.groundSize)} for voltage drop (NEC ${override.edition}, 250.122). Assumes a ${sizeLabel(override.minimum)} minimum. Verify installation conditions.`
+                      : projectSize
+                        ? `The project minimum for ${breakerA} A is #${projectSize} copper.`
+                        : emptyBranch
+                          ? 'An empty circuit has no automatic wire size.'
+                          : 'Choose a larger wire for voltage drop, or use the breaker default.'}
+                  </FieldDescription>
+                )}
               </Field>
+              {circuit.role === 'branch' && !emptyBranch && (
+                <Field>
+                  <FieldLabel htmlFor="bm-edit-branch-length">One-way length (ft)</FieldLabel>
+                  <Input id="bm-edit-branch-length" inputMode="decimal" value={lengthFt} onChange={e => setLengthFt(e.target.value)} aria-invalid={lengthBad} />
+                  <FieldDescription>Save the run length to check voltage drop in Branch wire sizes.</FieldDescription>
+                </Field>
+              )}
+              {circuit.role === 'branch' && onWireSettings && (
+                <Field className="col-span-2">
+                  <Button type="button" className="self-start" variant="outline" size="sm" onClick={onWireSettings}>
+                    Branch wire sizes
+                  </Button>
+                </Field>
+              )}
               {circuit.role === 'feeder' && (
                 <Field className="col-span-2">
                   <FieldLabel htmlFor="bm-edit-circuit-length">Length (ft)</FieldLabel>
@@ -264,7 +297,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                 <AlertDescription>{why}</AlertDescription>
               </Alert>
             )}
-            {plan.ok && <p className="text-sm text-muted-foreground">Saves as {plan.summary}</p>}
+            {plan.ok && !why && <p className="text-sm text-muted-foreground">Saves as {plan.summary}</p>}
             {submitError && (
               <FieldDescription className="text-danger-600" role="alert">
                 {submitError}

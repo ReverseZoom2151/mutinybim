@@ -30,7 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.render`](#ctxrender): Queues a sheet or view PNG image (up to 6 per run) to be rasterized by the host and attached directly to bim_run_script's response so a vision-capable agent can inspect rendered sheets and human markups.
 - [`ctx.export`](#ctxexport): Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format).
 - [`ctx.parts.define`](#ctxpartsdefine): Part scripts only (kind: "part"): one part type (one size of the part) saved under its type id.
-- [`ctx.calcs`](#ctxcalcs): The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018).
+- [`ctx.calcs`](#ctxcalcs): The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018), seismic base shear (ASCE 7-22 equivalent lateral force).
 - [`ctx.calc`](#ctxcalc): Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't.
 - [`ctx.editSteps`](#ctxeditsteps): Sends a plan's edit as an add-on read or proposer returned it (one edit, or a batch such as a room template's circuits or a rebalance's moves), step by step.
 - [`ctx.reads`](#ctxreads): The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
@@ -837,13 +837,13 @@ export default defineScript({
 
 ## ctx.calcs
 
-The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018). Each has an id, a title and whether it reads the model.
+The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018), seismic base shear (ASCE 7-22 equivalent lateral force). Each has an id, a title, whether it reads the model, and `references`: how many reference cases check it against a value worked out some other way, by kind (`published` worked example, `hand` calculation, `other_tool`), or `{ count: 0, kinds: {} }` when none yet. Tell the person which it is. A reference case shows agreement on one input, not that the calc is right everywhere. Example `calc-reference-cases`.
 
 ```ts
-calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]
+calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean; references: { count: number; kinds: { published?: number; hand?: number; other_tool?: number } } }[]
 ```
 
-Topics: calculation, calcs, list calculations, engineering calc, code calc
+Topics: calculation, calcs, list calculations, engineering calc, code calc, reference case, checked against, hand check, worked example, verified calc, calc references
 
 <details><summary>Example script</summary>
 
@@ -856,7 +856,7 @@ export default defineScript({
   run(ctx) {
     const duct = ctx.calcs().find((c) => c.id === "mech.duct_friction");
     if (!duct) throw new Error("No duct friction calc here.");
-    ctx.label(duct.title);
+    ctx.label(duct.references.count > 0 ? `${duct.title}: ${duct.references.count} reference cases` : `${duct.title}: no reference case yet`);
     building.level(ctx, { name: "Roof", elevation: units.ft(30) });
   },
 });
@@ -959,7 +959,7 @@ export default defineScript({
 
 ## ctx.read
 
-Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and hasn't been compared with the code book. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence.
+Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and hasn't been compared with the code book. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT and supported FMC fill with recorded NEC and assigned individual conductors. It identifies missing evidence.
 
 ```ts
 read<T = unknown>(id: string, input?: unknown): T

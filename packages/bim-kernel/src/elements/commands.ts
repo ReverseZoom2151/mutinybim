@@ -1,3 +1,4 @@
+import { organizationOf, phasesCoexist } from "../organization/model";
 import { openEndValueRefusal } from "../connections/open-end-values";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
@@ -23,7 +24,7 @@ import { SQUARE_DEPTH_OLDER_PEER } from "./beam-depth-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
-import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
+import { ELEMENT_FEATURE_ID_PATTERN, ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
 import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
@@ -37,18 +38,23 @@ import "../placement/anchor-follow";
 import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
+import { recessesOnPlacement } from "../joins/keep-recesses";
+import { wallWithCut } from "../hosting/wall-cut-command";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
-import { GLOBAL_PARTITION } from "../partition";
+import { disciplineSchema, GLOBAL_PARTITION } from "../partition";
+import { disciplineLabel, disciplineWriteProblem } from "../disciplines/registry";
+import { partLabelOf } from "../routing/validate";
+import { categoryDisciplineOf, partDisciplineProblem } from "./part-discipline";
 import { voidAboveWallTop } from "../hosting/voids";
 import { DRIVE_USE_ID } from "../part-model/drive";
 import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
 import { usablesOf } from "../use/usable";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { GRIDS_ARC_FEATURE } from "./create-feature";
@@ -151,6 +157,13 @@ export const elementCommandSchemas = strictCommands([
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (arch.wall, zz.partition)").nullable(),
   }),
   z.object({
+    /** Which trade placed parts belong to: what a view of that trade draws in full, and what other trades' views leave grey. */
+    type: z.literal("set_part_discipline"),
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** null: back to the discipline the part's category gives it. */
+    discipline: disciplineSchema.nullable(),
+  }),
+  z.object({
     type: z.literal("set_element_type"),
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     /** A type element in this model; null clears it. */
@@ -183,7 +196,7 @@ export const elementCommandSchemas = strictCommands([
     type: z.literal("set_slab_edge_thickening"),
     slabId: idSchema,
     /** Names the thickening within the slab: setting an id it already has changes that one; a new id adds one. */
-    thickeningId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a thickening id of letters, digits, _ . - (at most 40)"),
+    thickeningId: z.string().regex(ELEMENT_FEATURE_ID_PATTERN, "a thickening id of letters, digits, _ . - (at most 40)"),
     /** Null removes it. Neither the slab's outline nor its thickness changes. */
     thickening: z
       .object({
@@ -198,6 +211,31 @@ export const elementCommandSchemas = strictCommands([
         profile: z.enum(["rectangular", "tapered"]).optional(),
         /** Tapered only: its width at the bottom, mm. */
         bottomWidthMm: z.number().finite().optional(),
+      })
+      .strict()
+      .nullable(),
+  }),
+  z.object({
+    type: z.literal("set_wall_cut"),
+    wallId: idSchema,
+    /** Names the cut within the wall: setting an id it already has replaces that one; a new id adds one. */
+    cutId: z.string().regex(ELEMENT_FEATURE_ID_PATTERN, "a cut id of letters, digits, _ . - (at most 40)"),
+    /** Null removes it. The wall's line, thickness and height don't change. */
+    cut: z
+      .object({
+        /** A box cut part way into one face. */
+        kind: z.literal("recess"),
+        /** Looking from the wall's start to its end. */
+        face: z.enum(["left", "right"]),
+        /** Where it starts along the wall, mm from the wall's start. Leave it out to run to the wall's start, wherever that goes. */
+        fromMm: z.number().finite().optional(),
+        /** Where it stops along the wall, mm from the wall's start. Leave it out to run to the wall's end, wherever that goes. */
+        toMm: z.number().finite().optional(),
+        /** Above the wall's foot, as a door's sill is, mm. */
+        bottomMm: z.number().finite(),
+        topMm: z.number().finite(),
+        /** In from that face, mm. At least 5, and at least 5 of wall must be left behind it. */
+        depthMm: z.number().finite(),
       })
       .strict()
       .nullable(),
@@ -714,9 +752,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
       if (other.typeId) resize.find(other.typeId);
     }
     const o = openingHoleSpan(other, working);
-    const horizOverlap = hole.a < o.b && o.a < hole.b;
-    const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
-    if (horizOverlap && vertOverlap) {
+    if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), opening, other)) {
       if (resize && !own && !hasOpeningCut(other, working)) {
         // A pre-existing overlap between ordinary openings remains a model check.
         const was = model.elements[opening.id];
@@ -724,7 +760,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
         if (was?.kind === "opening" && otherWas?.kind === "opening") {
           const a = openingHoleSpan(was, model.elements);
           const b = openingHoleSpan(otherWas, model.elements);
-          if (a.a < b.b && b.a < a.b && a.lo < b.hi && b.lo < a.hi) continue;
+          if (openingHolesOverlap(a, b) && phasesCoexist(organizationOf(model), was, otherWas)) continue;
         }
         refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
       }
@@ -1124,6 +1160,15 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       const edit = { elementId: slab.id, field: `edgeThickenings.${command.thickeningId}`, value: canonicalJson(next) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
     }
+    if (command.type === "set_wall_cut") {
+      const wall = requireKind(reader.get(asElementId(command.wallId)), "wall");
+      writable(wall);
+      if (!peerReads(WALLS_CUTS_FEATURE)) refuse("invalid_value", "Recesses in walls can't be saved yet: the model server, or a page open on this model, is an older version. Try again once it is updated", [wall.id]);
+      const { next, cut, summary } = wallWithCut(model, current(wall), command.cutId, command.cut);
+      write(wall, next);
+      // No intent: dragging the wall's start measures its recesses again, and that must not read as undoing this.
+      return finish(reader, working, touched, [{ elementId: wall.id, field: `cuts.${command.cutId}`, value: canonicalJson(cut) }], () => [], { summary: [summary] });
+    }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");
       for (const { elementId, stamp } of command.stamps) {
@@ -1152,6 +1197,31 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           write(el, command.classId === null ? without(plain, "classId") : { ...plain, classId: command.classId });
         }
         summary = command.classId === null ? `Cleared the class of ${plural(targets.length, "element")}` : `Set ${plural(targets.length, "element")} to class ${command.classId}`;
+        break;
+      }
+      case "set_part_discipline": {
+        const targets = ids.map((id) => {
+          const el = classTarget(reader, id);
+          return el.kind === "part" ? el : refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}, not a placed part. A run takes the discipline of its system`, [el.id]);
+        });
+        const moved: string[] = [];
+        for (const el of targets) {
+          reader.find(el.typeId);
+          const next = command.discipline ?? categoryDisciplineOf(model.elements, el);
+          const unknown = disciplineWriteProblem(next);
+          if (unknown) refuse("invalid_value", unknown, [el.id]);
+          const why = partDisciplineProblem(model.elements, el, next);
+          if (why) refuse("invalid_value", why, [el.id]);
+          const base = current(el);
+          if (!base.partition) refuse("invalid_value", `${partLabelOf(model.elements, base)} has no level, so it has no discipline to change`, [el.id]);
+          if (base.partition.discipline === next) continue;
+          write(el, { ...base, partition: { ...base.partition, discipline: next } });
+          valueWrites.push({ elementId: el.id, field: "partition.discipline", value: next });
+          moved.push(partLabelOf(model.elements, base));
+        }
+        const to = command.discipline === null ? "its category's own discipline" : disciplineLabel(command.discipline);
+        if (moved.length === 0) refuse("invalid_value", targets.length === 1 && targets[0] ? `${partLabelOf(model.elements, targets[0])} already belongs to ${to}` : `Those parts already belong to ${to}`, targets.map((t) => t.id));
+        summary = `Moved ${moved.length === 1 ? moved[0] : plural(moved.length, "part")} to ${to}`;
         break;
       }
       case "set_element_type": {
@@ -1482,7 +1552,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const tied = withTopOrHeight(reader, placed(base, p), command.heightMm, base);
         // Unbound now: the body profile its surfaces gave goes with them.
         const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) ? withoutProfile(tied) : tied;
-        write(el, next);
+        write(el, next.kind === "wall" && base.kind === "wall" ? recessesOnPlacement(base, next) : next);
         summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${next.kind === "component" && next.height !== undefined ? fineLengthText(next.height, unitSystemOf(model)) : lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
         break;
       }

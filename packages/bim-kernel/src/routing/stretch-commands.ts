@@ -1,3 +1,5 @@
+import { dragAtGrade, gradeAwareDrag } from "./trim-end";
+export { ROUTING_DRAG_GRADE_FEATURE } from "./trim-end";
 import { withoutOpenEndMark } from "../connections/open-end-keys";
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "../display-units";
@@ -10,7 +12,7 @@ import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
-import { fittingBody, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
+import { fittingBody, hostedBranchFitTarget, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
 import { isBranchTakeoff } from "./topology";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
 import { shortestStraightMm } from "./pipe/geometry";
@@ -94,8 +96,11 @@ export const stretchCommandSchemas = [
      * Everything joined beyond that end moves with it, so a level piece held at both ends (a header
      * between a stack and a riser) is refused. To put a grade on a level piece in place, use `set_slope`
      * (`routes.slope`): one end holds and plumb runs beyond the other stretch.
+     * With `delta.z` 0, a free or capped end of a sloped pipe keeps the pipe's grade: it rises or drops as it moves.
      */
     grip: z.enum(["start", "end"]).optional(),
+    /** Use the specified displacement in all three axes, including a zero rise, when matching a known target. */
+    exactDelta: z.boolean().optional(),
     /** A leg pulled back past its elbow turns the other way: its 90° elbows flip, instead of refusing. */
     reroute: z.boolean().optional(),
   }),
@@ -297,9 +302,10 @@ const TAP_FITTING_TYPE = "tap" as const;
 const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);
 
 /** The branch rule: delegated to the shared kernel face-fit contract. */
-function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string, offsetMm?: number): string | null {
+function branchTooBig(ctx: Ctx, system: MepSystem, branch: RunSize, host: RunSegment, on: RunFitting["host"]): string | null {
   const rules = systemRules(system.systemKind);
-  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its", offsetMm);
+  const { trunk, face } = hostedBranchFitTarget(ctx.working, host, on);
+  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its", on?.t);
 }
 
 /** Point where a segment end sits, and the direction out of the segment there. */
@@ -506,7 +512,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       if (TAKEOFFS.has(other.fittingType) && other.host) {
         const host = current(ctx, other.host.segmentId);
         if (host.kind === "run_segment") {
-          const issue = branchTooBig(systemOf(ctx, seg), size, host.size, other.host.face, other.host.t);
+          const issue = branchTooBig(ctx, systemOf(ctx, seg), size, host, other.host);
           if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue}; make the branch smaller or the trunk bigger`, [seg.id, host.id]);
         }
         put(ctx, follow({ ...other, ports: other.ports.map((p) => (p.id === link.port ? { ...p, size } : p)) }, host.kind === "run_segment" ? host.size : undefined));
@@ -584,9 +590,12 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       for (const bid of seg.branches) {
         const b = current(ctx, bid);
         if (b.kind !== "run_fitting") continue;
-        const branchSize = b.ports[0]?.size;
-        if (!branchSize) continue;
-        const issue = branchTooBig(systemOf(ctx, seg), branchSize, size, b.host?.face, b.host?.t);
+        const branch = b.ports[0];
+        if (!branch) continue;
+        // A selected branch checks and refits its own port against the resized
+        // host above. Its old port size can still be here in host-first order.
+        if (TAKEOFFS.has(b.fittingType) && b.host && inStretch(branch.link?.elementId)) continue;
+        const issue = branchTooBig(ctx, systemOf(ctx, seg), branch.size, seg, b.host);
         if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue} (the ${runLabel(ctx.working, b)})`, [seg.id, b.id]);
         const refit = follow(b, size);
         if (refit !== b) put(ctx, refit);
@@ -709,8 +718,14 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
 
 type DragCommand = Extract<StretchCommand, { type: "drag_run" }>;
 
+function checkDragOptions(cmd: DragCommand): void {
+  if (cmd.exactDelta !== undefined && !gradeAwareDrag()) {
+    refuse("unsupported_geometry", "This model server does not recognize exactDelta. Update it before using that drag option.");
+  }
+}
+
 /** Propagate a drag without judging the result: the working copy and what moved. */
-function propagateDrag(model: ModelState, cmd: DragCommand): { ctx: Ctx; el: RunSegment | RunFitting; d: RunPoint } {
+function propagateDrag(model: ModelState, cmd: DragCommand, atGrade: boolean): { ctx: Ctx; el: RunSegment | RunFitting; d: RunPoint } {
   const ctx = newCtx(model, "drag");
   const el = current(ctx, asElementId(cmd.elementId));
   if (el.kind !== "run_segment" && el.kind !== "run_fitting") refuse("wrong_kind", `${cmd.elementId} isn't a duct or pipe run; move parts with Move`, [el.id]);
@@ -718,7 +733,7 @@ function propagateDrag(model: ModelState, cmd: DragCommand): { ctx: Ctx; el: Run
   const d = round3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z));
   if (len3(d) < model.settings.connectorToleranceMm) refuse("invalid_value", "Drag it further to move it");
   const prop = new RunPropagator(ctx.reader, ctx.working, ctx.touched, new Set([el.id]));
-  prop.drag(el.id, d, cmd.grip);
+  prop.drag(el.id, d, cmd.grip, atGrade);
   return { ctx, el, d };
 }
 
@@ -1020,10 +1035,10 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
   });
 }
 
-function dragRun(model: ModelState, cmd: DragCommand): ExecuteResult {
+function dragRun(model: ModelState, cmd: DragCommand, atGrade: boolean): ExecuteResult {
   let propagated: { ctx: Ctx; el: RunSegment | RunFitting; d: RunPoint };
   try {
-    propagated = propagateDrag(model, cmd);
+    propagated = propagateDrag(model, cmd, atGrade);
   } catch (err) {
     if (cmd.reroute && err instanceof KernelError && (err.code === "anchored_would_move" || err.code === "unsupported_geometry")) {
       const jogged = tryAutoJogDrag(model, cmd);
@@ -1082,11 +1097,21 @@ export interface DragLimit {
  * refusal is found by bisection. Never returns an invalid position.
  */
 export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
+  // Return a replayable command. A nonzero height can round to zero on
+  // the point grid (including during bisection). Replacing that input with
+  // zero would ask for an inferred fall on a pitched pipe instead.
+  const at = (t: number) => {
+    const requested = scale3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z), t);
+    const rounded = round3(requested);
+    return cmd.grip && !cmd.exactDelta && requested.z !== 0 && rounded.z === 0 ? { ...rounded, z: requested.z } : rounded;
+  };
   const full = guard(() => executeStretchCommand(model, cmd));
-  if (full.ok) return { accepted: round3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z)), fraction: 1, binding: null, flipsAt: null };
+  if (full.ok) return { accepted: at(1), fraction: 1, binding: null, flipsAt: null };
   let ctx: Ctx;
   try {
-    ctx = propagateDrag(model, { ...cmd, reroute: false }).ctx;
+    checkDragOptions(cmd);
+    const adjusted = dragAtGrade(model, cmd);
+    ctx = propagateDrag(model, { ...adjusted, reroute: false }, adjusted !== cmd).ctx;
   } catch (err) {
     if (err instanceof KernelError) return { accepted: null, fraction: 0, binding: { code: err.code, message: err.message, elementIds: err.elementIds }, flipsAt: null };
     throw err;
@@ -1116,7 +1141,6 @@ export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
         : `the ${name} can't be shorter than ${lengthText(need, unitSystemOf(model), { round: "up" })}`;
     binding = { code: "min_straight_length", message, elementIds: [seg.id] };
   }
-  const at = (t: number) => round3(scale3(p3(cmd.delta.x, cmd.delta.y, cmd.delta.z), t));
   const fits = (t: number) => t > 0 && len3(at(t)) >= model.settings.connectorToleranceMm && guard(() => executeStretchCommand(model, { ...cmd, delta: at(t), reroute: false })).ok;
   // Back off a hair from the solved stop so rounding never lands on the wrong side of it.
   let lo = 0;
@@ -1134,13 +1158,24 @@ export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
   return { accepted: lo > 0 ? at(lo) : null, fraction: lo, binding, flipsAt };
 }
 
-export function executeStretchCommand(model: ModelState, command: StretchCommand): ExecuteResult {
+export function executeStretchCommand(
+  model: ModelState,
+  command: StretchCommand,
+  trySplit?: (command: DragCommand) => ExecuteResult | null,
+): ExecuteResult {
   switch (command.type) {
     case "split_run":
       return splitRun(model, command);
     case "resize_stretch":
       return resizeStretch(model, command);
-    case "drag_run":
-      return dragRun(model, command);
+    case "drag_run": {
+      checkDragOptions(command);
+      // The slope rule is read before the split. Both paths depend on
+      // its original inputs, even when the inner drags use exact deltas.
+      const reader = new TrackedReader(model);
+      const adjusted = dragAtGrade(model, command, reader);
+      const result = trySplit?.(adjusted) ?? dragRun(model, adjusted, adjusted !== command);
+      return result.ok ? { ...result, readSet: { ...result.readSet, ...reader.readSet() } } : result;
+    }
   }
 }

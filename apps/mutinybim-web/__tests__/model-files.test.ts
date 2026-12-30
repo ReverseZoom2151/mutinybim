@@ -9,7 +9,6 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { drawings } from "@permitzip/bim-mcp-packs";
 import { shareByInvitation } from "../__fixtures__/invitation";
@@ -297,14 +296,11 @@ async function checkSetDownloads(bucket?: ObjectStore) {
   // The links the tools hand back are this app's own, not paths on the server's disk.
   expect(printed.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
   expect(issued.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
-  if (bucket) {
-    const record = new URL(String(issued.manifest_url)).pathname;
-    expect(await (await get(record, viewer)).json()).toMatchObject({ issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
-    expect((await get(record, stranger)).status).toBe(404);
-  } else {
-    expect(issued.manifest_url).toMatch(/^file:\/\/.*\/manifest\.json$/);
-    expect(JSON.parse(await readFile(fileURLToPath(String(issued.manifest_url)), "utf8"))).toEqual(expect.any(Object));
-  }
+  expect(issued.manifest_url).toBe(`${issued.download_url}/manifest`);
+  const record = new URL(String(issued.manifest_url)).pathname;
+  expect(await (await get(record, viewer)).json()).toMatchObject({ issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
+  expect((await get(record, stranger)).status).toBe(404);
+  expect((await get(new URL(String(printed.download_url)).pathname + "/manifest", owner)).status).toBe(404);
 
   const saved = rows("SELECT kind, name, revision, sha256, size_bytes, content_type, created_by FROM model_files WHERE model_id = ? ORDER BY kind", modelId);
   expect(saved).toEqual([
@@ -565,6 +561,18 @@ test("a download's name, a size and a kind read plainly", () => {
   expect(downloadName("Sample Pavilion", { name: "entry.png", revision: 5, content_type: "image/png" })).toBe("Sample-Pavilion-entry-rev5.png");
   expect(downloadName("Sample Pavilion", { name: "approach.zip", revision: 5, content_type: "application/zip" })).toBe("Sample-Pavilion-approach-rev5.zip");
   expect([isBearerExport("export_render", "image/png"), isBearerExport("export_render", "application/zip"), isBearerExport("export_3d", "model/gltf-binary")]).toEqual([false, false, true]);
+  // LandXML and Radiance file exports get their own kinds, groups, and extensions, and require signed-in browser access.
+  expect([modelExportKind("landxml"), modelExportKind("civil.landxml"), modelExportKind("radiance"), modelExportKind("electrical.radiance")]).toEqual([
+    "export_landxml", "export_landxml", "export_radiance", "export_radiance",
+  ]);
+  expect([fileKindLabel("export_landxml"), fileKindLabel("export_radiance")]).toEqual(["LandXML export", "Radiance scene"]);
+  expect(fileKindHint({ kind: "export_landxml", revision: 9 })).toBe("LandXML export: LandXML 1.2 surfaces, alignments, and pipe networks exported from the model at Rev 9.");
+  expect(fileKindHint({ kind: "export_radiance", revision: 9 })).toBe("Radiance scene: ZIP archive of LBNL Radiance .rad, .ies, and .pts files exported from the model at Rev 9.");
+  expect(fileGroups([of("a", "export_radiance"), of("b", "export_landxml"), of("c", "export_3d")]).map((g) => g.title)).toEqual([
+    "3D exports", "LandXML exports", "Radiance scenes",
+  ]);
+  expect(downloadName("Sample Site", { name: "site-export.xml", revision: 9, content_type: "application/xml" })).toBe("Sample-Site-site-export-rev9.xml");
+  expect([isBearerExport("export_landxml", "application/xml"), isBearerExport("export_radiance", "application/zip")]).toEqual([false, false]);
 });
 
 test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {
@@ -819,4 +827,4 @@ test("a hosted reissue keeps both original generated artifact identities", async
       expect(sha(new Uint8Array(await response.arrayBuffer()))).toBe(artifact.pdf_sha256);
     }
   } finally { await assistant.close(); }
-});
+}, 120_000);

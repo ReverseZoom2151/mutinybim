@@ -1,9 +1,12 @@
+import { organizationOf, phasesCoexist } from "./organization/model";
 import { z } from "zod";
 import { withInstallRecord } from "./construction/install-status";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { packParameterByKey } from "./fields/pack-parameters";
+import { MATERIAL_ID_KEY, validateKernelMaterialValue } from "./materials/contract";
 import { canonicalJson } from "./canonical";
+import { IFC_IMPORT_KIND, importIdPrefix } from "./import/import-record";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { fileRecordsStillNamed } from "./part-model/brought-files";
 import { MESH_FILE_KIND, meshFileIdsOf, type StoredFileInfo } from "./part-model/mesh-file";
@@ -14,8 +17,9 @@ import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { checkHostedMotion, movedOpeningOffset } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { hasOpeningCut, openingHoleSpan } from "./hosting/rows";
+import { hasOpeningCut, openingHolesOverlap, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
+import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "./placement/planned-index";
@@ -24,6 +28,7 @@ import {
   connectorDispositionSchema,
   disciplineOfCategory,
   instanceValueIssues,
+  PARTS_PACK_VALUES_FEATURE,
   paramValueSchema,
   partTypeDefinitionSchema,
   partTypeIssues,
@@ -125,7 +130,9 @@ export const partCommandSchemas = [
     offsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
     rotationDeg: z.number().finite().min(-3600).max(3600).optional(),
     mark: z.string().max(MARK_MAX_LENGTH).optional(),
-    values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
+    // The primary material is shared by all physical elements. Other dotted
+    // keys still need the class and pack checks in set_element_values.
+    values: z.record(z.union([z.string().regex(PARAM_NAME), z.literal(MATERIAL_ID_KEY)]), paramValueSchema).optional(),
     /** The slab or roof it stands on (spatial.ts); its height is still offsetMm. */
     host: partHostSchema.optional(),
     /** Curb or rail height between the host and its base, mm. */
@@ -143,7 +150,7 @@ export const partCommandSchemas = [
     type: z.literal("move_elements"),
     ids: z.array(idSchema).min(1).max(500),
     delta: vec2Schema,
-    /** Vertical move relative to their level: parts change height; selected runs and fittings move up or down with them (no plan move with it), and plumb runs they meet stretch. */
+    /** Vertical move relative to their level: parts change height, and a slab does with the parts standing on it; selected runs and fittings move up or down with them (no plan move with it), and plumb runs they meet stretch. */
     dzMm: z.number().finite().min(-100_000).max(100_000).optional(),
     /** Leave walls (any joined line) joined to what moves where they are (Revit's Disjoin); absent: their joined ends follow. */
     disjoin: z.boolean().optional(),
@@ -184,6 +191,13 @@ export const partCommandSchemas = [
      * on purpose.
      */
     openEnds: z.enum(["refuse", "cap", "leave"]).optional(),
+    /**
+     * The tee, wye or tap a deleted branch left from, on a run that stays.
+     * Absent or "remove": it goes with its branch and the run is plain there.
+     * keep: it stays on the run with that port open (or capped, by
+     * `openEnds`), to route a new branch from. One named in `ids` always goes.
+     */
+    takeoffs: z.enum(["remove", "keep"]).optional(),
     /** Refuse collateral tag removal when replacing a target without a unique successor. */
     preserveTags: z.boolean().optional(),
   }),
@@ -513,6 +527,13 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   const type = partTypeFor(reader, working, (id) => touched.push(id), command, "place");
   const level = requireKind(reader.get(asElementId(command.levelId)), "level");
   const values = command.values ?? {};
+  if (Object.hasOwn(values, MATERIAL_ID_KEY)) {
+    const why = validateKernelMaterialValue(MATERIAL_ID_KEY, values[MATERIAL_ID_KEY]);
+    if (why) refuse("invalid_value", why, [partId]);
+    if (!peerReads(PARTS_PACK_VALUES_FEATURE)) {
+      refuse("invalid_value", "This older model server can't store a material on a placed part. Update the server and try again.", [partId]);
+    }
+  }
   const bad = instanceValueIssues(type.definition, values)[0];
   if (bad) refuse("invalid_value", `${type.definition.typeName}: ${bad.message}`, [partId]);
   let position = roundVec(command.position);
@@ -573,7 +594,7 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
  * toward a wall's end, or one into its neighbour, could stack them. Pairs where neither hole reaches past its opening
  * are left as before.
  */
-function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
+function refuseOverlappingHoles(model: ModelState, working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
   const name = (o: Opening) => `${o.openingType.replace(/_/g, " ")}${o.mark ? ` ${o.mark}` : ""}`;
   for (const id of moved) {
     const el = working[id];
@@ -583,7 +604,7 @@ function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, m
       const other = working[otherId];
       if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
       const o = openingHoleSpan(other, working);
-      if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
+      if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), el, other)) {
         refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
       }
     }
@@ -600,8 +621,12 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   const p = new TranslateWorkingCopy(reader, authored);
   // Include mounts before run propagation and lock checks. A selected guest moves only once.
   const moving = new Set(selected);
-  if (dz === 0 && (d.x !== 0 || d.y !== 0)) {
-    const followers = partsFollowingBeams(model.elements, selected);
+  // A slab takes the parts standing on it along, across or up and down.
+  const slabIds = new Set<string>(selected.filter((id) => model.elements[id]?.kind === "slab"));
+  const standing = partsStandingOnSlabs(model.elements, slabIds);
+  const withBeams = dz === 0 && (d.x !== 0 || d.y !== 0) ? partsFollowingBeams(model.elements, selected) : [];
+  if (withBeams.length > 0 || standing.length > 0) {
+    const followers = [...withBeams, ...standing];
     for (const guest of followers) moving.add(guest.id);
     // A segment joining two moving parts must translate whole, even along its axis.
     for (const guest of followers) {
@@ -633,7 +658,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   for (const id of ids) {
     const el = p.current(id);
     if (el.kind !== "wall") continue;
-    if (dz !== 0) refuse("unsupported_geometry", `${label(el)} has no height of its own to change; only parts move up and down`, [id]);
+    if (dz !== 0) refuse("unsupported_geometry", `${label(el)} has no height of its own to change; only parts move up and down, and slabs with what stands on them`, [id]);
     const next = translatedFlatLine(el, d, el.thickness);
     p.set(next);
     movingWallIds.add(id);
@@ -649,7 +674,7 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   for (const id of order) {
     const el = p.current(id);
     if (el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "wall") continue;
-    if (dz !== 0 && el.kind !== "part") refuse("unsupported_geometry", `${label(el)} has no height of its own to change; only parts move up and down`, [id]);
+    if (dz !== 0 && el.kind !== "part" && el.kind !== "slab") refuse("unsupported_geometry", `${label(el)} has no height of its own to change; only parts move up and down, and slabs with what stands on them`, [id]);
     switch (el.kind) {
       case "part": {
         refusePlanned(el, "moved");
@@ -730,6 +755,15 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         if (el.kind === "column") authored.push({ elementId: id, field: "position", value: position });
         break;
       }
+      case "slab": {
+        const next = translatedSlab(model.elements, el, d, dz);
+        p.set(next);
+        // Translation moves every vertex equally. Record a single plan anchor
+        // independently of height so an unrelated rise can still rebase.
+        if ((d.x !== 0 || d.y !== 0) && next.outline[0]) authored.push({ elementId: id, field: "position", value: next.outline[0] });
+        if (dz !== 0 && next.placement?.kind === "area") authored.push({ elementId: id, field: "offsetMm", value: next.placement.offsetMm });
+        break;
+      }
       case "beam": {
         if (el.placement && !elementCoreWritable()) refuse("invalid_value", `Moving ${label(el)} requires a server that supports element placements`, [id]);
         // Both ends move by the same amount, so length and direction stay as they were.
@@ -747,8 +781,9 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
   }
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)), movedOpenings);
-  refuseOverlappingHoles(p.working, [...movedOpenings.keys()]);
+  refuseOverlappingHoles(model, p.working, [...movedOpenings.keys()]);
   checkHostedMotion(reader, p.working, p.touched);
+  if (slabIds.size > 0) refuseStrandedBodies(model, p.working, slabIds);
   // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.
   if (dz !== 0 && runIds.length > 0) refuseShrunkPieces(model, p.working, p.touched, new Set<string>(ids));
   return finish(reader, p.working, p.touched, authored, fieldIntents(authored));
@@ -923,7 +958,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
       return;
     }
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
-    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, castInId, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     // A copied assembly keeps its local mount. A guest copied alone stays on the original carrier.
     const host = src.host;
@@ -931,6 +966,8 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     working[newId] = {
       ...unconnected,
       ...(mount ? { host: mount } : {}),
+      // A copied cage belongs to the copied pier. Copied alone, it is in no pier yet.
+      ...(castInId && idMap.has(castInId) ? { castInId: idMap.get(castInId) } : {}),
       values,
       id: newId,
       version: 0,
@@ -1095,6 +1132,20 @@ function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>
   refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "part type")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "takes its" : "take their"} shape from ${files.length === 1 ? "this mesh file" : "these mesh files"}. Delete ${naming.length === 1 ? "that type" : "those types"} first; once none names it, a mesh file may go.`, [...naming.map((el) => el.id), ...files]);
 }
 
+/**
+ * The record of an IFC import (`ifc_import`) goes only once nothing that import made stays: it is what knows which
+ * file, and which place, those came from.
+ */
+function refuseNamedImports(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const records = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_IMPORT_KIND);
+  if (records.length === 0) return;
+  // One whose id doesn't say which import it is of holds nothing back.
+  const going = new Set<string | null>(records.flatMap((id) => importIdPrefix(id) ?? []));
+  const left = elementValues(model.elements).filter((el) => !removed.has(el.id) && !("deleted" in el && el.deleted) && String(el.kind) !== IFC_IMPORT_KIND && going.has(importIdPrefix(el.id)));
+  if (left.length === 0) return;
+  refuse("has_dependents", `Nothing deleted: ${plural(left.length, "record")} of this IFC import ${left.length === 1 ? "is" : "are"} still in the model, and this one says which file ${left.length === 1 ? "it" : "they"} came from. Delete ${left.length === 1 ? "that" : "those"} first; then it may go.`, [...left.slice(0, 50).map((el) => el.id), ...records]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -1111,6 +1162,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   refuseLostMarkerLevel(model, plan.removed);
   refuseNamedKeptSets(model, plan.removed);
   refuseNamedMeshFiles(model, plan.removed);
+  refuseNamedImports(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [
@@ -1157,7 +1209,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     const zoneIds = command.policy === "refuse" ? [...zoneRefs, ...plannedRefs, ...recordRefs].map((el) => el.id) : [];
     refuse("has_dependents", `Nothing deleted: this would leave ${what.join(" and ")} pointing at nothing. ${options}.`, [...plan.blocking, ...zoneIds, ...ids]);
   }
-  const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts);
+  const prunedFittings = expandOrphanedFittings(reader, plan.removed, runPlan.cuts, command.takeoffs === "keep");
   if (prunedFittings.length > 0) {
     const docs = documentIndex(model);
     for (const id of prunedFittings) {
@@ -1215,19 +1267,22 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   }
   // A view that stays no longer hides a deleted element, so a new element given the same id is drawn there.
   const viewsUnhidden: ElementId[] = [];
+  // The same for a view that greys it by id (`halftoneElementIds`).
+  const removedFrom = (ids: readonly string[] | undefined) => ids?.some((id) => plan.removed.has(id as ElementId)) === true;
   for (const view of elementsOfKind(model.elements, "view")) {
-    const hidden = view.props?.hiddenElementIds;
-    if (plan.removed.has(view.id) || !hidden?.some((id) => plan.removed.has(id as ElementId))) continue;
+    if (plan.removed.has(view.id) || (!removedFrom(view.props?.hiddenElementIds) && !removedFrom(view.props?.halftoneElementIds) && !removedFrom(view.props?.hatchedElementIds))) continue;
     const current = working[view.id];
     if (current?.kind !== "view") continue;
     reader.get(view.id);
-    const { hiddenElementIds: _old, ...props } = current.props ?? {};
-    const kept = hidden.filter((id) => !plan.removed.has(id as ElementId));
-    working[view.id] = { ...current, props: kept.length === 0 ? props : { ...props, hiddenElementIds: kept } };
+    const { hiddenElementIds: hidden, halftoneElementIds: greyed, hatchedElementIds: hatched, ...props } = current.props ?? {};
+    const keptHidden = (hidden ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    const keptGreyed = (greyed ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    const keptHatched = (hatched ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    working[view.id] = { ...current, props: { ...props, ...(keptHidden.length > 0 ? { hiddenElementIds: keptHidden } : {}), ...(keptGreyed.length > 0 ? { halftoneElementIds: keptGreyed } : {}), ...(keptHatched.length > 0 ? { hatchedElementIds: keptHatched } : {}) } };
     viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.
-  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap");
+  const runs = applyRunDelete(working, runPlan, command.openEnds === undefined ? command.policy === "cascade" : command.openEnds === "cap", command.takeoffs === "keep");
   // Read the ends the delete opens on the result, the way checks.openEnds reads them.
   if (command.openEnds === "refuse") refuseOpenEnds(model, working, runPlan.cuts);
   const served = applyServiceDelete(reader, working, plan.removed, servicePlan);

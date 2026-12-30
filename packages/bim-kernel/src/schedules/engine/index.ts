@@ -13,6 +13,7 @@ import type { TypeEditDraft, ScheduleCellEdit, CellEditPlan } from "./edit";
 import type { RowSet, ScheduleProblem } from "./types";
 
 export type * from "./types";
+export { scheduleRowsOf } from "../rows";
 export { cellAt as scheduleCellAt } from "./column-values";
 export { gridColumnDisplay } from "./cell-text";
 export { SCHEDULE_VARIES_TEXT } from "./types";
@@ -72,15 +73,21 @@ export function beginScheduleEdits(session: ScheduleSession): (cell: ScheduleCel
 }
 
 export {
+  checkScheduleCsv,
   parseScheduleCsv,
   stageScheduleCsvFill,
   ScheduleCsvError,
+  SCHEDULE_CSV_CHECK_STATUSES,
   SCHEDULE_CSV_LINE_STATUSES,
   SCHEDULE_CSV_MAX_BYTES,
   SCHEDULE_CSV_MAX_COLUMNS,
   SCHEDULE_CSV_MAX_LINES,
   SCHEDULE_CSV_MAX_VALUE_CHARS,
   type ScheduleCsvCell,
+  type ScheduleCsvCheck,
+  type ScheduleCsvCheckLine,
+  type ScheduleCsvCheckSpec,
+  type ScheduleCsvCheckStatus,
   type ScheduleCsvColumnMap,
   type ScheduleCsvFill,
   type ScheduleCsvFillSpec,
@@ -89,6 +96,21 @@ export {
   type ScheduleCsvReceipt,
   type ScheduleCsvRow,
 } from "./csv-fill";
+export {
+  csvField,
+  csvNumber,
+  csvRunsAsFormula,
+  scheduleCsvDefinitionOf,
+  scheduleCsvFillMap,
+  scheduleCsvViewOf,
+  ScheduleCsvExportError,
+  SCHEDULE_CSV_EXPORT_MAX_ROWS,
+  writeScheduleCsv,
+  type ScheduleCsvExport,
+  type ScheduleCsvExportColumn,
+  type ScheduleCsvProtectedCell,
+  type ScheduleCsvSkippedColumn,
+} from "./csv-export";
 export { partsAffectedByTypeEdit, planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 export { applyRowPatch, scheduleChangeFromChangeset } from "./patch";
 export { formScheduleToV2, scheduleV1ToV2, V1_SCHEDULE_PROFILE_ID } from "./v1";

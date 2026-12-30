@@ -3,11 +3,12 @@ import { shareLoadIndex } from "./requirements/load-index";
 import { distance } from "./geometry";
 import type { StoryRead } from "./story-reads";
 import { KernelError, type KernelErrorCode, type TrackedReader } from "./model";
-import { recomputeDerivedAfter } from "./derived";
-import { markKnownIssues } from "./network";
+import { isFullyDerived, recomputeDerivedAfter, type DerivedResult } from "./derived";
+import { knownConsistent, markKnownIssues, shareNetwork } from "./network";
 import { canonicalJson } from "./canonical";
 import { checkEdit, placedPoseIssue, refreshValidationMessages, type ValidationIssue } from "./validate";
-import { documentFieldValue } from "./document-fields";
+import { changedTagPosition } from "./annotation/tag-position";
+import { documentFieldValue, isDocument } from "./document-fields";
 import { organizationFieldValue } from "./organization/fields";
 import { lockRefusal, stampNewElements } from "./organization/rules";
 import { carryOrganization } from "./organization/model";
@@ -16,6 +17,7 @@ import { carryRevision } from "./revision-carry";
 import { draftElements } from "./store";
 import { serviceFingerprint } from "./connections/links";
 import { authoredShapeField, kindFieldValue, storedField } from "./kinds";
+import { storedCuts } from "./hosting/wall-cuts";
 import { connectorEndsTable } from "./kinds/ends";
 import type { BimElement, Connection, ElementId, ModelSettings, ModelState, Profile, RunSize, Vec2 } from "./types";
 import type { SharedCoordinates, SitePoint } from "./site";
@@ -137,6 +139,7 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
   if (el.kind === "opening" && (field === "width" || field === "height")) return el[field];
+  if (el.kind === "wall" && field.startsWith("cuts.")) return canonicalJson(storedCuts(el).find((cut) => cut.id === field.slice("cuts.".length)) ?? null);
   if (field.startsWith("values.")) return valuesField(storedValues(el), field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
@@ -161,6 +164,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? canonicalJson(el.host ?? null) + canonicalJson(el.curbMm ?? null) : undefined;
     case "supportedRunId":
       return el.kind === "part" ? canonicalJson(el.supportedRunId ?? null) : undefined;
+    case "castInId":
+      return el.kind === "part" ? canonicalJson(el.castInId ?? null) : undefined;
     case "clearances":
       return el.kind === "part" ? canonicalJson(el.clearances ?? null) : el.kind === "part_type" ? canonicalJson(el.definition.clearances ?? null) : undefined;
     case "size":
@@ -168,6 +173,7 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "profile":
       return "profile" in el ? el.profile : undefined;
     case "position":
+      if (el.kind === "slab") return el.outline[0];
       return el.kind === "part" ? el.position : asAuthored(authoredShapeField(el, "position"));
     case "start":
       return el.kind === "wall" ? el.start : undefined;
@@ -180,6 +186,7 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "positionId":
       return el.kind === "part" ? (el.positionId ?? "") : undefined;
     case "offsetMm":
+      if (el.kind === "slab") return el.placement?.kind === "area" ? el.placement.offsetMm : 0;
       return el.kind === "part" ? el.offsetMm : undefined;
     case "rotationDeg":
       return el.kind === "part" ? el.rotationDeg : undefined;
@@ -291,6 +298,35 @@ export function nextConnections(current: readonly Connection[], changes: Structu
   return [...kept, ...added.filter((c) => !present.has(c.id))];
 }
 
+function isDrawingOrAbsent(el: BimElement | undefined): boolean {
+  return !el || el.kind === "tag" || isDocument(el);
+}
+
+/** A drawing edit or its undo can be the first write to an older model.
+ * Leave pre-existing repairs to the next engineering edit. Check both sides
+ * so replacing a physical element or restoring a connection still derives. */
+export function deriveForCommand(
+  base: ModelState,
+  working: Record<string, BimElement>,
+  touched: readonly ElementId[],
+  connectionsChanged = false,
+): DerivedResult & { readonly derivation?: "preserved" } {
+  const documentsOnly = !connectionsChanged && touched.length > 0 && touched.every(id => isDrawingOrAbsent(base.elements[id]) && isDrawingOrAbsent(working[id]));
+  if (documentsOnly && !knownConsistent(base, () => isFullyDerived(base))) {
+    // A standalone tag stores a derived position. Follow its current host on moves and undo,
+    // without refreshing other annotations or engineering values.
+    for (const id of touched) {
+      const el = working[id];
+      if (el?.kind !== "tag") continue;
+      const position = changedTagPosition(working[el.targetId], el);
+      if (position) working[id] = { ...el, position };
+    }
+    shareNetwork(base.elements, working, touched);
+    return { model: { ...base, elements: working }, changedIds: [], derivation: "preserved" };
+  }
+  return recomputeDerivedAfter(base, working, touched);
+}
+
 /** Re-derive, validate and package a command's working copy. Every command ends here. */
 export function finish(
   reader: TrackedReader,
@@ -310,17 +346,17 @@ export function finish(
   const base: ModelState = connections === reader.model.connections ? reader.model : { ...reader.model, connections };
   // The command has written all its loads: carry the load index so the walks below read it without a pass.
   shareLoadIndex(reader.model.elements, working, touchedIds);
-  const derived = recomputeDerivedAfter(base, working, touchedIds);
+  const derived = deriveForCommand(base, working, touchedIds, connections !== reader.model.connections);
   const changed = new Set<ElementId>([...touchedIds, ...derived.changedIds]);
   // An element whose only change is its airflow total can't raise an issue: no validation rule reads airflow.
   const airflowOnly = derived.airflowOnlyIds && derived.airflowOnlyIds.length > 0 ? new Set(derived.airflowOnlyIds) : null;
   // They keep their kind too, so carrying the organization index can skip them.
   const checkedIds = airflowOnly ? [...changed].filter((id) => !airflowOnly.has(id)) : [...changed];
   const stored = changes.storedIds && changes.storedIds.length > 0 ? new Set(changes.storedIds) : null;
-  const check = checkEdit(reader.model, base, derived.model, checkedIds, stored ? touchedIds.filter((id) => !stored.has(id)) : touchedIds);
+  const check = checkEdit(reader.model, base, derived.model, checkedIds, stored ? touchedIds.filter((id) => !stored.has(id)) : touchedIds, derived.derivation);
   const err = issueError(check.refusal ?? placedPoseIssue(derived.model, checkedIds));
   if (err) return err;
-  markKnownIssues(derived.model, check.open);
+  markKnownIssues(derived.model, check.open, derived.derivation !== "preserved");
   carryOrganization(reader.model.elements, derived.model.elements, checkedIds);
   carryClassIndexes(reader.model.elements, derived.model.elements, changed);
   carryRevision(reader.model.elements, derived.model.elements, changed);

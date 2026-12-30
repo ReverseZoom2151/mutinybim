@@ -26,7 +26,7 @@ import {
   type RecordedLineageAct,
 } from "@permitzip/bim-kernel/lineages";
 import { SyncHub, type HubOptions } from "../hub";
-import { Sequencer, type FileBringer } from "../sequencer";
+import { Sequencer, type FileBringer, type ModelSetupGate } from "../sequencer";
 import { InMemoryCommitStore } from "../store";
 import { SavedInMemoryCommitStore } from "../saved-store";
 import { branchHistory, lazyHistory, storeHistory, type HistoryReader, type MergeFork } from "./history";
@@ -89,6 +89,8 @@ export class InMemoryLineageActs implements LineageActRecorder {
 }
 
 export interface InMemoryLineageOptions {
+  /** Hosts that refuse incomplete setups also check edits and rebases on this server. */
+  readonly modelSetupGate?: ModelSetupGate;
   /** Where the files of part types a model doesn't have yet come from, for Main and its copies (`Sequencer.setFileBringer`). */
   readonly bringFiles?: FileBringer;
   /** Latest server-owned rules. Read in the decision queue, even on open sockets. */
@@ -163,6 +165,7 @@ export class InMemoryBranchHost {
     const store = InMemoryBranchHost.storeFor(restored ? restored.main.head : initial, restored ? restored.main.history : [], persistence);
     const sequencer = await Sequencer.start(store);
     if (lineageOptions.bringFiles) sequencer.setFileBringer(lineageOptions.bringFiles);
+    if (lineageOptions.modelSetupGate) sequencer.setModelSetupGate(lineageOptions.modelSetupGate);
     sequencer.setWriteGate(write => branchWriteRefusal(pullRuleFor(lineageOptions.pullRules?.(), ROOT_LINEAGE_ID), write));
     const registry = new InMemoryBranchRegistry(undefined, restored?.registry,
       persistence ? (snapshot, replacement) => host.saveRecords(snapshot, replacement) : undefined);
@@ -276,10 +279,10 @@ export class InMemoryBranchHost {
           return host.registry.close(source.modelId);
         });
       },
-      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
+      land: async ({ target, source, actor, managerRequired, plan, sourceRevision, targetHead, label, recheck }) => {
         const opened = await hostOf().open(target.modelId);
         if (!opened) return { ok: false, message: `Branch "${target.name}" can't be opened right now. Try again.` };
-        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
+        return sequencerLander({ sequencer: opened.sequencer, actor, managerRequired, branchModelId: source.modelId, sourceFork: source, recheck }).land({
           writes: plan.writes,
           add: plan.addConnections,
           remove: plan.removeConnections,
@@ -305,10 +308,10 @@ export class InMemoryBranchHost {
       line: (id) => hostOf().line(id),
       ...(opts.acts ? { acts: opts.acts } : {}),
       upgradePolicy: async (targetLineageId) => (await hostOf().servedLineage(targetLineageId)).sequencer.upgradePolicy(),
-      lander: async (targetLineageId, actor, fromLineageId) => {
+      lander: async (targetLineageId, actor, fromLineageId, managerRequired) => {
         const host = hostOf();
         const target = await host.servedLineage(targetLineageId);
-        return sequencerLander({ sequencer: target.sequencer, actor, branchModelId: await host.modelIdOf(fromLineageId) });
+        return sequencerLander({ sequencer: target.sequencer, actor, managerRequired, branchModelId: await host.modelIdOf(fromLineageId) });
       },
     });
   }
@@ -493,6 +496,7 @@ export class InMemoryBranchHost {
     if (!ref || ref.baseModelId !== base) return null;
     sequencer.onCommit(() => this.changed("edit"));
     if (this.lineageOptions.bringFiles) sequencer.setFileBringer(this.lineageOptions.bringFiles);
+    if (this.lineageOptions.modelSetupGate) sequencer.setModelSetupGate(this.lineageOptions.modelSetupGate);
     const rule = () => pullRuleFor(this.lineageOptions.pullRules?.(), ref.branchId);
     sequencer.setWriteGate(write => {
       const state = this.registry.stateOf(modelId) ?? "closed";
@@ -592,7 +596,7 @@ export class InMemoryBranchHost {
           }
           if (where().target.lineage.id !== target.lineage.id) throw new BranchRefusal("The parent changed. Try the rebase again.");
           // Rebasing can change records without submitting a sequencer command.
-          const refusal = branchWriteRefusal(rule(), "direct");
+          const refusal = branchWriteRefusal(rule(), "direct") ?? this.lineageOptions.modelSetupGate?.(computed.model);
           if (refusal) throw new BranchRefusal(refusal);
           const ownNext = computed.ownChangeset ? [computed.ownChangeset] : [];
           await this.lineageOptions.checkpoints?.clear?.(modelId);
@@ -637,7 +641,7 @@ export class InMemoryBranchHost {
           sides,
           // In process, the admitted actor is the person and the host reads its records without a token. A merge lands on the target: edit there, never edit here, decides.
           who: (_connectionId, principal, actor) => ({ userId: principal.actorId === "*" && actor ? actor.id : principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(where().target.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
-          lander: (actor) => sequencerLander({ sequencer: targetSequencer(), actor, branchModelId: modelId }),
+          lander: (actor, managerRequired) => sequencerLander({ sequencer: targetSequencer(), actor, managerRequired, branchModelId: modelId }),
           onAnswered: async (_msg, reply) => {
             if (reply.type === "merge_apply_result" && reply.allLanded) await this.registry.markMerged(modelId);
           },

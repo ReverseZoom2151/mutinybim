@@ -359,6 +359,18 @@ test("someone who can only view is refused every change to a branch, and their p
       made.push(answer.branch);
     }
     const [roof, garden] = made as [typeof made[0], typeof made[0]];
+    // A link to Main omits branch. A damaged link must not pick Main or the first copy.
+    const headers = { cookie: cookies[1] };
+    const info = `${base}/api/projects/${modelId}/building-model`;
+    expect(await (await fetch(info, { headers })).json()).toMatchObject({ authority: { modelId } });
+    expect(await (await fetch(`${info}?branch=${roof.branchId}`, { headers })).json()).toMatchObject({ authority: { modelId: roof.modelId } });
+    for (const query of ["branch=", "branch=%20", `branch=&branch=${roof.branchId}`, `branch=${roof.branchId}&branch=${garden.branchId}`]) {
+      const page = await fetch(`${base}/m/${modelId}?view=plan&${query}`, { headers });
+      const authority = await fetch(`${info}?${query}`, { headers });
+      expect([page.status, authority.status]).toEqual([400, 400]);
+      expect(await page.text()).not.toContain('id="mutinybim-page"');
+      expect(await authority.json()).not.toHaveProperty("authority");
+    }
     const before = JSON.stringify(await owner.request({ type: "branch_list" }));
     const heads = () => Promise.all([modelId, roof.modelId, garden.modelId].map(async (id) => (await connect(0, id)).revision()));
     const revisions = await heads();
@@ -434,6 +446,26 @@ test("hosted private options are editable by the creator without granting upward
     const info = `${base}/api/projects/${baseId}/building-model?branch=${branchId}`;
     expect((await fetch(info, { headers: { cookie: designOwner } })).status).toBe(404);
     expect((await fetch(info, { headers: { cookie: copyAuthor } })).status).toBe(200);
+    // Even the owner of Main may not know the private copy or its drawing number.
+    const setting = process.env.MUTINYBIM_WEB_OPENING_SHEET;
+    try {
+      process.env.MUTINYBIM_WEB_OPENING_SHEET = `${baseId}:${branchId}:PRIVATE-01`;
+      for (const cookie of [designOwner, copyAuthor]) {
+        const page = await (await fetch(`${base}/models`, { headers: { cookie } })).text();
+        expect(page.includes(branchId) || page.includes("PRIVATE-01")).toBe(false);
+        const href = `/m/${baseId}?opening=1`;
+        expect(page.match(new RegExp(`href="/m/${baseId}\\?opening=1"`, "g"))).toHaveLength(2);
+        expect(page).toContain(`href="/m/${baseId}?view=plan">Open Main`);
+        const opened = await fetch(base + href, { headers: { cookie }, redirect: "manual" });
+        expect(opened.status).toBe(303);
+        expect(opened.headers.get("location")).toBe(cookie === copyAuthor
+          ? `/m/${baseId}?branch=${branchId}&view=sheet&sheet=PRIVATE-01`
+          : `/m/${baseId}?view=plan`);
+      }
+    } finally {
+      if (setting === undefined) delete process.env.MUTINYBIM_WEB_OPENING_SHEET;
+      else process.env.MUTINYBIM_WEB_OPENING_SHEET = setting;
+    }
     expect((await fetch(`${base}/api/thermal/epjson?model=${modelId}`, { headers: { cookie: designOwner } })).status).toBe(404);
     expect(await app!.models.filesCanPublishFrom(modelId)).toBe(false);
     if (ordinary.type === "branch_saved") expect(await app!.models.filesCanPublishFrom(ordinary.branch.modelId)).toBe(true);
@@ -593,6 +625,15 @@ test("private copy creators can grant, change and revoke named access without ch
     expect(stillMain.session.model().elements["team-pin"]).toBeUndefined();
     const authorAgain = await track(1, copyId);
     expect(authorAgain.session.model().elements["team-pin"]).toMatchObject({ name: "Team datum" });
+
+    // Share just the nested copy after revoking the parent. The fork stays readable over /sync.
+    const child = await makeCopy(authorAgain.session, "Shared detail");
+    expect((await post(`${settings}/${child}`, { email: emails[2]!, copy_access: "read" }, creator)).status).toBe(303);
+    const { session } = await track(2, `${baseId}~${child}`);
+    const state = { type: "state_at" as const, revision: "head" as const, ids: ["team-pin"] };
+    expect(await session.request(state)).toMatchObject({ type: "state_at_result", elements: { "team-pin": { name: "Team datum" } } });
+    expect(await session.request({ ...state, model: "main" })).toMatchObject({ type: "request_refused" });
+    expect(await session.request({ type: "history_log" })).toMatchObject({ type: "request_refused" });
   } finally { for (const session of sessions) session.close(); }
 }, 60_000);
 
@@ -1156,7 +1197,7 @@ async function agentEdit(key: string, modelId: string, levelId: string): Promise
   }
 }
 
-test("sharing: view only can look but not edit, edit can edit, only the owner shares, and removing takes it away", async () => {
+test("sharing: view only can look but not edit, edit can edit, only the owner manages existing shares, and removing takes it away", async () => {
   await start();
   const owner = await signUp("owner@example.com", "Olive Owner");
   const id = await makeModel(owner, "Shared warehouse");
@@ -1168,7 +1209,7 @@ test("sharing: view only can look but not edit, edit can edit, only the owner sh
   expect(list).toContain("Shared warehouse");
   expect(list).toContain("Olive Owner, <time");
   expect(list).toContain(", view only");
-  expect(list).not.toContain(`/models/${id}/share`);
+  expect(list).toContain(`/models/${id}/share`);
   expect((await fetch(`${base}/api/hosted/models/${id}/summary`, { headers: { cookie: guest } })).status).toBe(200);
   expect(await agentEdit(guestKey, id, "level-view")).not.toMatchObject({ status: "saved" });
   expect((await post(`/models/${id}/rename`, { name: "Mine now" }, guest)).status).toBe(403);
@@ -1207,7 +1248,7 @@ test("East plant team edit survives personal unsharing, while the original hando
   expect(list.match(/data-testid="shared-model"/g)).toHaveLength(1);
   expect(list).toContain("Alex via Mechanical, <time");
   expect(list).not.toContain("view only");
-  expect((await fetch(base + share, { headers: { cookie: bea } })).status).toBe(403);
+  expect(await (await fetch(base + share, { headers: { cookie: bea } })).text()).toContain("Invite someone");
   expect(await app.db.sharesOf(id)).toEqual([]);
   const directPage = await (await fetch(base + share, { headers: { cookie: alex } })).text();
   expect(directPage).toContain("No personal shares yet.");
@@ -1238,7 +1279,7 @@ test("East plant team edit survives personal unsharing, while the original hando
   expect(await app.db.accessTo(alexId, id)).toMatchObject({ access: "edit" });
   expect(await app.db.sharesOf(id)).toEqual([]);
   expect(await app.db.sharedWith(beaId)).toEqual([]);
-  expect((await fetch(base + share, { headers: { cookie: alex } })).status).toBe(403);
+  expect(await (await fetch(base + share, { headers: { cookie: alex } })).text()).toContain("Invite someone");
   expect((await fetch(base + share, { headers: { cookie: bea } })).status).toBe(200);
 }, 30_000);
 
@@ -1349,6 +1390,76 @@ test("both open model connections reconnect with their new rights after a handov
   }
 });
 
+test("comparing or merging a question whose notes changed names the field and withholds the notes", async () => {
+  await start();
+  const owner = await signUp("question-owner@example.test", "Project author");
+  const modelId = await makeModel(owner, "Question notes test");
+  const people = { edit: "", view: "" };
+  for (const role of ["edit", "view"] as const) {
+    people[role] = await signUp(`question-${role}@example.test`, `Outside ${role}`);
+    await shareByInvitation(base, dataDir, { owner, recipient: people[role], modelId, email: `question-${role}@example.test`, role });
+  }
+  const sessions: AgentSession[] = [];
+  const frames: Record<string, string[]> = { owner: [], edit: [], view: [] };
+  async function join(who: "owner" | "edit" | "view", target = modelId) {
+    const user = (await app!.db.userByEmail(`question-${who}@example.test`))!;
+    const cookie = who === "owner" ? owner : people[who];
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: target,
+      actor: { id: user.id, kind: "human", name: user.display_name }, timeoutMs: 4000,
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie, origin: base } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", (data) => { frames[who]!.push(data.toString()); handles.onMessage(data.toString()); });
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", (error) => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    sessions.push(session);
+    return session;
+  }
+  const secret = "INTERNAL-QUESTION-FIXTURE";
+  const note = (partyId: string, text: string) => ({ type: "set_record_notes", recordId: "", privateNote: { partyId, text } }) as const;
+  try {
+    const own = await join("owner");
+    expect(await own.edit({ type: "add_question", questions: [{ questionId: "q-1", type: "question", text: "Beam here?", askOf: "structural", anchor: { elementIds: ["level-1"] } }] }, { idempotencyKey: "ask-question" })).toMatchObject({ status: "saved" });
+    const question = Object.values(own.model().elements).find((el) => el?.kind === "question")!.id;
+    const before = own.model().revision;
+    expect(await own.edit({ ...note("firm:owner", secret), recordId: question }, { idempotencyKey: "owner-question-note" })).toMatchObject({ status: "saved" });
+
+    // Viewing is enough to compare Main with a copy of an earlier revision.
+    const viewer = await join("view");
+    const listed = await viewer.lineageRequest({ type: "lineage_list" });
+    if (listed.type !== "lineages") throw new Error("No lineages");
+    const main = listed.lineages.find((lineage) => lineage.parent === null)!.id;
+    const copy = await viewer.lineageRequest({ type: "lineage_create", name: "Earlier", role: "option", from: main, fromRevision: before });
+    if (copy.type !== "lineage_saved") throw new Error("No earlier copy");
+    const compared = await viewer.lineageRequest({ type: "lineage_compare", a: copy.lineage.id, b: main });
+    expect(compared).toMatchObject({ type: "lineage_compare_result", differences: [{ recordId: question, fields: [{ key: "privateNotes" }] }] });
+    expect(frames.view!.join("\n")).not.toContain(secret);
+
+    // Only the owner can write these notes. An editor can still review conflicting fields.
+    const editor = await join("edit");
+    const branches = [];
+    for (const name of ["one", "two"]) {
+      const saved = await editor.request({ type: "branch_create", name });
+      if (saved.type !== "branch_saved") throw new Error("No branch");
+      branches.push({ branch: saved.branch, session: await join("edit", saved.branch.modelId) });
+    }
+    const [one, two] = branches as [typeof branches[number], typeof branches[number]];
+    for (const [session, text] of [[await join("owner", one.branch.modelId), "one"], [await join("owner", two.branch.modelId), "two"], [own, "three"]] as const) {
+      expect(await session.edit({ ...note("firm:owner", secret + text), recordId: question }, { idempotencyKey: `branch-note-${text}` })).toMatchObject({ status: "saved" });
+    }
+    const conflicts = [{ elementId: question, fields: [{ path: "privateNotes" }] }];
+    expect(await one.session.mergeRequest({ type: "merge_preview" })).toMatchObject({ type: "merge_preview_result", preview: { conflicts } });
+    expect(await one.session.request({ type: "branch_rebase" })).toMatchObject({ type: "branch_rebase_result", conflicts });
+    expect(await one.session.request({ type: "branch_merge_into", source: one.branch.branchId, target: two.branch.branchId, preview: true })).toMatchObject({ type: "branch_merge_into_result", conflicts });
+    expect(frames.edit!.join("\n")).not.toContain(secret);
+    expect(frames.owner!.join("\n")).toContain(secret);
+  } finally { for (const session of sessions) session.close(); }
+}, 60_000);
+
 test("hosted sharing omits internal note text from editor state, live changes and revision history", async () => {
   await start();
   const ownerEmail = "notes-owner@example.test";
@@ -1414,6 +1525,25 @@ test("hosted sharing omits internal note text from editor state, live changes an
     expect(ownerEditor.frames.join("\n")).toContain(privateAfter);
     expect((await app?.models.head(modelId))?.elements["note-before"]).toMatchObject({ determination: { privateNote: privateBefore } });
     expect((await app?.models.head(modelId))?.elements["note-after"]).toMatchObject({ determination: { privateNote: privateAfter } });
+
+    // A larger model arrives in parts, whose text can't be read one part at a time.
+    guestEditor.session.close();
+    for (let part = 0; part < 4; part += 1) {
+      expect(await ownerEditor.session.edit({ type: "batch_edits", label: "Levels", commands: Array.from({ length: 500 }, (_, i) => ({
+        type: "create_level" as const, levelId: `tall-${part}-${i}`, name: `Level ${part}-${i}`, elevationMm: (part * 500 + i + 1) * 400,
+      })) }, { idempotencyKey: `tall-model-${part}` })).toMatchObject({ status: "saved" });
+    }
+    guestEditor = await editor(guest, guestEmail);
+    const parts = guestEditor.frames.filter((frame) => frame.startsWith('{"type":"welcome_part"'));
+    expect(parts.length).toBeGreaterThan(1);
+    const text = parts.map((frame) => (JSON.parse(frame) as { text: string }).text).join("");
+    expect(text).toContain("Coordination confirmed.");
+    for (const kept of ["privateNote", privateBefore, privateAfter]) expect(text).not.toContain(kept);
+    expect(guestEditor.session.model().elements["note-after"]).toMatchObject({ determination: { publicNote: "Coordination confirmed." } });
+    const again = await editor(owner, ownerEmail);
+    try {
+      expect(again.session.model().elements["note-after"]).toMatchObject({ determination: { privateNote: privateAfter } });
+    } finally { again.session.close(); }
   } finally {
     guestEditor?.session.close();
     ownerEditor.session.close();

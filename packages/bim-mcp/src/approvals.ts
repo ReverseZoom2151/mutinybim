@@ -16,7 +16,7 @@
  *   (`--approve auto`). Script edits that export files still ask.
  */
 
-import { parseBranchModelId } from "@permitzip/bim-kernel";
+import { parseBranchModelId, type ReviewPicture } from "@permitzip/bim-kernel";
 import { CONSEQUENCES_HEADING, consequenceLines, type ApplyConsequences } from "@permitzip/bim-script";
 
 /** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
@@ -30,6 +30,8 @@ export interface ScriptApprovalPlan {
     readonly worldBasis?: { readonly centerXmm: number; readonly centerYmm: number; readonly mmPerUnit: number };
   }[];
   readonly omitted: number;
+  /** Walls drawn as unchanged whose recesses do change: above or below the height a plan is cut at. */
+  readonly recessedWallIds?: readonly string[];
 }
 
 export interface ApprovalProposal {
@@ -58,6 +60,8 @@ export interface ApprovalProposal {
   readonly reviewedActionReceipt?: string;
   /** Publication to a shared review requires the signed-in person's confirmation on the host. */
   readonly pullComment?: true;
+  /** The checked attachment to show the person before publishing it. */
+  readonly pullPicture?: ReviewPicture;
   /**
    * The ids this result changes and the ids its script read explicitly (at
    * most MAX_TOUCHED_IDS; absent when there are more). A host that keeps an

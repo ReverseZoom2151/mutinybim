@@ -1,7 +1,8 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
+import { add3, dir3, dot3, flatOvalSection, hostedPoints, isVertical, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
+import { riserBranchFitTarget } from "../rules";
 import { isBranchTakeoff } from "../topology";
-import { AIR_RUN_DOMAIN, TAP_FITTING, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
+import { AIR_RUN_DOMAIN, TAP_FITTING, type HostedOn, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
@@ -136,6 +137,15 @@ export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<st
  */
 export function segmentWidthAxis(elements: Elements, seg: RunSegment): RunPoint {
   return joinedWidthAxis(elements, seg) ?? RISER_DEFAULT_WIDTH_AXIS;
+}
+
+/** One face for routing, validating and resizing. Angled branches on a level run also store a direction. */
+export function hostedBranchFitTarget(elements: Elements, host: RunSegment, on: Pick<HostedOn, "dir" | "face"> | undefined) {
+  if (on?.dir && isVertical(segmentAxis(host))) {
+    const target = riserBranchFitTarget(host.size, on.dir, segmentWidthAxis(elements, host));
+    if (target) return target;
+  }
+  return { trunk: host.size, face: on?.face };
 }
 
 /** `segmentWidthAxis` before its default: null when neither a run, a fitting nor a part opening decides. */
@@ -1210,6 +1220,28 @@ export function ringPoint(r: Ring, phi: number): RunPoint {
   const lateral = dot3(delta, across);
   const height = Math.sqrt(Math.max(0, radius * radius - lateral * lateral));
   return add3(point, scale3(normal, height - dot3(delta, normal)));
+}
+
+/** Matched rows for drawing and exporting a loft. The curved rim keeps the
+ * exact samples of the adjoining straight. Only a mixed transition subdivides
+ * a rectangle. Retain all four corners even at 12 and 20 samples, where the
+ * 45 degree directions fall between two samples. */
+export function loftRim(r: Ring, other: Ring, samples: number): RunPoint[] {
+  if (r.shape === "rect" && other.shape === "rect") {
+    return [0, 1, 2, 3].map(k => ringPoint(r, Math.PI / 4 + (k * Math.PI) / 2));
+  }
+  const out: RunPoint[] = [];
+  const quarter = samples / 4;
+  for (let i = 0; i < samples; i++) {
+    let slot = i;
+    if (r.shape === "rect") {
+      const quadrant = Math.floor(i / quarter);
+      const corner = (quadrant + 0.5) * quarter;
+      if (i === (quadrant % 2 === 0 ? Math.ceil(corner) : Math.floor(corner))) slot = corner;
+    }
+    out.push(ringPoint(r, (2 * Math.PI * slot) / samples));
+  }
+  return out;
 }
 
 const meshMemo = new WeakMap<FittingBody, FittingMesh>();

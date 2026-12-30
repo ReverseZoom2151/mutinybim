@@ -92,14 +92,15 @@ function plenumGrilles(elements: ModelState["elements"], part: PartInstance, rea
     reads.add(zone.id);
     for (const room of zoneSpaceIds(zone).flatMap(leaves)) served.add(room);
   }
-  let complete = served.size > 0;
+  const visited = new Set<string>();
+  const terminals = new Map<ElementId, PartInstance>();
+  const placementReads: ElementId[] = [];
+  if (!served.size) return { kind: "return_air", visited, terminals, complete: false, placementReads };
+  let complete = true;
   for (const zone of elementsOfKind(elements, "zone")) {
     if (!isLiveElement(zone) || !zone.servedBy || zone.servedBy === part.id) continue;
     if (zoneSpaceIds(zone).flatMap(leaves).some(room => served.has(room))) complete = false;
   }
-  const visited = new Set<string>();
-  const terminals = new Map<ElementId, PartInstance>();
-  const placementReads: ElementId[] = [];
   for (const el of elementsOfKind(elements, "part")) {
     const type = isLiveElement(el) ? elements[el.typeId] : undefined;
     if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") continue;
@@ -108,12 +109,15 @@ function plenumGrilles(elements: ModelState["elements"], part: PartInstance, rea
     if (!isPlaced(el)) {
       // A planned grille can be placed in any served room. Its placeholder
       // has no location, and placement changes just the grille itself.
-      if (served.size) placementReads.push(el.id);
+      placementReads.push(el.id);
       continue;
     }
     const room = spaceAt(elements, el.levelId, el.position);
     if (!room || !served.has(room.id)) continue;
-    for (const id of [el.id, el.typeId, room.id]) reads.add(id);
+    // Drawings and commissioning both depend on restoration of a placed grille's type.
+    reads.add(el.typeId);
+    if (!isLiveElement(type)) continue;
+    reads.add(el.id).add(room.id);
     for (const c of necks) visited.add(partNode(el.id, c.id));
     terminals.set(el.id, el);
   }
@@ -125,7 +129,13 @@ function traceTerminals(elements: ModelState["elements"], part: PartInstance, de
   const direction = kind === "supply_air" || discharge ? "out" : "in";
   const visited = new Set<string>();
   const terminals = new Map<ElementId, PartInstance>();
-  const pending = def.connectors.filter(c => matches(c) && c.flowDirection === direction).map(c => partNode(part.id, c.id));
+  const pending = def.connectors.filter(c => {
+    if (!matches(c) || c.flowDirection !== direction) return false;
+    if (!discharge || part.links?.[c.id]) return true;
+    // Only a free discharge can vent directly. The fan's own setting takes precedence over its type.
+    const placed = part.connectorDispositions?.[c.id];
+    return placed ? placed.status !== "open_as_designed" : !c.openAsDesigned;
+  }).map(c => partNode(part.id, c.id));
   let complete = pending.length > 0;
   while (pending.length) {
     const node = pending.pop();
@@ -228,10 +238,10 @@ function traceExhaust(elements: ModelState["elements"], fanId: string) {
   const def = type.definition;
   const inlet = traceTerminals(elements, part, def, "exhaust_air", reads);
   const { outlets, connectedCfm } = terminalFlows(elements, inlet);
-  // Integral roof fans can have only an intake, or an outlet that is open as designed. Follow any other discharge to its end.
-  const discharge = def.connectors.some(c => c.domain === "duct" && c.systemKind === "exhaust_air" && c.flowDirection === "out" && !(c.openAsDesigned && !part.links?.[c.id]))
-    ? traceTerminals(elements, part, def, "exhaust_air", reads, true) : null;
-  return { reads, outlets, connectedCfm: discharge && (!discharge.complete || !discharge.terminals.size) ? null : connectedCfm };
+  // Integral roof fans may have no discharge duct to trace. Any duct that leaves the fan must reach a hood.
+  const discharge = traceTerminals(elements, part, def, "exhaust_air", reads, true);
+  const complete = discharge.visited.size === 0 || (discharge.complete && discharge.terminals.size > 0);
+  return { reads, outlets, connectedCfm: complete ? connectedCfm : null };
 }
 
 export interface SupplyOutlets {
@@ -249,8 +259,8 @@ function supplyLinksOf(elements: ModelState["elements"], sourceId: string): read
     const found = new Map<string, ServiceLink[]>();
     for (const link of elementsOfKind(elements, "service_link")) {
       const source = elements[link.source.elementId];
-      const type = source?.kind === "part" ? elements[source.typeId] : undefined;
-      const port = type?.kind === "part_type" ? type.definition.connectors.find(c => c.id === link.source.port) : undefined;
+      const type = source?.kind === "part" && isLiveElement(source) ? elements[source.typeId] : undefined;
+      const port = type?.kind === "part_type" && isLiveElement(type) ? type.definition.connectors.find(c => c.id === link.source.port) : undefined;
       if (!isLiveElement(link) || port?.domain !== "duct" || port.systemKind !== "supply_air") continue;
       found.set(link.source.elementId, [...(found.get(link.source.elementId) ?? []), link]);
     }
@@ -271,6 +281,7 @@ function linkedOutlets(elements: ModelState["elements"], unitId: string, drawn: 
       if (member?.kind !== "part" || !isLiveElement(member) || type?.kind !== "part_type" || type.definition.category !== "air_terminal") continue;
       if (drawn.has(member.id)) continue;
       reads.add(member.id).add(member.typeId);
+      if (!isLiveElement(type)) continue;
       // Only a neck that takes supply air in makes a terminal a supply outlet. Many diffusers' necks state no direction.
       const necks = type.definition.connectors.filter(c => c.domain === "duct" && c.systemKind === "supply_air" && c.flowDirection !== "out" && connectorRoleOf(elements, member, c.id) === "load");
       // One air link can carry supply and return, and each member's connector says which.
@@ -290,12 +301,15 @@ export function supplyOutletsOf(elements: ModelState["elements"], unitId: string
   if (!units) supplyOutlets.set(elements, (units = new Map<string, SupplyOutlets>()));
   const kept = units.get(unitId);
   if (kept) return kept;
-  const part = elements[unitId];
-  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+  const source = elements[unitId];
+  const part = source?.kind === "part" && isLiveElement(source) ? source : undefined;
+  const type = part && elements[part.typeId];
   const reads = new Set<ElementId>();
-  const trace = part?.kind === "part" && isLiveElement(part) && type?.kind === "part_type" ? traceTerminals(elements, part, type.definition, "supply_air", reads) : null;
+  if (part) reads.add(part.id).add(part.typeId);
+  const trace = part && type?.kind === "part_type" && isLiveElement(type)
+    ? traceTerminals(elements, part, type.definition, "supply_air", reads) : null;
   const ducted = trace ? terminalFlows(elements, trace).outlets : [];
-  const linked = linkedOutlets(elements, unitId, new Set(ducted.map(o => o.id)), reads);
+  const linked = trace ? linkedOutlets(elements, unitId, new Set(ducted.map(o => o.id)), reads) : [];
   const found: SupplyOutlets = { outlets: [...ducted, ...linked], reads };
   units.set(unitId, found);
   return found;
@@ -348,7 +362,7 @@ export function exhaustByRoom(elements: ModelState["elements"]): DrawnExhaust {
   const fans = new Set<ElementId>();
   const parts = elementsOfKind(elements, "part").flatMap(part => {
     const type = isLiveElement(part) ? elements[part.typeId] : undefined;
-    return type?.kind === "part_type" ? [{ part, def: type.definition }] : [];
+    return type?.kind === "part_type" && isLiveElement(type) ? [{ part, def: type.definition }] : [];
   });
   for (const { part, def } of parts) {
     if (def.category !== "mechanical_equipment" || !exhausts(def, c => c.flowDirection === "in")) continue;
