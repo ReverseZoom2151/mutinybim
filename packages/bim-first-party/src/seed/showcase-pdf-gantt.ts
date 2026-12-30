@@ -129,7 +129,7 @@ export function showcasePdfGanttPlate(model: ModelState, run: (m: ModelState, co
         },
       },
     },
-    { type: "create_sheet", sheetId: PDF_GANTT_SHEET, number: "G-949", name: "PROGRAMME FROM A PDF GANTT", discipline: "general", group: "Coordination", sortOrder: 949, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: PDF_GANTT_SHEET, number: "G-949", name: "PDF GANTT CHART", discipline: "general", group: "Coordination", sortOrder: 949, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g949-pdf-gantt", ownerId: PDF_GANTT_SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
