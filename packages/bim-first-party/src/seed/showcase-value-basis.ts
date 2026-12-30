@@ -71,7 +71,7 @@ export function showcaseValueBasisSheet(model: ModelState): Command[] {
         },
       },
     },
-    { type: "create_sheet", sheetId: VALUE_BASIS_SHEET, number: "G-112", name: "WHERE EACH VALUE CAME FROM", discipline: "general", group: "General", sortOrder: 112, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: VALUE_BASIS_SHEET, number: "G-112", name: "VALUE SOURCES", discipline: "general", group: "General", sortOrder: 112, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g112-value-basis", ownerId: VALUE_BASIS_SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [

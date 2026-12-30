@@ -72,7 +72,8 @@ export function valueBasisResult<T>(ctx: ScriptContext, inputs: readonly (ValueR
       const id = JSON.stringify([row.elementId, row.key ?? null, row.from === "value"]);
       if (!rows.has(id)) rows.set(id, snapshot(row));
     };
-    const values = inputs.map((input) => {
+    const values = inputs.map((input: ValueRef | ValueBasisResult) => {
+      if (!input || typeof input !== "object") throw new ScriptRunError("Give an element reference or a result from this run.");
       if ("inputs" in input) {
         const earlier = prior.get(input);
         if (!earlier) throw new ScriptRunError("Use a result building.valueBasisResult returned in this run.");
