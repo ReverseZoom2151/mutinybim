@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { serverProtocol } from "@permitzip/bim-sync";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type ModelState, type RunSize } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command, type BimElement, type ModelState, type RunSize } from "@permitzip/bim-kernel";
 import { danglingReferences, entityCounts, exportIfc4Architecture, readStep } from "@permitzip/bim-ifc";
 import { runScript, sliceModel } from "@permitzip/bim-script";
 import { ifc4TrayBuswaySheet, ifc4TrayBuswayStudy } from "../../bim-first-party/src/seed/showcase";
@@ -82,6 +82,7 @@ it("refuses tray and busway pieces outside the profile and writes no file", asyn
     ["a tray wall as thick as the tray is high", resize("tb4-tray-s1", { ...traySize, openWallMm: traySize.height }), /tb4-tray-s1 is not a straight solid/],
     ["a busway with a wall", resize("tb4-busway-s1", { shape: "rect", width: 200, height: 120, openWallMm: 2 }), /tb4-busway-s1 is not a straight solid/],
     ["a tray bend of another family", edit("tb4-tray-f1", (el) => el.kind === "run_fitting" ? { ...el, family: "profile.busway.bend" } : el), /registered 90° tray bend/],
+    ["a sloped tray", edit("tb4-tray-s1", (el) => el.kind === "run_segment" ? { ...el, start: { ...el.start, z: el.start.z + 1 } } : el), /level profile/],
     ["a bend at another angle", edit("tb4-busway-f1", (el) => el.kind === "run_fitting" ? { ...el, angleDeg: 45 } : el), /registered 90° busway bend/],
     ["a tray straight on the busway system", edit("tb4-tray-s1", (el) => el.kind === "run_segment" ? { ...el, systemId: asElementId("tb4-power") } : el), /tb4-tray-s1 is not a straight solid/],
     ["a one-sided joint", edit("tb4-busway-s1", (el) => el.kind === "run_segment" ? { ...el, links: { ...el.links, end: undefined } } : el), /reciprocal/],
@@ -104,4 +105,23 @@ it("writes the Showcase G-960 study in IFC4 as its note says", () => {
   const note = JSON.stringify(ifc4TrayBuswaySheet(study));
   expect(note).toContain("Data tray   |   2 IfcCableCarrierSegment CABLETRAYSEGMENT + 1 IfcCableCarrierFitting BEND   |   450 x 100 mm open, 2 mm wall");
   expect(note).toContain("Busway envelope   |   2 IfcCableSegment BUSBARSEGMENT + 1 IfcCableFitting USERDEFINED   |   200 x 120 mm closed");
+});
+
+it("prints both runs from the model on G-960 and follows edits to each path", () => {
+  const apply = (m: ModelState, command: Command) => {
+    const result = withUpgradePolicy(() => true, () => executeCommand(m, command));
+    if (!result.ok) throw new Error(result.error.message);
+    return result.model;
+  };
+  const study = withUpgradePolicy(() => true, ifc4TrayBuswayStudy);
+  const drawn = ifc4TrayBuswaySheet(study).reduce(apply, study);
+  const sheetId = "sheet-g960-ifc4-tray-busway";
+  const print = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, sheetId, { projectName: "Showcase" }));
+  const before = print(drawn);
+  expect(sheetProof(drawn, sheetId).findings).toEqual([]);
+  for (const path of ["tray", "busway"]) {
+    const ids = ["s1", "f1", "s2"].map((suffix) => asElementId(`g960-${path}-${suffix}`));
+    const moved = apply(drawn, { type: "move_elements", ids, delta: { x: 300, y: 0 } });
+    expect(print(moved)).not.toBe(before);
+  }
 });

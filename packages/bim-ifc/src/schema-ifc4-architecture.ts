@@ -245,6 +245,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       const profile = PROFILE_PATHS.get(system?.kind === "mep_system" ? system.systemKind : "");
       const sized = (size: RunSize) => system?.kind === "mep_system" && validSize(size, el.domain, system.systemKind);
       if (el.kind === "run_segment") {
+        if (profile && el.start.z !== el.end.z) reject(`${el.id} needs a level profile path. Tray and busway rises are outside this IFC4 profile.`);
         if (el.flex || el.branches.length || el.flow !== 0 || !sized(el.size)
           || !Number.isFinite(dist3(el.start, el.end)) || dist3(el.start, el.end) <= 0) {
           reject(`${el.id} is not a straight solid supported 2-port segment without branches, loads or custom values.`);
