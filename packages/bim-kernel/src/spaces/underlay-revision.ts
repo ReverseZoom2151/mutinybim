@@ -1,5 +1,7 @@
 import { levelOf } from "../fields/providers/spatial";
 import { openingPosition } from "../model";
+import { OutlineGrid } from "../outline-grid";
+import { isLiveElement } from "../store";
 import type { RunPoint } from "../routing/types";
 import type { ModelState } from "../types";
 import { underlayHostLevelId } from "./space-geometry";
@@ -54,11 +56,12 @@ function toMm(p: PointKey, gridMm: number): RunPoint {
 
 function readUnderlay(model: Pick<ModelState, "elements">, id: string) {
   const underlay = model.elements[id];
-  if (!underlay || underlay.kind !== "drawing_underlay" || !underlay.vectors || underlay.source.format === "image") {
+  if (!isLiveElement(underlay) || underlay.kind !== "drawing_underlay" || !underlay.vectors || underlay.source.format === "image") {
     throw new Error(`Underlay "${id}" has no stored CAD or PDF vectors. Choose a linked vector drawing.`);
   }
   const levelId = underlayHostLevelId(underlay);
-  if (levelId && model.elements[levelId]?.kind !== "level") throw new Error(`Underlay "${id}" needs its host level in the comparison. Read the levels or choose another drawing.`);
+  const level = levelId ? model.elements[levelId] : undefined;
+  if (levelId && (!isLiveElement(level) || level.kind !== "level")) throw new Error(`Underlay "${id}" needs its host level in the comparison. Read the levels or choose another drawing.`);
   // Compare saved linework, not presentation choices. Nothing here changes the underlay.
   const geometry = underlayWorldGeometry(model.elements, {
     ...underlay,
@@ -354,47 +357,25 @@ function coveredBy(p: UnderlayPairChange, u: NonNullable<ReturnType<typeof axisO
 }
 
 /** Check coverage of each changed line in the other drawing. PDF can split a line into several pieces. */
-function seenIn(from: readonly UnderlayPairChange[], to: readonly UnderlayPairChange[], tol: number): boolean[] {
+function seenIn(from: readonly UnderlayPairChange[], to: readonly UnderlayPairChange[], tol: number, frame: ResolvedUnderlayFrame): boolean[] {
   if (from.length === 0 || to.length === 0) return from.map(() => false);
-  let extent = 0;
-  for (const r of [...from, ...to]) for (const p of [r.startMm, r.endMm]) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y), Math.abs(p.z));
-  const size = Math.max(tol, extent / 512, 1e-3);
-  const cells = (r: UnderlayPairChange): string[] => {
-    const length = Math.hypot(r.endMm.x - r.startMm.x, r.endMm.y - r.startMm.y, r.endMm.z - r.startMm.z);
-    const steps = Math.min(4096, Math.ceil(length / (size / 2)));
-    const keys = new Set<string>();
-    for (let i = 0; i <= steps; i++) {
-      const t = steps === 0 ? 0 : i / steps;
-      const x = Math.floor((r.startMm.x + (r.endMm.x - r.startMm.x) * t) / size);
-      const y = Math.floor((r.startMm.y + (r.endMm.y - r.startMm.y) * t) / size);
-      const z = Math.floor((r.startMm.z + (r.endMm.z - r.startMm.z) * t) / size);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) keys.add(`${x + dx},${y + dy},${z + dz}`);
-    }
-    return [...keys];
+  // Index the changes in the common drawing plane, including vertical sections.
+  // Only the exact 3D check below can decide whether their lengths overlap.
+  const onPlane = (p: RunPoint) => {
+    const { u, v } = model3dToUnderlayPlane(frame, p);
+    return { x: u, y: v };
   };
-  const grid = new Map<string, number[]>();
-  to.forEach((r, i) => {
-    for (const key of cells(r)) {
-      const list = grid.get(key);
-      if (list) list.push(i);
-      else grid.set(key, [i]);
-    }
-  });
+  const outline = (r: UnderlayPairChange) => [onPlane(r.startMm), onPlane(r.endMm)];
+  const grid = new OutlineGrid(Math.max(tol, 2000), () => false, to.map((row) => ({ row, outline: outline(row) })));
   return from.map((r) => {
     const axis = axisOf(r);
     if (!axis) return false;
-    const tried = new Set<number>();
     const intervals: Interval[] = [];
-    for (const key of cells(r)) {
-      for (const i of grid.get(key) ?? []) {
-        if (tried.has(i)) continue;
-        tried.add(i);
-        const other = to[i];
-        const covered = other ? coveredBy(r, axis, other, tol) : null;
-        if (!covered) continue;
-        if (covered[0] <= tol && covered[1] >= axis.length - tol) return true;
-        intervals.push(covered);
-      }
+    for (const { row } of grid.candidates(outline(r), tol)) {
+      const covered = coveredBy(r, axis, row, tol);
+      if (!covered) continue;
+      if (covered[0] <= tol && covered[1] >= axis.length - tol) return true;
+      intervals.push(covered);
     }
     // A continuous chain of adjacent pieces may cover the line. A short
     // mid-line stub or a long gap cannot stand in for the missing part.
@@ -430,7 +411,7 @@ export function crossCheckUnderlayPair(
   if (new Set(ids).size !== ids.length) throw new Error("Choose four different drawings: the earlier CAD file and sheet, then the later CAD file and sheet.");
   for (const [id, side] of [[pair.before.cad, "cad"], [pair.after.cad, "cad"], [pair.before.sheet, "sheet"], [pair.after.sheet, "sheet"]] as const) {
     const u = model.elements[id];
-    if (u?.kind !== "drawing_underlay") continue;
+    if (!isLiveElement(u) || u.kind !== "drawing_underlay") continue;
     const isCad = u.source.format === "dwg" || u.source.format === "dxf";
     if (side === "cad" ? !isCad : u.source.format !== "pdf") {
       throw new Error(`${u.source.name} is a ${u.source.format.toUpperCase()} file. Put each DWG or DXF file on the CAD side and its PDF on the sheet side.`);
@@ -441,8 +422,8 @@ export function crossCheckUnderlayPair(
   if (!samePlane(cad.frame, sheet.frame)) {
     throw new Error(`${cad.name} and ${sheet.name} sit on different planes. Place the CAD file and its sheet on the same level or plane before cross-checking them.`);
   }
-  const cadSeen = seenIn(cad.moves, sheet.moves, pairToleranceMm);
-  const sheetSeen = seenIn(sheet.moves, cad.moves, pairToleranceMm);
+  const cadSeen = seenIn(cad.moves, sheet.moves, pairToleranceMm, cad.frame);
+  const sheetSeen = seenIn(sheet.moves, cad.moves, pairToleranceMm, cad.frame);
   const occurrences = (rows: readonly UnderlayPairChange[]) => rows.reduce((n, r) => n + r.count, 0);
   const cadOnly = cad.moves.filter((_, i) => !cadSeen[i]);
   const sheetOnly = sheet.moves.filter((_, i) => !sheetSeen[i]);

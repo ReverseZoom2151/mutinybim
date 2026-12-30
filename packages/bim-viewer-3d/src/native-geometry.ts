@@ -16,6 +16,7 @@ import {
   uprightSectionMesh,
   componentBaseMm,
   componentHeightMm,
+  flatFinishSkin,
   rectangularBeamPrism,
   rolledBeamMesh,
   columnVerticalSpan,
@@ -37,6 +38,7 @@ import {
   importedBodiesEpoch,
   fileShapesLoaded,
   partMaterialMeshes,
+  PartModelError,
   partDrawnMeshes,
   partDrawnSkins,
   partSkinSteps,
@@ -405,7 +407,16 @@ function localMeshToSceneSolid(
  * buffers are shared by every part of the same size and mount.
  */
 function modeledPartSolids(part: PartInstance, type: PartTypeElement, levelElevationMm: number, base: PartSolidBase): Solid[] {
-  const buckets = partMaterialMeshes(type.definition, part.values, "fine");
+  // An invalid parametric sketch must not abort the session's first draw.
+  // Leave saved definitions, validation and export behavior unchanged.
+  let buckets: ReturnType<typeof partMaterialMeshes>;
+  try {
+    buckets = partMaterialMeshes(type.definition, part.values, "fine");
+  } catch (error) {
+    if (!(error instanceof PartModelError)) throw error;
+    console.warn("3D skipped an invalid part", part.id, error.message);
+    return [];
+  }
   if (buckets.length <= 1) {
     const single = buckets[0];
     const local = single ? single.mesh : partMesh(type.definition, part.values, "fine");
@@ -1101,6 +1112,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       ];
     }
     case "component": {
+      const skin = flatFinishSkin(el, floor);
+      if (skin) {
+        const solid = prismsSolid(el.id, el.version, "furnishing", [skin]);
+        return solid ? [solid] : [];
+      }
       const height = componentHeightMm(el);
       if (height === null) return [];
       const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : componentBaseMm(el) + height / 2;

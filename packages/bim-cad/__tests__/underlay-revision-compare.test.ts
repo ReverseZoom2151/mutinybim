@@ -151,6 +151,32 @@ describe("crossCheckUnderlayPair", () => {
     expect(capped.cadOnly).toHaveLength(2);
   });
 
+  it("rejects removed drawings and host levels even if their vectors still exist", () => {
+    const model = modelOf([
+      ...place("cad-a", "a.dxf", "dxf", cad(ROOM)),
+      ...place("pdf-a", "a.pdf", "pdf", sheet(ROOM)),
+      ...place("cad-b", "b.dxf", "dxf", cad(REV_B_CAD)),
+      ...place("pdf-b", "b.pdf", "pdf", sheet(REV_B_CAD)),
+    ]);
+    for (const id of ["pdf-b", "L1"]) {
+      const saved = model.elements[id];
+      if (!saved) throw new Error(`Missing test record ${id}`);
+      const removed = { ...model, elements: { ...model.elements, [id]: { ...saved, deleted: true } } };
+      expect(() => crossCheckUnderlayPair(removed, ids, 1, 50)).toThrow(id === "L1" ? /host level/ : /linked vector drawing/);
+    }
+  });
+
+  it("does not bridge a missing span between printed pieces", () => {
+    const model = modelOf([
+      ...place("cad-a", "a.dxf", "dxf", cad(ROOM)),
+      ...place("pdf-a", "a.pdf", "pdf", sheet(ROOM)),
+      ...place("cad-b", "b.dxf", "dxf", cad([...ROOM, [2000, 2000, 6000, 2000, "A-WALL"]])),
+      ...place("pdf-b", "b.pdf", "pdf", sheet([...ROOM, [2000, 2000, 3950, 2000, "x"], [4050, 2000, 6000, 2000, "x"]])),
+    ]);
+    expect(crossCheckUnderlayPair(model, ids, 1, 50)).toMatchObject({ agreedCount: 0, cadOnlyCount: 1, sheetOnlyCount: 0 });
+    expect(crossCheckUnderlayPair(model, ids, 1, 100)).toMatchObject({ agreedCount: 1, cadOnlyCount: 0, sheetOnlyCount: 0 });
+  });
+
   it("does not mistake a short printed stub for a complete line, using reopened DXF and PDF bytes", async () => {
     const full: Line = [2000, 2000, 6000, 2000, "A-WALL"];
     const stub: Line = [3900, 2000, 4100, 2000, "A-WALL"];
