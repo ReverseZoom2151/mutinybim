@@ -73,7 +73,7 @@ export function showcaseCadRevisionPairSheet(m: ModelState): Command[] {
         },
       },
     },
-    { type: "create_sheet", sheetId: SHEET, number: "G-948", name: "REISSUED PDF AGAINST ITS DWG", discipline: "general", group: "General", sortOrder: 948, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: SHEET, number: "G-948", name: "REISSUED PDF VS DWG", discipline: "general", group: "General", sortOrder: 948, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g948-cad-revision-pair", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
