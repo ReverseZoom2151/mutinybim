@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { UnitError, measureIn, type Measure } from "@permitzip/bim-units";
 import { canonicalJson } from "../canonical";
 import { elementClass } from "../categories/element";
 import { executeCommand, type Command } from "../commands";
-import { withPackParameters } from "../fields/pack-parameters";
+import { fieldValueProblem, withPackParameters } from "../fields/pack-parameters";
 import { recordPayloadKeyOf } from "../graph/record-bedrock";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 import { organizationLockWords, organizationLocksForWrite } from "../organization/rules";
 import { withModelStatePacks } from "../packs/scope";
 import { activeClassRegistry, type FieldDef } from "../registry";
-import { PARAM_TEXT_DEFAULT_MAX } from "../text-limits";
+import { isLiveElement } from "../store";
+import { storedField } from "../stored-record";
 import type { BimElement, ElementId, ModelState, ParamValue } from "../types";
 import { lockedRefusal } from "./lock-words";
 import { quantityValues } from "./quantity-values";
@@ -78,27 +79,33 @@ function writtenValues(field: FieldDef, key: string, value: FieldReviewValue): W
   if (value === null) {
     return field.writer.kind === "command" && field.writer.valueUnit ? quantityValues(key, null, field.writer.valueUnit) : { [key]: null };
   }
-  if (field.valueType === "boolean") return typeof value === "boolean" ? { [key]: value } : `"${field.label}" is yes or no.`;
-  if (field.valueType === "text" || field.valueType === "choice") {
-    if (typeof value !== "string") return `"${field.label}" takes text.`;
-    if (value.length > (field.maxLength ?? PARAM_TEXT_DEFAULT_MAX)) return `"${field.label}" takes at most ${field.maxLength ?? PARAM_TEXT_DEFAULT_MAX} characters.`;
+  if (field.valueType === "boolean" || field.valueType === "text" || field.valueType === "choice") {
     const choices = field.choices ?? field.constraint?.choices;
-    if (field.valueType === "choice" && choices && !choices.includes(value)) return `"${field.label}" is one of ${choices.join(", ")}.`;
-    return { [key]: value };
+    const problem = fieldValueProblem(choices ? { ...field, choices } : field, value);
+    if (problem) return `${problem}.`;
+    return typeof value === "boolean" || typeof value === "string" ? { [key]: value } : `"${field.label}" cannot take a measure.`;
   }
   if (field.valueType === "quantity" && field.kind && field.unit) {
     if (!isMeasure(value) || value.kind !== field.kind || !Number.isFinite(value.value)) return `"${field.label}" takes a ${field.kind} measure.`;
-    const number = measureIn(value, field.unit);
-    const limit = measureIn(value, field.storedUnit ?? field.unit);
-    const { min, max } = field.constraint ?? {};
-    if ((min !== undefined && limit < min) || (max !== undefined && limit > max)) return `"${field.label}" is between ${min ?? "any"} and ${max ?? "any"} ${field.storedUnit ?? field.unit}.`;
-    return field.writer.kind === "command" && field.writer.valueUnit ? quantityValues(key, number, field.writer.valueUnit) : { [key]: number };
+    const stamp = field.writer.kind === "command" ? field.writer.valueUnit : undefined;
+    const stored = field.storedUnit ?? field.unit;
+    try {
+      const limit = measureIn(value, stored);
+      const number = stamp && stamp !== stored ? measureIn(value, stamp) : limit;
+      if (!Number.isFinite(number) || !Number.isFinite(limit)) return `"${field.label}" is outside the range of ${stored}.`;
+      const { min, max } = field.constraint ?? {};
+      if ((min !== undefined && limit < min) || (max !== undefined && limit > max)) return `"${field.label}" is between ${min ?? "any"} and ${max ?? "any"} ${stored}.`;
+      return stamp ? quantityValues(key, number, stamp) : { [key]: number };
+    } catch (error) {
+      if (error instanceof UnitError) return error.message;
+      throw error;
+    }
   }
   return `"${field.label}" can't be set to a typed value by this review.`;
 }
 
 function ownValues(el: BimElement): Readonly<Record<string, unknown>> {
-  const values = Object.getOwnPropertyDescriptor(el, "values")?.value;
+  const values = storedField(el, "values");
   return typeof values === "object" && values !== null ? (values as Readonly<Record<string, unknown>>) : {};
 }
 
@@ -106,7 +113,7 @@ const same = (a: unknown, b: ParamValue | null) =>
   typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)) : (a ?? null) === (b ?? null);
 
 /** A record's own property, read without trusting its shape. */
-const own = (el: BimElement, name: string): unknown => Object.getOwnPropertyDescriptor(el, name)?.value;
+const own = (el: BimElement, name: string): unknown => Object.hasOwn(el, name) ? storedField(el, name) : undefined;
 
 /** Edit bookkeeping every write may touch. */
 const BOOKKEEPING = new Set(["version", "authoredRev", "schemaVersion"]);
@@ -157,7 +164,7 @@ function reviewField(model: ModelState, selectedIds: readonly string[], key: str
   let label: string | undefined;
   for (const id of selection) {
     const el = Object.hasOwn(model.elements, id) ? model.elements[id] : undefined;
-    if (!el || ("deleted" in el && el.deleted)) {
+    if (!isLiveElement(el)) {
       rows.set(id, { id, status: "unavailable", reason: `${id} no longer exists.` });
       continue;
     }

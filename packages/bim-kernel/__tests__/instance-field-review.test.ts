@@ -78,6 +78,23 @@ it("writes a quantity in the field's own unit", () => {
   expect(review).toMatchObject({ ok: true, eligible: 1, command: { values: { "architecture.total_thickness": 200 } } });
 });
 
+it("reports invalid measures on the relevant row without losing the rest of a selection", () => {
+  const model = fixture();
+  for (const value of [{ kind: "length", value: 0.2, unit: "mm" }, { kind: "length", value: Number.MAX_VALUE }] as const) {
+    const review = withUpgradePolicy(() => true, () => previewInstanceField(model, ["eligible", "missing"], "architecture.total_thickness", value));
+    expect(review).toMatchObject({ ok: true, incompatible: 1, unavailable: 1, command: null });
+  }
+});
+
+it("never offers a command for a removed wall", () => {
+  const model = fixture();
+  const gone = model.elements["other"];
+  if (!gone) throw new Error("Missing wall");
+  const changed = { ...model, elements: { ...model.elements, other: { ...gone, deleted: true } } };
+  const review = withUpgradePolicy(() => true, () => previewInstanceField(changed, ["other", "eligible"], ACOUSTIC, "STC 45"));
+  expect(review).toMatchObject({ ok: true, unavailable: 1, eligible: 1, command: { elementIds: ["eligible"] } });
+});
+
 it("leaves out, with the model's own words, a record the model refuses to change", () => {
   const model = fixture();
   // A server that doesn't store pack values refuses the edit: the review returns no command and says why for each record.

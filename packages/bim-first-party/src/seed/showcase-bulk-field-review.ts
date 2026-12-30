@@ -33,8 +33,8 @@ const printable = (text: string) => text.replace(/\u203a/g, ">").replace(/\u2026
 function lines(review: InstanceFieldReview): { runs: { text: string; bold?: boolean }[] }[] {
   if (!review.ok) throw new Error(`showcase: the G-476 review can't run: ${review.message}`);
   return [
-    { runs: [{ text: `${review.label.toUpperCase()} "STC 50": ${review.eligible} OF ${review.total} WOULD CHANGE`, bold: true }] },
-    ...review.rows.map((row) => ({ runs: [{ text: `${STATUS[row.status]}  ${NAMES[row.id] ?? row.id}`, bold: true }, { text: row.reason ? `  ${printable(row.reason)}` : "  Only this value changes; its type, shape, group and phases stay." }] })),
+    { runs: [{ text: `${review.label.toUpperCase()} STC 50. ${review.eligible} OF ${review.total} WOULD CHANGE`, bold: true }] },
+    ...review.rows.map((row) => ({ runs: [{ text: `${STATUS[row.status]}  ${NAMES[row.id] ?? row.id}.`, bold: true }, { text: row.reason ? `  ${printable(row.reason)}` : "  Only this value changes. Its type, shape, group and phases stay." }] })),
     { runs: [{ text: `Not applied. Command: set_element_values on ${review.command?.elementIds.join(", ") ?? "nothing"}.` }] },
   ];
 }
@@ -58,10 +58,10 @@ export function showcaseBulkFieldReview(model: ModelState): readonly Command[] {
       type: "create_text_note", itemId: "note-g476-bulk-field-review", ownerId: BULK_FIELD_REVIEW_SHEET, at: { x: 19, y: 20 }, width: 178, textSize: 3.1,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: CHANGE ONE FIELD ON A MIXED SELECTION", bold: true }] },
-        { runs: [{ text: "Three walls and Level 1 are selected. The review accepts the field only where it is registered for the record's own class, leaves out what it can't change and says why. It tries the command on a copy of the model, so it changes this value and nothing else, and saves nothing; a person applies it after reading it." }] },
+        { runs: [{ text: "Three walls and Level 1 are selected. The review accepts the field only where it is registered for the record's own class, leaves out what it can't change and says why. It tries the command on a copy of the model, so it changes this value and nothing else, and saves nothing. A person applies it after reading it." }] },
         ...lines(review),
         { runs: [{ text: "IN A SCRIPT", bold: true }] },
-        { runs: [{ text: "building.bulkParameterReview(ctx, { ids, field, value }) gives these rows for up to 64 records; value: null clears each record's own value. The bulk-parameter-review example runs it." }] },
+        { runs: [{ text: "building.bulkParameterReview(ctx, { ids, field, value }) gives these rows for up to 64 records. Passing null clears each record's own value. The bulk-parameter-review example runs it." }] },
       ],
     },
     // The Group assignment review plan's crop at half its scale, centered beside the rows, as on G-469.
