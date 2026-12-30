@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readStep } from "@permitzip/bim-ifc";
+import { readStep, rootedEntities } from "@permitzip/bim-ifc";
 import { prepareIdsCheck, readIfcForIds, checkIdsOnIfc } from "@permitzip/bim-ifc/ids-check";
 import { checkPinnedIfcIds, MAX_PINNED_IDS_BYTES } from "../ifc-ids-check";
 import { issueSyntheticIfc } from "./ids-fixtures/issued-example";
@@ -112,8 +112,21 @@ it("counts a repeated GlobalId only on entities that carry one", () => {
   const add = (record: string) => encode(issued.text.replace(/^(#\d+=IFCDOOR\(.*;)$/m, (door) => `${door}\n${record}`));
   // IfcMaterial starts with its Name, not a GlobalId, so a material named like the door is not a second door id.
   expect(check(add(`#99910=IFCMATERIAL('${globalId}',$,$);`))).toMatchObject({ status: "pass", checked: 1, failed: 0 });
+  const material = add(`#99910=IFCMATERIAL('${globalId}',$,$);`);
+  const named = rootedEntities(readStep(new TextDecoder().decode(material))).filter((item) => item.globalId === globalId);
+  expect(named.map((item) => item.type)).toEqual(["IFCDOOR"]);
   // A property set is an IfcRoot entity: the same GlobalId there makes the door ambiguous.
   expect(check(add(`#99911=IFCPROPERTYSET('${globalId}',$,'Pset_Other',$,());`))).toMatchObject({ status: "not-checked", code: "unreadable-ifc", reason: expect.stringContaining("GlobalId") });
+});
+
+it("validates dropped geometry, including duplicate STEP ids, while checking just the door properties", () => {
+  const { text } = issueSyntheticIfc(["Entrée & Est"]);
+  const add = (record: string) => check(encode(text.replace("DATA;", () => "DATA;\n" + record + "\n")));
+  const point = "#99910=IFCCARTESIANPOINT((1.,2.,3.));";
+  expect(add(point)).toMatchObject({ status: "pass", checked: 1 });
+  for (const bad of [point + point, "#99910=IFCCARTESIANPOINT((1.,2.,3.);", "#99910=IFCDIRECTION((.BAD));"]) {
+    expect(add(bad)).toMatchObject({ status: "not-checked", code: "unreadable-ifc" });
+  }
 });
 
 it("refuses a second exchange or a repeated schema even when the matching door and both file pins are valid", () => {

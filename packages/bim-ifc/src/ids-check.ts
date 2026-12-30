@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SaxesParser } from "saxes";
 import { isIfcGuid } from "./guid";
-import { readStep, type ReadEntity, type StepFile, type StepToken } from "./read";
+import { readStepSubset, type ReadEntity, type StepFile, type StepToken } from "./read";
 import { isRootedEntity } from "./schema-ifc4x3-rooted";
 
 /**
@@ -298,7 +298,9 @@ export function readIfcForIds(ifc: Uint8Array | string, options: Pick<IfcIdsChec
   try {
     const text = typeof ifc === "string" ? ifc : new TextDecoder("utf-8", { fatal: true }).decode(ifc);
     if (!/^\s*ISO-10303-21;/.test(text) || !/ENDSEC;\s*END-ISO-10303-21;\s*$/.test(text)) return { status: "not-checked", code: "unreadable-ifc", reason: "Expected one complete UTF-8 STEP file." };
-    const step = readStep(text, true);
+    // Keep every possible GlobalId owner and all property kinds (including ambiguous or unsupported ones).
+    // A full campus can otherwise retain millions of unrelated geometry tokens inside the script runner.
+    const step = readStepSubset(text, (type) => isRootedEntity(type) || type.startsWith("IFCPROPERTY") || type === "IFCCOMPLEXPROPERTY");
     if (step.schemas.length !== 1 || step.schemas[0] !== IFC_SCHEMA) return { status: "not-checked", code: "unsupported-ifc", reason: `This rule is checked only on ${IFC_SCHEMA}.` };
     return { [READ]: step };
   } catch {
