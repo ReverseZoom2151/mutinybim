@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isLiveElement, lengthText, fineLengthText, reviewRouteSelection, unitSystemOf, type Command, type RunSize } from "@permitzip/bim-kernel";
+import { isLiveElement, isReadonlyArray, lengthText, fineLengthText, reviewRouteSelection, unitSystemOf, type Command, type RunSize } from "@permitzip/bim-kernel";
 import { aabbOfPoints, bodiesNear, clearanceGap, elementShape, isTangentJoint, type Convex } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -92,6 +92,7 @@ export interface RouteComparison {
 const OPTIONS = knownOptionKeys<RouteCompareSpec>({
   level: true, system: true, size: true, elevation: true, start: true, end: true, choices: true, obstacles: true, minimumClearance: true, fittings: true,
 });
+const POINT_OPTIONS = knownOptionKeys<PlanPoint>({ x: true, y: true });
 const CHOICE_OPTIONS = knownOptionKeys<RouteChoice>({ id: true, via: true });
 const NEEDED = ["level", "system", "size", "elevation", "start", "end", "choices", "obstacles", "minimumClearance"] as const;
 /** First slice: plain walls and parts measured on their own shape. */
@@ -111,6 +112,7 @@ function lengthMm(m: Measure | undefined, what: string): number {
   return v;
 }
 function checkPoint(p: PlanPoint | undefined, what: string): void {
+  if (p) assertKnownOptions(p, POINT_OPTIONS, what);
   lengthMm(p?.x, `${what} x`);
   lengthMm(p?.y, `${what} y`);
 }
@@ -133,7 +135,7 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
   lengthMm(spec.elevation, "elevation");
   checkPoint(spec.start, "start");
   checkPoint(spec.end, "end");
-  if (!Array.isArray(spec.choices) || spec.choices.length < 1 || spec.choices.length > MAX_CHOICES) throw new ScriptRunError(`choices is a list of 1 to ${MAX_CHOICES} routes: [{ id: "direct", via: [] }, ...].`);
+  if (!isReadonlyArray(spec.choices) || spec.choices.length < 1 || spec.choices.length > MAX_CHOICES) throw new ScriptRunError(`choices is a list of 1 to ${MAX_CHOICES} routes: [{ id: "direct", via: [] }, ...].`);
   const seen = new Set<string>();
   spec.choices.forEach((c, i) => {
     if (!c || typeof c !== "object") throw new ScriptRunError(`Choice ${i + 1} is { id, via }.`);
@@ -141,8 +143,8 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
     if (typeof c.id !== "string" || !c.id.trim()) throw new ScriptRunError(`Choice ${i + 1} needs an id.`);
     if (seen.has(c.id)) throw new ScriptRunError(`Two choices are called "${c.id}". Give each its own id.`);
     seen.add(c.id);
-    if (!Array.isArray(c.via)) throw new ScriptRunError(`Choice "${c.id}": via is a list of points, empty for a straight route.`);
-    (c.via as readonly PlanPoint[]).forEach((p, j) => checkPoint(p, `Choice "${c.id}" via ${j + 1}`));
+    if (!isReadonlyArray(c.via)) throw new ScriptRunError(`Choice "${c.id}": via is a list of points, empty for a straight route.`);
+    c.via.forEach((p, j) => checkPoint(p, `Choice "${c.id}" via ${j + 1}`));
   });
   if (!Array.isArray(spec.obstacles) || spec.obstacles.some((id) => typeof id !== "string" || !id)) throw new ScriptRunError("obstacles is a list of element ids, like [\"wall-1\"].");
 
@@ -225,14 +227,31 @@ export function compareRoutePreview(ctx: ScriptContext, spec: RouteCompareSpec, 
       };
     });
 
-    const clear = results.filter((r) => r.status === "clear")
-      .sort((a, b) => (Math.abs(a.lengthMm - b.lengthMm) > SAME_MM ? a.lengthMm - b.lengthMm : (a.fittings ?? 0) - (b.fittings ?? 0)));
+    // Use the shortest member of each group as its reference. Comparing only
+    // adjacent lengths can chain a tie over a distance greater than SAME_MM.
+    const pending = results.filter((r) => r.status === "clear").sort((a, b) => a.lengthMm - b.lengthMm);
+    const clear: typeof pending = [];
     const rankOf = new Map<string, number>();
-    clear.forEach((r, i) => {
-      const last = clear[i - 1];
-      const tie = last && Math.abs(last.lengthMm - r.lengthMm) <= SAME_MM && last.fittings === r.fittings;
-      rankOf.set(r.id, (tie ? rankOf.get(last.id) : undefined) ?? i + 1);
-    });
+    let start = 0;
+    while (start < pending.length) {
+      const first = pending[start];
+      if (!first) throw new Error("Missing a clear route while ranking the choices.");
+      let end = start + 1;
+      while (end < pending.length) {
+        const next = pending[end];
+        if (!next || next.lengthMm - first.lengthMm > SAME_MM) break;
+        end++;
+      }
+      const group = pending.slice(start, end);
+      start = end;
+      group.sort((a, b) => (a.fittings ?? 0) - (b.fittings ?? 0));
+      let rank = clear.length + 1;
+      for (const [i, r] of group.entries()) {
+        if (i && r.fittings !== group[i - 1]?.fittings) rank = clear.length + 1;
+        rankOf.set(r.id, rank);
+        clear.push(r);
+      }
+    }
     const choices = results.map(({ lengthMm: _l, ...r }) => ({ ...r, rank: rankOf.get(r.id) ?? null }));
     const ranked = clear.map((r) => r.id);
     const firsts = ranked.filter((id) => rankOf.get(id) === 1);

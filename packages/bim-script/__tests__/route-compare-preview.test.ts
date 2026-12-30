@@ -117,6 +117,26 @@ describe("routes.comparePreview", () => {
     expect(r.best).toBe("limit");
   });
 
+  it("rejects per-point changes to the common height", async () => {
+    // A RoutePoint stored in a variable fits PlanPoint but routes.along reads its height.
+    const raised = { ...at(1000, 0), height: mm(4800) };
+    await expect(compare(model, { choices: [{ id: "rise", via: [raised] }] })).rejects.toThrow(/via 1.*height/);
+    await expect(compare(model, { start: raised })).rejects.toThrow(/start.*height/);
+    await expect(compare(model, { end: raised })).rejects.toThrow(/end.*height/);
+    const styled = { ...at(1000, 0), riseStyle: "45" };
+    await expect(compare(model, { choices: [{ id: "style", via: [styled] }] })).rejects.toThrow(/via 1.*riseStyle/);
+  });
+
+  it("anchors a length tie at the shortest route regardless of input order", async () => {
+    // Lengths 11000, 11000.07 and 11000.14 mm. The last cannot tie the first within 0.1 mm.
+    const choices = [2500, 2500.035, 2500.07].map((y, i) => ({ id: String(i), via: detour(y) }));
+    for (const order of [choices, [...choices].reverse()]) {
+      const r = await compare(model, { choices: order });
+      expect(choices.map((c) => byId(r, c.id)?.rank)).toEqual([1, 1, 3]);
+      expect(r.best).toBeNull();
+    }
+  });
+
   it("is clear of a wall far from every choice", async () => {
     const far = build([wall("W9", 20_000, -1500, 1500)]);
     const r = await compare(far, { obstacles: ["W9"], choices: [{ id: "direct", via: [] }] });
