@@ -47,7 +47,7 @@ export function showcaseRateTableSheet(model: ModelState): Command[] {
   const pricedCodes = [...new Set(priced.lines.map((l) => `${csi(l.system, l.code)} | ${l.measure} | ${l.per}`))].sort();
   const noRate = [...new Map(priced.noRate.filter((l) => l.system === "firm:csi_2018").map((l) => [l.code, l])).values()].sort((a, b) => a.code.localeCompare(b.code));
   return [
-    { type: "create_sheet", sheetId: RATE_TABLE_SHEET, number: "G-953", name: "UNIT RATES FROM A PASTED TABLE", discipline: "general", group: "General", sortOrder: 953, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: RATE_TABLE_SHEET, number: "G-953", name: "PASTED UNIT RATES", discipline: "general", group: "General", sortOrder: 953, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g953-rate-table", ownerId: RATE_TABLE_SHEET, at: { x: 19, y: 21 }, width: 300, textSize: 2.5,
       paragraphs: [
