@@ -1859,15 +1859,17 @@ test("a reconnected assistant can discover and follow namespace pages or open th
     expect(schema?.required ?? []).not.toContain("offset");
     const next = await call(fresh, tool, { ...args, offset: page.next_offset });
     expect(next).toMatchObject({ namespace: args.namespace, search: args.search });
-    const names = (next.recipes as { name: string }[]).map(r => r.name);
+    const functions = (next.functions as { name: string }[]).map(f => f.name);
+    const names = [...functions, ...(next.recipes as { name: string }[]).map(r => r.name)];
+    expect(names).toContain("routes.setBranchSystem");
     expect(names).toContain("Grade a vent header back to its stack");
 
-    // A cached schema still exposes topic, so both clients can reach the same recipes.
+    // A cached schema still exposes topic, so both clients can reach the same functions and recipes.
     expect(page.remaining_topics).toEqual(names);
     expect(page.read_more).toContain("topic");
     for (const topic of names) {
       expect(await call(fresh, tool, { topic, target_add_ons: args.target_add_ons })).toMatchObject({
-        name: topic, kind: "recipe", example: expect.any(String),
+        name: topic, kind: functions.includes(topic) ? "function" : "recipe", example: expect.any(String),
       });
     }
   } finally { await fresh.close(); }
@@ -3264,6 +3266,16 @@ test("a branch sheet draws the same linked plan underlay as Main, and a copy tha
     }
     const pdf = 'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });';
     expect(answer(await run(pdf, { branch }))).toMatchObject({ exported_files: [{ metadata: { counts: { linkedPlans: 1 } } }] });
+
+    // One file drawn and one left out: the picture keeps the first and names the second. No PDF is made without it.
+    plans.mockImplementation(async (...args) => ({ ...await cuts(...args), skipped: [{ referenceId: "services", label: "Services", reason: "The file could not be read." }] }));
+    const without = await run(proof, { branch });
+    expect(answer(without).render_note).toMatch(/"Mechanical plan".*"Services": The file could not be read\./);
+    expect(picture(without)).toBe(picture(onMain));
+    const stopped = answer(await run(pdf, { branch }));
+    expect(stopped.exported_files).toBeUndefined();
+    expect(stopped.export_note).toMatch(/"Services": The file could not be read\..*hide it in the view/);
+    plans.mockImplementation(cuts);
 
     // A private copy may not read Main's links. Its picture says what it leaves out, and its PDF is withheld.
     const principal = (await app.db.userByEmail("owner@example.com"))!;
