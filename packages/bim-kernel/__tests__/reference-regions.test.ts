@@ -118,3 +118,59 @@ describe("reference page regions at their own scale", () => {
     expect(calibrateReferenceRegionScale({ id: "e", name: "E", rect: { min: { x: 10, y: 10 }, max: { x: 100, y: 100 } }, a: { x: 20, y: 20 }, b: { x: 20, y: 20 }, distanceMm: 10 }, pageSize, regions)).toMatch(/two different points/);
   });
 });
+
+describe("mixed scale geometry and review", () => {
+  const across = [{ x: 150, y: 200 }, { x: 395, y: 200 }];
+  const outside = [{ x: 190, y: 140 }, { x: 395, y: 140 }, { x: 395, y: 295 }, { x: 190, y: 295 }];
+  const inside = [{ x: 210, y: 200 }, { x: 310, y: 200 }];
+  const accept: Command = { type: "review_reference_measurement", underlayId, measurementId: "m1", review: "accepted", observedDigest: digest, note: "Checked" };
+
+  it("checks the path between length picks but leaves counts and disconnected areas independent", () => {
+    const m = withDetail();
+    const input = { expectedMmPerUnit: 100, points: across };
+    expect(message(tryCommit(m, record(input)))).toMatch(/crosses the edge of Detail 3/);
+    expect(page(commit(m, record({ ...input, kind: "count" }))).referenceMeasurements?.[0]?.quantity.value).toBe(2);
+    const separate = commit(m, record({
+      kind: "area", expectedMmPerUnit: 100,
+      outlines: [[{ x: 120, y: 160 }, { x: 130, y: 160 }, { x: 130, y: 170 }], [{ x: 385, y: 160 }, { x: 395, y: 160 }, { x: 395, y: 170 }]],
+    }));
+    expect(page(separate).referenceMeasurements?.[0]?.quantity.value).toBeCloseTo(1);
+  });
+
+  it("checks enclosed details and closing edges, while allowing an entire detail inside a deduction", () => {
+    const m = withDetail();
+    const input = { expectedMmPerUnit: 100, kind: "area" as const };
+    expect(message(tryCommit(m, record({ ...input, points: outside })))).toMatch(/Detail 3/);
+    expect(message(tryCommit(m, record({ ...input, points: [across[0]!, { x: 150, y: 100 }, { x: 395, y: 100 }, across[1]!] })))).toMatch(/Detail 3/);
+    const excluded = [{ x: 195, y: 145 }, { x: 390, y: 145 }, { x: 390, y: 290 }, { x: 195, y: 290 }];
+    const ok = commit(m, record({ ...input, points: outside, deductions: [excluded] }));
+    expect(page(ok).referenceMeasurements?.[0]?.quantity.value).toBeCloseTo((205 * 155 - 195 * 145) / 100);
+  });
+
+  it("invalidates an accepted page reading newly covered by a detail without rewriting its quantity", () => {
+    const accepted = commit(commit(calibrated(), record({ expectedMmPerUnit: 100, points: inside })), accept);
+    const now = commit(accepted, region());
+    const row = quantityHandoff(now, { observedDigests: new Map([[underlayId, digest]]) }).pdfMeasurements[0];
+    expect(row).toMatchObject({ status: "stale", value: 10 });
+    expect(message(tryCommit(now, { ...accept, note: "Rechecked" }))).toMatch(/Measure again/);
+  });
+
+  it("keeps a page's region local across a second page of the same PDF and detects a removed region", () => {
+    let m = commit(withDetail(), record({ points: inside }));
+    const level = Object.values(m.elements).find((e) => e.kind === "level")!;
+    const second = "ref-page-2";
+    m = commit(m, { type: "place_underlay", underlayId: second, levelId: level.id, source: { ...source, page: 2 } });
+    m = commit(m, { type: "calibrate_underlay", underlayId: second, calibration, expectedDigest: digest });
+    m = commit(m, region({ underlayId: second, distanceMm: 1250 }));
+    m = commit(m, record({ underlayId: second, measurementId: "m2", points: inside, expectedMmPerUnit: 25 }));
+    const gone = { ...m, elements: { ...m.elements, [underlayId]: { ...page(m), referenceRegions: [] } } };
+    const rows = quantityHandoff(gone).pdfMeasurements;
+    expect(rows.find((r) => r.id === "m1")).toMatchObject({ status: "stale", value: 2, region: { mmPerUnit: 20 } });
+    expect(rows.find((r) => r.id === "m2")).toMatchObject({ status: "pending", value: 2.5, region: { mmPerUnit: 25 } });
+  });
+
+  it("does not record a new regional measurement if a connected peer cannot read its calibration", () => {
+    const older = (feature: string) => feature !== REFERENCE_REGIONS_FEATURE;
+    expect(message(tryCommit(withDetail(), record({ points: inside }), older))).toMatch(/does not store page regions/);
+  });
+});

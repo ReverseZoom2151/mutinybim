@@ -21,10 +21,12 @@ export function referenceMeasurementStatus(underlay: DrawingUnderlay, row: Refer
   if (source.format !== "pdf" || source.provider !== row.source.provider || source.ref !== row.source.ref ||
       source.page !== row.source.page || source.sourceDigest !== row.source.sourceDigest ||
       calibration?.mmPerUnit !== row.calibration.mmPerUnit || (observedDigest !== undefined && observedDigest !== row.source.sourceDigest)) return "stale";
-  if (row.region) {
-    // The region was moved, rescaled or removed since: the figure no longer matches the page.
-    const now = underlay.referenceRegions?.find((r) => r.id === row.region?.id);
-    if (!now || now.mmPerUnit !== row.region.mmPerUnit || !sameRect(now.rect, row.region.rect)) return "stale";
+  // A newly named or moved detail can cover a reading taken at the page scale.
+  // Recheck the original geometry without changing the scale or quantity on the record.
+  if (row.region || underlay.referenceRegions?.length) {
+    const now = referenceRegionFor(underlay.referenceRegions ?? [], row.points, row.kind, row.otherOutlines, row.deductions);
+    if (typeof now === "string" || now?.id !== row.region?.id) return "stale";
+    if (now && row.region && (now.mmPerUnit !== row.region.mmPerUnit || !sameRect(now.rect, row.region.rect))) return "stale";
   }
   return row.review === "accepted" && observedDigest === undefined ? "unverified" : row.review;
 }
@@ -201,15 +203,33 @@ export function calibrateReferenceRegionScale(
   return mmPerUnit;
 }
 
-/**
- * The region a measurement sits in. Null when no point is inside any region (the page's scale applies). A string
- * when the points are split: some inside a region and some outside it, which would mix two scales in one figure.
- */
-export function referenceRegionFor(regions: readonly ReferenceRegion[], points: readonly Vec2[]): ReferenceRegion | null | string {
+/** Counts are independent picks. Lengths follow an open path. Each area has closed outlines less its deductions. */
+export function referenceRegionFor(
+  regions: readonly ReferenceRegion[], points: readonly Vec2[], kind: ReferenceMeasurementKind = "count",
+  otherOutlines: readonly (readonly Vec2[])[] = [], deductions: readonly (readonly Vec2[])[] = [],
+): ReferenceRegion | null | string {
+  if (!regions.length) return null;
+  const outlines = [points, ...otherOutlines];
+  const rings = [...outlines, ...deductions];
+  const picks = rings.flat();
   for (const region of regions) {
-    const inside = points.filter((p) => inRect(p, region.rect)).length;
-    if (inside === points.length && inside > 0) return region;
-    if (inside > 0) return `This measurement crosses the edge of ${region.name}, which is drawn at its own scale. Measure inside ${region.name} and outside it separately.`;
+    const inside = picks.filter((p) => inRect(p, region.rect)).length;
+    // A rectangle is convex: when all picks are inside, all edges are too.
+    if (inside === picks.length && inside > 0) return region;
+    if (inside > 0 || (kind !== "count" && crossesRegion(region.rect, kind, outlines, deductions)))
+      return `This measurement crosses the edge of ${region.name}, which is drawn at its own scale. Measure inside ${region.name} and outside it separately.`;
   }
   return null;
+}
+
+/** Even when all picks are outside a rectangle, an edge can pass through it or an area can surround it. */
+function crossesRegion(rect: PageRect, kind: "length" | "area", outlines: readonly (readonly Vec2[])[], deductions: readonly (readonly Vec2[])[]): boolean {
+  const { min, max } = rect;
+  const box = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }];
+  if (kind === "length") {
+    const path = geometryAt(outlines, 0);
+    return path.some((b, i) => i > 0 && box.some((c, j) => intersects(geometryAt(path, i - 1), b, c, geometryAt(box, (j + 1) % 4))));
+  }
+  if (outlines.some((ring) => edgesMeet(ring, box)) || deductions.some((ring) => edgesMeet(ring, box))) return true;
+  return outlines.some((ring) => insideRing(min, ring)) && !deductions.some((ring) => insideRing(min, ring));
 }

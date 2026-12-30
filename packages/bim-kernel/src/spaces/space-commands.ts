@@ -1468,8 +1468,10 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   const first = rings[0];
   if (!first) refuse("invalid_value", "Pick the points to measure on the page", [u.id]);
   // A measurement wholly inside a named region uses the region's scale; one that crosses a region's edge is refused.
-  const region = referenceRegionFor(u.referenceRegions ?? [], [...rings.flat(), ...(c.deductions ?? []).flat()]);
+  const region = referenceRegionFor(u.referenceRegions ?? [], first, c.kind, rings.slice(1), c.deductions);
   if (typeof region === "string") refuse("invalid_value", region, [u.id]);
+  if (region && !peerReadsServiceFeature(REFERENCE_REGIONS_FEATURE))
+    refuse("invalid_value", "This model server does not store page regions at their own scale yet.");
   const mmPerUnit = region ? region.mmPerUnit : u.calibration.mmPerUnit;
   if (!region && c.expectedMmPerUnit !== mmPerUnit)
     refuse("invalid_value", "The page scale has changed or isn't set. Check the scale and draw the measurement again", [u.id]);
@@ -1516,9 +1518,10 @@ function calibrateReferenceRegion(model: ModelState, c: Extract<SpaceDesignComma
   if (typeof mmPerUnit === "string") refuse("invalid_value", mmPerUnit, [u.id]);
   const next = { ...region, mmPerUnit };
   if (before && JSON.stringify(before) === JSON.stringify(next)) refuse("invalid_value", "The region hasn't changed", [u.id]);
-  put(e, { ...u, referenceRegions: before ? regions.map((r) => r.id === c.regionId ? next : r) : [...regions, next] });
-  const inside = before ? (u.referenceMeasurements ?? []).filter((r) => r.region?.id === c.regionId).length : 0;
-  e.summary.push(`${before ? "Recalibrated" : "Named"} ${c.name} on ${source.name} at ${referenceRegionScaleText(mmPerUnit)}${inside ? `. ${plural(inside, "measurement")} taken in it must be measured again` : ""}. Model quantities didn't change`);
+  const updated = { ...u, referenceRegions: before ? regions.map((r) => r.id === c.regionId ? next : r) : [...regions, next] };
+  put(e, updated);
+  const stale = (u.referenceMeasurements ?? []).filter((r) => referenceMeasurementStatus(updated, r) === "stale" && referenceMeasurementStatus(u, r) !== "stale").length;
+  e.summary.push(`${before ? "Recalibrated" : "Named"} ${c.name} on ${source.name} at ${referenceRegionScaleText(mmPerUnit)}${stale ? `. ${plural(stale, "measurement")} must be measured again` : ""}. Model quantities didn't change`);
   return done(e);
 }
 
