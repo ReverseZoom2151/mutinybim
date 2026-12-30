@@ -7,6 +7,8 @@
 import { defineScript, documents } from "@permitzip/bim-script";
 
 const programme = "underlay-g949-programme";
+// Keep the stored digest of the file whose dates you confirmed. Update both together after a reissue.
+const confirmedFile = `sha256:${"6d0a".repeat(16)}`;
 /** A small box around one bar end on page 1, as fractions of the page from its top left. */
 const at = (left: number, top: number) => ({ kind: "pdf_page", page: 1, region: { left, top, right: left + 0.026, bottom: top + 0.1 } });
 
@@ -31,6 +33,10 @@ export default defineScript({
           endExclusive: { state: "pending", locator: at(0.925, 0.669) } },
       ],
     });
+    if (review.source.sourceDigest !== confirmedFile) {
+      ctx.report("Programme from a PDF Gantt", { note: "The linked file changed or has no stored digest. Confirm the dates on the current programme page." });
+      return;
+    }
     ctx.report("Programme from a PDF Gantt", {
       source: review.source, confirmed: review.confirmedCount, pending: review.pendingCount, invalid: review.invalidCount,
       rows: review.rows.map((row) => ({ id: row.id, label: row.label, status: row.status, start: row.start, endExclusive: row.endExclusive, pending: row.pending, reason: row.reason })),

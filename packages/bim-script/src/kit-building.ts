@@ -14,7 +14,7 @@ const roofShapeOf = (s: RoofShapeSpec): RoofShape =>
       : s.form === "dutch_hip" ? { form: s.form, directionDeg: s.directionDeg, rise: s.rise, gabletMm: mm(s.gabletIn, "The gablet") }
         : s.form === "arched" ? { form: s.form, directionDeg: s.directionDeg, riseMm: mm(s.height, "The arch's height"), segments: s.segments } : s;
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
-import { STAIR_TREAD_KEY, STAIR_TREAD_FROM_RUN_KEY, asRoof, roofShapeZones, type RoofShape, roofHolesCommand, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
+import { STAIR_TREAD_KEY, STAIR_TREAD_FROM_RUN_KEY, asRoof, roofShapeZones, type RoofShape, roofHolesCommand, encodeRailingPath, encodeSweepPoints, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { isReadonlyArray, componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop, withMovedLineEnd, distanceToOutline, pointInOutline, segmentSpansInOutline, type SimilarSpaces } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { buttFooting as buttFootingImpl, unbuttFooting as unbuttFootingImpl, type ButtFootingResult, type ButtFootingSpec, type UnbuttFootingResult, type UnbuttFootingSpec } from "./kit-footing-butt";
@@ -1937,6 +1937,15 @@ export interface SetPartClassSpec {
 }
 const SET_PART_CLASS_OPTIONS = knownOptionKeys<SetPartClassSpec>({ parts: true, type: true, classId: true });
 
+/** `equipment.setDiscipline`: the parts, and the trade they belong to. */
+export interface SetPartDisciplineSpec {
+  /** The placed parts: ids, or what `equipment.place` returned. */
+  readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** `"plumbing"`, `"mechanical"`, … or null for the discipline the part's category gives it. */
+  readonly discipline: string | null;
+}
+const SET_PART_DISCIPLINE_OPTIONS = knownOptionKeys<SetPartDisciplineSpec>({ parts: true, discipline: true });
+
 /** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab or roof they stand on there. */
 export interface ChangeLevelSpec {
   /** The placed parts: ids, or what `equipment.place` returned. */
@@ -3327,7 +3336,9 @@ export const building = {
     // (`elements:create_long_values`); an older model server takes 400 characters, about 30 to 40 corners.
     const sectionCorners = sweepSectionCorners(section);
     if (sectionCorners > SWEEP_SECTION_MAX_CORNERS) throw new ScriptRunError(`building.sweep: the section has ${sectionCorners} corners; give at most ${SWEEP_SECTION_MAX_CORNERS}.`);
-    const sectionText = encodeRailingPath(section);
+    const fine = encodeSweepPoints(section);
+    // An older server keeps 0.1 mm whatever it is sent, so a section that fits there only at 0.1 mm still goes.
+    const sectionText = fine.length > PARAM_TEXT_DEFAULT_MAX && !hasSliceFeature(ctx, ELEMENTS_CREATE_LONG_VALUES_FEATURE) ? encodeRailingPath(section) : fine;
     if (sectionText.length > PARAM_TEXT_DEFAULT_MAX && !hasSliceFeature(ctx, ELEMENTS_CREATE_LONG_VALUES_FEATURE)) {
       throw new ScriptRunError(`building.sweep: the model server this model is open on is an older version that takes a sweep's section as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters (about 30 to 40 corners), and this section of ${sectionCorners} corners needs ${sectionText.length} characters. Try again once the server is updated, or draw the section with fewer corners.`);
     }
@@ -4368,6 +4379,23 @@ export const building = {
     ctx.edit({ type: "move_elements", ids: typeof ids === "string" ? [ids] : [...ids], delta: planMm(delta, "Delta") });
   },
   /**
+   * Move a whole slab without drawing it again: across by `by`, up or down by `rise` (negative lowers), or both. Its holes, slope
+   * and turned-down edges go with it, and it keeps its id, thickness, area and values. Parts standing on it follow, with what is
+   * mounted on them and their connected runs. Walls bound to its surface are measured again where it lands. Refused in words, and
+   * nothing moves, when a wall would lose the surface it is tied to, a connected run can't follow, or something is locked.
+   * Pipes and ducts that only pass through a hole stay: check clashes after.
+   */
+  moveSlab(ctx: ScriptContext, slabId: string, move: { readonly by?: PlanPoint; readonly rise?: Measure }): void {
+    if (!move.by && !move.rise) throw new ScriptRunError("building.moveSlab needs `by`, `rise` or both: how far across, and how far up or down.");
+    onWorking(ctx, "building.moveSlab", (model) => {
+      const el = model.elements[slabId];
+      if (!el) throw new ScriptRunError(`"${slabId}" isn't in the script's model. Check the id, and include "slab" in reads.kinds.`);
+      if (el.kind !== "slab") throw new ScriptRunError(`"${slabId}" is ${/^[aeiou]/.test(el.kind) ? "an" : "a"} ${el.kind.replace(/[._]/g, " ")}, not a slab; building.moveSlab moves slabs only.`);
+    });
+    const dzMm = move.rise ? mm(move.rise, "Rise") : 0;
+    ctx.edit({ type: "move_elements", ids: [slabId], delta: move.by ? planMm(move.by, "By") : { x: 0, y: 0 }, ...(dzMm !== 0 ? { dzMm } : {}) });
+  },
+  /**
    * Copy beams, columns, footings and parts by a plan delta, as Copy and Paste in the editor do; returns the new ids in the order
    * given. A copy keeps its level, heights, section, material and values and starts unlocked with no mark and no IFC identity.
    * A reference or anchor between two copied elements joins their copies; one to an element left behind is dropped.
@@ -5007,7 +5035,8 @@ export const building = {
    * from the wall's start to its end; `from` and `to` are along the wall, `bottom` and `top` above its foot, `depth` in from the
    * face. Leave out `from` or `to` and it runs to that end of the wall, wherever that end goes. Say the same `id` again to
    * replace it; without an `id` every run adds another. Refused, with what to do: past the edge of the wall, almost no wall left behind it,
-   * over a door, a window or another recess on that face, or where another wall meets it. The wall's line, thickness and doors don't change. Returns its id.
+   * across a door's or window's jamb or head, over another recess on that face, or where another wall meets it. One that takes a
+   * door in whole lands: the door stays in the wall behind it. The wall's line, thickness and doors don't change. Returns its id.
    */
   wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string {
     return wallRecessImpl(ctx, spec);
@@ -6153,7 +6182,7 @@ export interface PlaceSpec {
   readonly onPointComponent?: string;
   /** Keep the supplied plan point and level height. Opt in to moving with a straight beam in plan. */
   readonly onBeam?: BeamMountSpec;
-  /** Registered discipline for this instance. Omit to use the part category’s discipline. */
+  /** Registered discipline for this instance. Omit to use the part category’s discipline. `"general"` names none: a part whose type came from IFC is then drawn in ink by the disciplines its IFC class belongs to, and any other part only by a view set to `general` or to no discipline. */
   readonly discipline?: PlacePart["discipline"];
   readonly zone?: string;
   readonly id?: string;
@@ -6449,6 +6478,23 @@ export const equipment = {
   },
 
   /**
+   * Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full
+   * and others leave them grey: a booster made as mechanical equipment, put on its plumbing sheet. Each part keeps
+   * its id, place, values and connections, and its type and every other part of that category stay as they are.
+   * Refused: a discipline the model doesn't know, or one that what the part connects to rules out (a pump with
+   * water ports as fire protection). `null` goes back to the category's own. To change one view only, leave the
+   * part alone and give the view `categoryOverrides: { <category>: { halftone: false } }`.
+   */
+  setDiscipline(ctx: ScriptContext, spec: SetPartDisciplineSpec): readonly string[] {
+    assertKnownOptions(spec, SET_PART_DISCIPLINE_OPTIONS, "equipment.setDiscipline");
+    const ids = [...new Set(placedPartIds(spec.parts))];
+    if (ids.length === 0) throw new ScriptRunError("equipment.setDiscipline needs at least one part.");
+    if (spec.discipline !== null && typeof spec.discipline !== "string") throw new ScriptRunError('equipment.setDiscipline needs `discipline`: "plumbing", "mechanical" or another the model knows, or null for the category\'s own.');
+    for (const chunk of chunkElementIds(ids)) ctx.edit({ type: "set_part_discipline", elementIds: chunk, discipline: spec.discipline });
+    return ids;
+  },
+
+  /**
    * Moves placed parts to another level (`set_part_level`). Each keeps its id,
    * type, mark, values, plan position, rotation, its service links and the
    * runs joined to it. `keep: "offset"` (default) keeps its height above the
@@ -6521,6 +6567,18 @@ export const equipment = {
       mounted.push({ partId, wallId: resolved.host.elementId, side: resolved.host.side, stationMm: resolved.host.stationMm });
     }
     return mounted;
+  },
+
+  /**
+   * Say which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall. Clash
+   * checks then leave out the overlap with that element, for as long as the part stands inside it. What comes out of it
+   * is `cast-in-host`, and every other clash of the part stays. Nothing moves. Null takes the statement off.
+   *
+   * A sleeve, hollow right through, has to come out at both faces of its wall or slab instead. What is wholly in its
+   * bore there, a pipe or a damper, meets no wall and is listed as a penetration to seal.
+   */
+  castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void {
+    ctx.edit({ type: "set_cast_in", partIds: typeof partIds === "string" ? [partIds] : [...partIds], hostId: host });
   },
 
   /**

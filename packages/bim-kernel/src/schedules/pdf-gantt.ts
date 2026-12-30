@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { isPlannedDate } from "../construction/stage-dates";
+import { isLiveElement } from "../store";
+import type { BimElement } from "../types";
 
 /**
  * A programme read from a PDF Gantt chart by dates a person confirms on the page (#2357).
@@ -28,6 +31,12 @@ export interface PdfGanttSource {
   readonly page: number;
   /** The digest stored on the underlay at intake, or null when the link has none. */
   readonly sourceDigest: string | null;
+}
+
+/** Identify the live page the person read, using the file information stored by the host. */
+export function pdfGanttSourceOf(page: BimElement | undefined): PdfGanttSource | null {
+  if (!isLiveElement(page) || page.kind !== "drawing_underlay" || page.source.format !== "pdf") return null;
+  return { underlayId: page.id, name: page.source.name, page: page.source.page ?? 1, sourceDigest: page.source.sourceDigest ?? null };
 }
 
 export type PdfGanttRowStatus = "confirmed" | "pending" | "invalid";
@@ -73,14 +82,6 @@ const regionSchema = z.looseObject({
 const endpointSchema = z.looseObject({ state: z.string(), locator: z.unknown(), date: z.unknown().optional() });
 const rowSchema = z.looseObject({ id: z.unknown(), label: z.unknown(), start: z.unknown(), endExclusive: z.unknown() });
 
-/** A real calendar day written as YYYY-MM-DD. */
-function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
-  const day = new Date(Date.UTC(y, m - 1, d));
-  return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
-}
-
 type Endpoint = { readonly ok: true; readonly value: PdfGanttEndpoint } | { readonly ok: false; readonly reason: string };
 
 function readEndpoint(raw: unknown, name: "start" | "end", source: PdfGanttSource): Endpoint {
@@ -102,7 +103,7 @@ function readEndpoint(raw: unknown, name: "start" | "end", source: PdfGanttSourc
     return { ok: true, value: { state: "pending", locator: locatorOut } };
   }
   if (state !== "confirmed") return { ok: false, reason: `The ${name} state must be "confirmed" or "pending".` };
-  if (typeof date !== "string" || !isCalendarDate(date)) {
+  if (typeof date !== "string" || !isPlannedDate(date)) {
     return { ok: false, reason: `The ${name} is confirmed but its date is not a real day written as YYYY-MM-DD.` };
   }
   return { ok: true, value: { state: "confirmed", locator: locatorOut, date } };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command, ModelState } from "@permitzip/bim-kernel";
-import { reviewPdfGantt, type PdfGanttPageRegion, type PdfGanttReview } from "@permitzip/bim-kernel/schedules";
+import { pdfGanttSourceOf, reviewPdfGantt, type PdfGanttPageRegion, type PdfGanttReview } from "@permitzip/bim-kernel/schedules";
 
 /**
  * G-949 (#2357): a programme read from a PDF Gantt chart by dates a person confirmed on the page.
@@ -71,11 +71,9 @@ export function pdfGanttTableRows(review: PdfGanttReview): { label: string; id: 
 
 /** The review the sheet prints: the layout above, checked against the linked page on this model. */
 export function showcasePdfGanttReview(model: ModelState): PdfGanttReview {
-  const underlay = model.elements[PDF_GANTT_UNDERLAY];
-  if (underlay?.kind !== "drawing_underlay" || underlay.source.format !== "pdf") throw new Error("G-949 needs its linked programme page.");
-  return reviewPdfGantt({ rows: PDF_GANTT_LAYOUT.rows }, {
-    underlayId: underlay.id, name: underlay.source.name, page: underlay.source.page ?? 1, sourceDigest: underlay.source.sourceDigest ?? null,
-  });
+  const source = pdfGanttSourceOf(model.elements[PDF_GANTT_UNDERLAY]);
+  if (!source || source.sourceDigest !== PDF_GANTT_DIGEST) throw new Error("G-949 needs the programme page used to confirm its dates.");
+  return reviewPdfGantt({ rows: PDF_GANTT_LAYOUT.rows }, source);
 }
 
 /** Sheet G-949: the linked programme page, and the bands read from it by confirmed dates. */

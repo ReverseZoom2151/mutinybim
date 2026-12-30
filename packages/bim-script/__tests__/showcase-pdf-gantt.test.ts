@@ -53,3 +53,20 @@ it("refuses a drawing that is not a linked PDF, in words", async () => {
   await expect(run("cad-arch-plan-l1")).rejects.toThrow("is a DWG file. Link the programme as a PDF.");
   await expect(run("no-such-page")).rejects.toThrow("is no linked drawing this script read");
 });
+
+it("does not attribute confirmed dates to a removed or replaced programme", async () => {
+  const model = showcase();
+  const page = model.elements[PDF_GANTT_UNDERLAY];
+  if (page?.kind !== "drawing_underlay") throw new Error("G-949 needs its PDF");
+  const gone = { ...page, deleted: true };
+  const replacement = { ...page, source: { ...page.source, sourceDigest: `sha256:${"ac".repeat(32)}` } };
+  for (const change of [gone, replacement]) {
+    const edited = { ...model, elements: { ...model.elements, [page.id]: change } };
+    expect(() => showcasePdfGanttReview(edited)).toThrow(/programme page used to confirm/);
+    const out = await runScript(pdfGanttAnchors, { slice: sliceModel(edited, pdfGanttAnchors.manifest.reads, [], []), values: {}, scriptHash: "sha256:g949-reissued" });
+    if (out.kind !== "edits") throw new Error("expected a read-only report");
+    const report = out.report?.find((r) => r.label === "Programme from a PDF Gantt")?.value;
+    expect(report).toHaveProperty("note");
+    expect(report).not.toHaveProperty("rows");
+  }
+});
