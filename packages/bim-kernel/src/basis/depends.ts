@@ -1,8 +1,8 @@
 import type { PackSet } from "../packs/set";
 import { activePackSet } from "../packs/scope";
 import type { BimElement } from "../types";
-import { readBasis } from "./read";
-import { BASIS_NOT_RECORDED, basisTable, readStoredBasis, type BasisId, type ValueBasis } from "./types";
+import { readBasis, storedValueBasis } from "./read";
+import { BASIS_NOT_RECORDED, basisTable, type BasisId, type ValueBasis } from "./types";
 
 /**
  * What a result depends on, read off the records it used (#2315). A result
@@ -50,12 +50,6 @@ function wordsOf(basis: ValueBasis | null, set: PackSet): string {
   return basisTable(set).row(basis.maturity)?.label ?? basis.maturity;
 }
 
-function ownValueBasis(el: BimElement, key: string): ValueBasis | null {
-  const per = (el as { readonly valueBasis?: unknown }).valueBasis;
-  if (typeof per !== "object" || per === null || Array.isArray(per) || !Object.hasOwn(per, key)) return null;
-  return readStoredBasis((per as Readonly<Record<string, unknown>>)[key]);
-}
-
 /**
  * The inputs one reference adds. A value with its own entry reads it; a value
  * without one reads the record's. A value with its own entry on a record that
@@ -68,13 +62,14 @@ export function basisInputsOf(el: BimElement, key?: string, set: PackSet = activ
   const recordBasis = record.known ? record.basis : null;
   const recordInput: BasisInput = { ...ref, basis: recordBasis, words: wordsOf(recordBasis, set), from: recordBasis ? "record" : "none" };
   if (key === undefined) return [recordInput];
-  const own = ownValueBasis(el, key);
+  const own = storedValueBasis(el, key);
   if (!own) return [recordInput];
   const valueInput: BasisInput = { ...ref, basis: own, words: wordsOf(own, set), from: "value" };
   const table = basisTable(set);
   const ownRow = table.row(own.maturity);
   const recordRow = recordBasis ? table.row(recordBasis.maturity) : undefined;
-  if (ownRow && recordRow && recordRow.order < ownRow.order) {
+  // If either rung is unknown, neither can safely supersede the other.
+  if (recordBasis && (!ownRow || !recordRow || recordRow.order < ownRow.order)) {
     const { key: _key, ...whole } = recordInput;
     return [whole, valueInput];
   }

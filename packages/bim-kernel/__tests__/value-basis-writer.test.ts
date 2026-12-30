@@ -6,6 +6,7 @@
  * command wrote `valueBasis` or `provenance.basis`, and nothing named a result's placeholders.
  */
 import { z } from "zod";
+import { intentHolds } from "../src/command-core";
 import { asElementId, DEFAULT_SETTINGS, withUpgradePolicy, type BimElement, type ExecuteResult, type ModelState } from "../src";
 import { basisInputsOf, readValueBasis, summarizeBasis, VALUES_BASIS_FEATURE } from "../src/basis";
 import { elementCommandSchemas, executeElementCommand } from "../src/elements";
@@ -66,6 +67,21 @@ describe("set_element_basis", () => {
     expect(r.summary?.join(" ")).toMatch(/Recorded .* height as rule of thumb \(old_drawings: 1962 section A\)/);
   });
 
+  it("can verify setting and clearing a record or a dotted value key", () => {
+    for (const key of [undefined, "qto.length"]) {
+      const set = { type: "set_element_basis", elementId: "w1", key };
+      const first = run(model(), { ...set, basis: measured });
+      if (!first.ok) throw new Error(first.error.message);
+      const clear = run(first.model, { ...set, basis: null });
+      if (!clear.ok) throw new Error(clear.error.message);
+      expect(first.intents).toHaveLength(1);
+      expect(clear.intents).toHaveLength(1);
+      expect(first.intents.every((intent) => intentHolds(first.model, intent))).toBe(true);
+      expect(first.intents.some((intent) => intentHolds(clear.model, intent))).toBe(false);
+      expect(clear.intents.every((intent) => intentHolds(clear.model, intent))).toBe(true);
+    }
+  });
+
   it("refuses an unknown rung, an unknown source, a misspelled field and an older peer", () => {
     const set = { type: "set_element_basis", elementId: "w1", key: "height" };
     const rung = run(model(), { ...set, basis: { maturity: "guessed" } });
@@ -75,6 +91,13 @@ describe("set_element_basis", () => {
     expect(() => parse({ ...set, basis: { maturity: "assumed", flags: { byEye: true } } })).toThrow();
     const older = withUpgradePolicy((feature) => feature !== VALUES_BASIS_FEATURE, () => executeElementCommand(model(), parse({ ...set, basis: estimated })));
     expect(older.ok ? "" : older.error.message).toMatch(/older version/);
+  });
+
+  it("refuses to annotate a removed wall", () => {
+    const m = model();
+    const removed = { ...m, elements: { ...m.elements, w1: { ...m.elements["w1"]!, deleted: true } } };
+    const result = run(removed, { type: "set_element_basis", elementId: "w1", basis: measured });
+    expect(result).toMatchObject({ ok: false, error: { code: "element_not_found" } });
   });
 
   it("refuses a record that is not an element", () => {
@@ -96,6 +119,18 @@ describe("basisInputsOf and summarizeBasis", () => {
     expect(s.weakest).toBe("assumed");
     expect(s.placeholders).toHaveLength(2);
     expect(s.summary).toBe("Weakest: Assumed. Depends on 2 placeholders: wall w1, wall w1 height.");
+  });
+
+  it("keeps both the placeholder and the unranked basis when their order is unknown", () => {
+    const future = { maturity: "zz.future_rung" };
+    const assumed = { maturity: "assumed" };
+    for (const [record, field] of [[future, assumed], [assumed, future]]) {
+      const el = { ...model().elements["w1"]!, provenance: { basis: record }, valueBasis: { height: field } } as BimElement;
+      const result = summarizeBasis(basisInputsOf(el, "height"));
+      expect(result.weakest).toBe("assumed");
+      expect(result.unranked).toHaveLength(1);
+      expect(result.placeholders).toHaveLength(1);
+    }
   });
 
   it("says what is not recorded and what it can't rank, never guessing a rung", () => {

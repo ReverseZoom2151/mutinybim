@@ -46,3 +46,17 @@ it("refuses a result whose input changed after it was read, a key the record doe
   await expect(run((ctx) => { building.valueBasisResult(ctx, [{ elementId: "w1", key: "hieght" }], ([h]) => h); })).rejects.toThrow(/stores no value "hieght"/);
   await expect(run((ctx) => { building.setValueBasis(ctx, { elementId: "w1", key: "height", basis: { maturity: "measured" } }); }, ["elements:core"])).rejects.toThrow(/older version/);
 });
+
+it("keeps a calculation from changing the live wall or the next result's basis", async () => {
+  const out = await run((ctx) => {
+    building.setValueBasis(ctx, { elementId: "w1", basis: { maturity: "assumed" } });
+    const first = building.valueBasisResult(ctx, [{ elementId: "w1" }], ([wall]) => {
+      Reflect.set(wall as object, "height", 20);
+      return 1;
+    });
+    Reflect.set(first.inputs[0]?.basis as object, "maturity", "measured");
+    const next = building.valueBasisResult(ctx, [first, { elementId: "w1", key: "height" }], ([, h]) => h);
+    ctx.report("wall", { height: next.value, weakest: next.weakest });
+  });
+  expect(reported(out, "wall")).toEqual({ height: 3000, weakest: "assumed" });
+});

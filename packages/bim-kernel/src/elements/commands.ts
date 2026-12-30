@@ -44,14 +44,17 @@ import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "
 import { recessesOnPlacement } from "../joins/keep-recesses";
 import { wallWithCut } from "../hosting/wall-cut-command";
 import { currentSchemaVersion } from "../schema-version/registry";
-import { draftElements, elementsOfKind } from "../store";
+import { draftElements, elementsOfKind, isLiveElement } from "../store";
 import { strictCommands } from "../strict-commands";
-import { GLOBAL_PARTITION } from "../partition";
+import { disciplineSchema, GLOBAL_PARTITION } from "../partition";
+import { disciplineLabel, disciplineWriteProblem } from "../disciplines/registry";
+import { partLabelOf } from "../routing/validate";
+import { categoryDisciplineOf, partDisciplineProblem } from "./part-discipline";
 import { voidAboveWallTop } from "../hosting/voids";
 import { DRIVE_USE_ID } from "../part-model/drive";
 import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
 import { usablesOf } from "../use/usable";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
+import { OPENING_COMBINE_KEY, OPENING_CUT_KEYS, OPENING_PAST_TOP_KEY, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, openingArrangementProblem, openingRunsPastTop, openingsCombine, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { GRIDS_ARC_FEATURE } from "./create-feature";
@@ -157,6 +160,13 @@ export const elementCommandSchemas = strictCommands([
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     /** A class id (`zz.partition`); null clears an explicit class so recognition answers again. */
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (arch.wall, zz.partition)").nullable(),
+  }),
+  z.object({
+    /** Which trade placed parts belong to: what a view of that trade draws in full, and what other trades' views leave grey. */
+    type: z.literal("set_part_discipline"),
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** null: back to the discipline the part's category gives it. */
+    discipline: disciplineSchema.nullable(),
   }),
   z.object({
     type: z.literal("set_element_type"),
@@ -749,7 +759,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
   }
-  if (resize && host.kind === "wall") {
+  if (resize && host.kind === "wall" && !openingRunsPastTop(opening)) {
     const cut = OPENING_VOID_ROW.voidOf(opening, host, working);
     if (cut && voidAboveWallTop(host, cut))
       refuse("invalid_value", `The hole around the ${what} would reach above the top of ${elementName(host)}; shorten the opening or reduce the gap above it`, [opening.id, host.id]);
@@ -758,7 +768,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   for (const siblingId of hostedIds(resize ? model.elements : working, host.id)) {
     if (siblingId === opening.id) continue;
     const other = working[siblingId];
-    if (other?.kind !== "opening") continue;
+    if (other?.kind !== "opening" || openingsCombine(opening, other)) continue;
     // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
     if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
     if (resize) {
@@ -1214,6 +1224,31 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         summary = command.classId === null ? `Cleared the class of ${plural(targets.length, "element")}` : `Set ${plural(targets.length, "element")} to class ${command.classId}`;
         break;
       }
+      case "set_part_discipline": {
+        const targets = ids.map((id) => {
+          const el = classTarget(reader, id);
+          return el.kind === "part" ? el : refuse("wrong_kind", `${id} is a ${el.kind.replace(/_/g, " ")}, not a placed part. A run takes the discipline of its system`, [el.id]);
+        });
+        const moved: string[] = [];
+        for (const el of targets) {
+          reader.find(el.typeId);
+          const next = command.discipline ?? categoryDisciplineOf(model.elements, el);
+          const unknown = disciplineWriteProblem(next);
+          if (unknown) refuse("invalid_value", unknown, [el.id]);
+          const why = partDisciplineProblem(model.elements, el, next);
+          if (why) refuse("invalid_value", why, [el.id]);
+          const base = current(el);
+          if (!base.partition) refuse("invalid_value", `${partLabelOf(model.elements, base)} has no level, so it has no discipline to change`, [el.id]);
+          if (base.partition.discipline === next) continue;
+          write(el, { ...base, partition: { ...base.partition, discipline: next } });
+          valueWrites.push({ elementId: el.id, field: "partition.discipline", value: next });
+          moved.push(partLabelOf(model.elements, base));
+        }
+        const to = command.discipline === null ? "its category's own discipline" : disciplineLabel(command.discipline);
+        if (moved.length === 0) refuse("invalid_value", targets.length === 1 && targets[0] ? `${partLabelOf(model.elements, targets[0])} already belongs to ${to}` : `Those parts already belong to ${to}`, targets.map((t) => t.id));
+        summary = `Moved ${moved.length === 1 ? moved[0] : plural(moved.length, "part")} to ${to}`;
+        break;
+      }
       case "set_element_type": {
         // The building kinds, and add-on kinds whose row says how a type resizes them (a roof).
         const addOn: BimElement[] = [];
@@ -1424,6 +1459,13 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
             openingCutEdits.set(next.id, next);
+          }
+          // Taking either back means the opening has to fit, and stand clear, like any other.
+          if (next.kind === "opening" && (effValues[OPENING_PAST_TOP_KEY] !== undefined || effValues[OPENING_COMBINE_KEY] !== undefined)) {
+            const arrangeWhy = openingArrangementProblem(next.openingType.replace(/_/g, " "), next.openingType, effValues);
+            if (arrangeWhy) refuse("invalid_value", arrangeWhy, [next.id]);
+            if (effValues[OPENING_PAST_TOP_KEY] !== undefined) openingSillEdits.set(next.id, next);
+            if (effValues[OPENING_COMBINE_KEY] !== undefined) openingCutEdits.set(next.id, next);
           }
           // Clearing a round shape can activate previously ignored rectangular extensions.
           if (effValues[OPENING_SHAPE_KEY] !== undefined) {
@@ -1648,6 +1690,7 @@ type BasisCommand = Extract<ElementCommand, { type: "set_element_basis" }>;
 function setElementBasis(reader: TrackedReader, working: Record<string, BimElement>, command: BasisCommand): ExecuteResult {
   const { elementId, key, basis } = command;
   const el = reader.get(asElementId(elementId));
+  if (!isLiveElement(el)) refuse("element_not_found", `Element ${elementId} was removed.`, [asElementId(elementId)]);
   const addOn = !isCoreElement(el) && !isClassifiedElement(el);
   if (addOn && !(el.kind.includes(".") && kindRowOf(el.kind))) refuse("wrong_kind", `${elementId} is a ${el.kind.replace(/_/g, " ")}; where a value came from is recorded on building elements, zones, spaces, systems, runs, parts and add-on elements`, [el.id]);
   const name = addOn ? `${el.kind.split(".").pop()?.replace(/_/g, " ") ?? el.kind} ${el.id}` : elementName(el as CoreElement | ClassifiedElement);

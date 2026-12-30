@@ -1,5 +1,5 @@
 import { basisInputsOf, summarizeBasis, type BasisInput, type BasisSummary } from "@permitzip/bim-kernel/basis";
-import { storedField, type BimElement } from "@permitzip/bim-kernel";
+import { isLiveElement, storedField, type BimElement } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { onWorking } from "./working";
 
@@ -40,7 +40,16 @@ export function setValueBasis(ctx: ScriptContext, write: ValueBasisWrite): void 
 }
 
 // The records a result read, so a later result can tell when one changed under it.
-const READ = new WeakMap<object, ReadonlyMap<string, BimElement>>();
+type ResultReads = WeakMap<object, ReadonlyMap<string, BimElement>>;
+const readsByRun = new WeakMap<ScriptContext, ResultReads>();
+
+/** A result may be passed to user code and then used again. Never expose a working record's basis. */
+function snapshot(row: BasisInput): BasisInput {
+  const basis = structuredClone(row.basis);
+  if (basis?.source) Object.freeze(basis.source);
+  if (basis) Object.freeze(basis);
+  return Object.freeze({ ...row, basis });
+}
 
 function valueOf(el: BimElement, key: string | undefined): unknown {
   if (key === undefined) return el;
@@ -54,16 +63,18 @@ function valueOf(el: BimElement, key: string | undefined): unknown {
 export function valueBasisResult<T>(ctx: ScriptContext, inputs: readonly (ValueRef | ValueBasisResult)[], calculate: (values: readonly unknown[]) => T): ValueBasisResult<T> {
   if (!Array.isArray(inputs) || inputs.length === 0) throw new ScriptRunError("Name at least one input: a { elementId, key } or an earlier result.");
   if (typeof calculate !== "function") throw new ScriptRunError("Give the calculation as a function of the input values.");
-  const { values, list, read } = onWorking(ctx, "building.valueBasisResult", (model) => {
+  const prior: ResultReads = readsByRun.get(ctx) ?? new WeakMap();
+  readsByRun.set(ctx, prior);
+  const { values, list, read, summary } = onWorking(ctx, "building.valueBasisResult", (model) => {
     const read = new Map<string, BimElement>();
     const rows = new Map<string, BasisInput>();
     const add = (row: BasisInput) => {
       const id = JSON.stringify([row.elementId, row.key ?? null, row.from === "value"]);
-      if (!rows.has(id)) rows.set(id, row);
+      if (!rows.has(id)) rows.set(id, snapshot(row));
     };
     const values = inputs.map((input) => {
       if ("inputs" in input) {
-        const earlier = READ.get(input);
+        const earlier = prior.get(input);
         if (!earlier) throw new ScriptRunError("Use a result building.valueBasisResult returned in this run.");
         for (const [id, el] of earlier) {
           if (model.elements[id] !== el) throw new ScriptRunError(`${id} changed after an earlier result read it. Work that result out again first.`);
@@ -73,14 +84,17 @@ export function valueBasisResult<T>(ctx: ScriptContext, inputs: readonly (ValueR
         return input.value;
       }
       const el = model.elements[input.elementId];
-      if (!el) throw new ScriptRunError(`No element "${input.elementId}" in what this script reads.`);
+      if (!isLiveElement(el)) throw new ScriptRunError(`No element "${input.elementId}" in what this script reads.`);
       read.set(el.id, el);
       for (const row of basisInputsOf(el, input.key)) add(row);
-      return valueOf(el, input.key);
+      const value = valueOf(el, input.key);
+      return typeof value === "object" && value !== null ? structuredClone(value) : value;
     });
-    return { values, list: [...rows.values()], read };
+    const list = [...rows.values()];
+    // Resolve add-on rungs while the model's pack set is still in scope.
+    return { values, list, read, summary: summarizeBasis(list) };
   });
-  const result = Object.freeze({ value: calculate(values), inputs: Object.freeze(list), ...summarizeBasis(list) });
-  READ.set(result, read);
+  const result = Object.freeze({ value: calculate(values), inputs: Object.freeze(list), ...summary });
+  prior.set(result, read);
   return result;
 }
