@@ -165,7 +165,8 @@ interface ViewEntry {
 
 interface TargetState {
   counter: number;
-  sending: boolean;
+  /** The ticket this ledger issued for the send now running, or null. Matched by identity, so a ticket from another ledger never ends it. */
+  active: ViewTicket<unknown> | null;
 }
 
 export function createViewLedger(options: ViewLedgerOptions = {}): ViewLedger {
@@ -185,7 +186,7 @@ export function createViewLedger(options: ViewLedgerOptions = {}): ViewLedger {
   const targetState = (target: string): TargetState => {
     let state = targets.get(target);
     if (!state) {
-      state = { counter: 0, sending: false };
+      state = { counter: 0, active: null };
       targets.set(target, state);
     }
     return state;
@@ -220,7 +221,7 @@ export function createViewLedger(options: ViewLedgerOptions = {}): ViewLedger {
         : refuse("view_unknown", "no such view; look again");
     }
     const state = targetState(entry.target);
-    if (state.sending) return refuse("target_busy", BUSY_MESSAGE);
+    if (state.active) return refuse("target_busy", BUSY_MESSAGE);
     if (state.counter !== entry.counter) {
       return refuse("view_stale", "another action ran on this target since the view; look again");
     }
@@ -233,7 +234,7 @@ export function createViewLedger(options: ViewLedgerOptions = {}): ViewLedger {
         return refuse("bad_target_ref", "a look needs a target key");
       }
       const state = targetState(target);
-      if (state.sending) return refuse("target_busy", BUSY_MESSAGE);
+      if (state.active) return refuse("target_busy", BUSY_MESSAGE);
       return Object.freeze({ decision: "allow", view: mint(target, state.counter) });
     },
 
@@ -249,22 +250,23 @@ export function createViewLedger(options: ViewLedgerOptions = {}): ViewLedger {
       if ("decision" in again) return again;
       const state = targetState(found.entry.target);
       state.counter += 1;
-      state.sending = true;
       const ticket: ViewTicket<T> = Object.freeze({ target: found.entry.target, counter: state.counter, value: checked.value });
+      state.active = ticket;
       return Object.freeze({ decision: "allow", ticket });
     },
 
     finish(ticket: ViewTicket<unknown>): ViewLookResult {
       const state = targets.get(ticket.target);
-      if (!state || !state.sending || state.counter !== ticket.counter) {
+      // Only the very ticket this ledger issued ends the send: an equal-looking ticket from another ledger does not.
+      if (!state || state.active === null || state.active !== ticket) {
         return refuse("view_stale", "this send was already finished");
       }
-      state.sending = false;
+      state.active = null;
       return Object.freeze({ decision: "allow", view: mint(ticket.target, state.counter) });
     },
 
     isBusy(target: string): boolean {
-      return targets.get(target)?.sending === true;
+      return (targets.get(target)?.active ?? null) !== null;
     },
   };
 }
@@ -283,7 +285,7 @@ export function parseTargetRef(value: unknown): { readonly decision: "allow"; re
 
 /**
  * The view an action request is based on. A pixel action (one with `x` or `y`)
- * needs `view`; a ref action takes its view from `target`; if both are given
+ * needs `view`, even when it also names a `target`; a ref action takes its view from `target`; if both are given
  * they must agree. A request with neither is refused, never run on raw
  * coordinates.
  */
@@ -293,7 +295,14 @@ export function viewOfRequest(
   if (typeof request !== "object" || request === null || Array.isArray(request)) {
     return refuse("view_required", VIEW_REQUIRED_MESSAGE);
   }
-  const { view, target } = request as { readonly view?: unknown; readonly target?: unknown };
+  const { view, target, x, y } = request as {
+    readonly view?: unknown;
+    readonly target?: unknown;
+    readonly x?: unknown;
+    readonly y?: unknown;
+  };
+  // Coordinates always need the view they were read from, even beside a target ref.
+  const pixel = x !== undefined || y !== undefined;
   let ref: TargetRef | null = null;
   if (target !== undefined) {
     const parsed = parseTargetRef(target);
@@ -301,7 +310,7 @@ export function viewOfRequest(
     ref = parsed.ref;
   }
   if (view === undefined) {
-    if (ref) return Object.freeze({ decision: "allow", view: ref.view, ref });
+    if (ref && !pixel) return Object.freeze({ decision: "allow", view: ref.view, ref });
     return refuse("view_required", VIEW_REQUIRED_MESSAGE);
   }
   if (typeof view !== "string" || !VIEW_ID.test(view)) return refuse("view_required", VIEW_REQUIRED_MESSAGE);

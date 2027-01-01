@@ -164,6 +164,23 @@ describe("a view is spent only on send (#3505)", () => {
     expect(code(ledger.look("x".repeat(257)))).toBe("bad_target_ref");
   });
 
+  it("a finished ticket from another ledger does not end this ledger's send on the same target", () => {
+    const a = createViewLedger();
+    const b = createViewLedger();
+    const fromA = a.begin(look(a), accept);
+    if (fromA.decision !== "allow") throw new Error(code(fromA));
+    expect(a.finish(fromA.ticket).decision).toBe("allow");
+    const running = b.begin(look(b), accept);
+    if (running.decision !== "allow") throw new Error(code(running));
+    // Same target and counter as B's running send, but B never issued it.
+    expect(fromA.ticket).toEqual(running.ticket);
+    expect(code(b.finish(fromA.ticket))).toBe("view_stale");
+    expect(code(b.finish({ ...running.ticket }))).toBe("view_stale");
+    expect(b.isBusy("page:A")).toBe(true);
+    expect(code(b.look("page:A"))).toBe("target_busy");
+    expect(b.finish(running.ticket).decision).toBe("allow");
+  });
+
   it("does not know ids from another ledger", () => {
     const view = look(createViewLedger());
     expect(code(createViewLedger().begin(view, accept))).toBe("view_unknown");
@@ -207,6 +224,13 @@ describe("target refs and the view id rule (#3505)", () => {
     expect(code(viewOfRequest(null))).toBe("view_required");
     expect(code(viewOfRequest([view]))).toBe("view_required");
     expect(viewOfRequest({ verb: "click", x: 10, y: 20, view })).toEqual({ decision: "allow", view, ref: null });
+  });
+
+  it("refuses coordinates beside a target ref unless the view is quoted too", () => {
+    expect(code(viewOfRequest({ verb: "click", x: 10, y: 20, target: `${view}:2` }))).toBe("view_required");
+    expect(code(viewOfRequest({ verb: "click", x: 10, target: `${view}:2` }))).toBe("view_required");
+    expect(code(viewOfRequest({ verb: "click", y: 20, target: `${view}:2` }))).toBe("view_required");
+    expect(viewOfRequest({ verb: "click", x: 10, y: 20, view, target: `${view}:2` })).toEqual({ decision: "allow", view, ref: { view, index: 2 } });
   });
 
   it("takes a ref action's view from its target, and refuses a target from another view", () => {
