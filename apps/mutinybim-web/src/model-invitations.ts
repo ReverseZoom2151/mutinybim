@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { answeredInvitationSchema, readRows, recordSqliteShareEvent, type AnsweredInvitation } from "./model-audience";
 
 /**
  * Invitations to a native hosted model (#26, #27). The inviter names an email
@@ -71,6 +72,10 @@ export interface Invitations {
   create(input: NewInvitation): Promise<boolean>;
   /** The owner's open invitations for a model, expired ones included, oldest first. */
   outgoing(modelId: string, ownerId: string): Promise<readonly Invitation[]>;
+  /** The owner's latest accepted, declined and cancelled invitations for a model, newest first. */
+  answered(modelId: string, ownerId: string, limit: number): Promise<readonly AnsweredInvitation[]>;
+  /** Every accepted invitation on a model whose account still exists, from any sender, newest first. */
+  accepted(modelId: string): Promise<readonly AnsweredInvitation[]>;
   /** The model owner may cancel any open invitation. */
   cancel(id: string, modelId: string, ownerId: string): Promise<boolean>;
   /** An open, unexpired invitation that its link names, while its inviter still has sufficient access. */
@@ -113,6 +118,9 @@ export function invitationAnswer(value: unknown): InvitationAnswer {
   return value === "accepted" || value === "declined" ? value : "unavailable";
 }
 
+/** The columns an answered invitation is read with. Never the link's digest. */
+export const ANSWERED_COLUMNS = "id,email,role,state,created_at,answered_at,answered_by";
+
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // Use the same direct and organization grants as accessTo. Check them again
 // when reading and accepting invitations, including after a downgrade.
@@ -149,6 +157,16 @@ export function sqliteInvitations(db: DatabaseSync, write: <T>(f: () => T) => T)
         WHERE i.model_id = ? AND m.owner_id = ? AND i.state = 'open' ORDER BY i.created_at, i.id`)
         .all(modelId, ownerId).map(invitationRow);
     },
+    async answered(modelId, ownerId, limit) {
+      return readRows(answeredInvitationSchema, db.prepare(`SELECT ${ANSWERED_COLUMNS} FROM model_invitations
+        WHERE model_id = ? AND invited_by = ? AND state <> 'open' ORDER BY answered_at DESC, id DESC LIMIT ?`)
+        .all(modelId, ownerId, limit), "answered invitations");
+    },
+    async accepted(modelId) {
+      return readRows(answeredInvitationSchema, db.prepare(`SELECT ${ANSWERED_COLUMNS} FROM model_invitations
+        WHERE model_id = ? AND state = 'accepted' AND answered_by IS NOT NULL ORDER BY answered_at DESC, id DESC`)
+        .all(modelId), "accepted invitations");
+    },
     async cancel(id, modelId, ownerId) {
       return db.prepare(`UPDATE model_invitations SET state = 'cancelled', answered_at = ?
         WHERE id = ? AND model_id = ? AND state = 'open'
@@ -164,19 +182,33 @@ export function sqliteInvitations(db: DatabaseSync, write: <T>(f: () => T) => T)
     },
     async respond(id, userId, action) {
       return write(() => {
-        const eligible = db.prepare(`SELECT i.model_id, i.role, i.invited_by FROM model_invitations i
+        const eligible = db.prepare(`SELECT i.model_id, i.role, i.invited_by, m.owner_id FROM model_invitations i
           JOIN users u ON u.id = ? AND lower(u.email) = i.email AND u.email_confirmed_at IS NOT NULL
           JOIN models m ON m.id = i.model_id AND m.owner_id <> u.id
           WHERE i.id = ? AND ${CAN_INVITE} AND i.state = 'open' AND i.expires_at > ${NOW}`).get(userId, id);
-        if (!eligible || typeof eligible.model_id !== "string" || typeof eligible.role !== "string" || typeof eligible.invited_by !== "string") return "unavailable";
+        if (!eligible || typeof eligible.model_id !== "string" || typeof eligible.role !== "string" || typeof eligible.invited_by !== "string" || typeof eligible.owner_id !== "string") return "unavailable";
+        const role: InvitationRole = eligible.role === "edit" ? "edit" : "view";
         const at = new Date().toISOString();
         const state = action === "accept" ? "accepted" : "declined";
         db.prepare("UPDATE model_invitations SET state = ?, answered_by = ?, answered_at = ? WHERE id = ?").run(state, userId, at, id);
         if (action === "accept") {
-          db.prepare(`INSERT INTO model_shares (model_id, user_id, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (model_id, user_id) DO UPDATE SET role = excluded.role
-            WHERE excluded.invited_by = (SELECT owner_id FROM models WHERE id = excluded.model_id)`)
-            .run(eligible.model_id, userId, eligible.role, eligible.invited_by, at);
+          const existing = db.prepare("SELECT role FROM model_shares WHERE model_id = ? AND user_id = ?").get(eligible.model_id, userId);
+          if (!existing || typeof existing.role !== "string") {
+            db.prepare("INSERT INTO model_shares (model_id, user_id, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)")
+              .run(eligible.model_id, userId, role, eligible.invited_by, at);
+            recordSqliteShareEvent(db, {
+              modelId: eligible.model_id, targetUserId: userId, actorUserId: eligible.invited_by,
+              eventKind: "granted", previousRole: null, role, recordedAt: at,
+            });
+          } else if (eligible.invited_by === eligible.owner_id && existing.role !== role) {
+            const previousRole: InvitationRole = existing.role === "edit" ? "edit" : "view";
+            db.prepare("UPDATE model_shares SET role = ? WHERE model_id = ? AND user_id = ?")
+              .run(role, eligible.model_id, userId);
+            recordSqliteShareEvent(db, {
+              modelId: eligible.model_id, targetUserId: userId, actorUserId: eligible.invited_by,
+              eventKind: "role_changed", previousRole, role, recordedAt: at,
+            });
+          }
         }
         return state;
       });

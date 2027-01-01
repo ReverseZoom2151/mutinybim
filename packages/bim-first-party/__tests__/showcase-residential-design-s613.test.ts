@@ -6,10 +6,10 @@
  * Code of Record. The sheets print clean, in both units, and a guest gets boxes only.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { connectorSetOf, fireBlockingOf, lateralSheetSpec, lateralSystemOf } from "@permitzip/bim-pack-structural";
-import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { blocksOver, GUEST_STUDY, guestStudy, withoutSheetLabels } from "../testing/showcase";
 import { RESIDENTIAL_DESIGN_GROUP, RESIDENTIAL_DESIGN_IDS, RESIDENTIAL_DESIGN_SHEETS } from "../src/seed/showcase-residential-design";
 
 const model = guestStudy("showcase-s613", RESIDENTIAL_DESIGN_GROUP);
@@ -43,6 +43,15 @@ describe("Showcase S-613 and S-614", () => {
     }
     expect(printed.flatMap(([, show]) => sections(show))).toEqual(sections("checks"));
   });
+  it("prints which SDPWS edition is on record, a section of one column, clear of the schedule below it", () => {
+    withModelStatePacks(model, () => {
+      const sheet = RESIDENTIAL_DESIGN_SHEETS.design;
+      const words = buildSheetSceneFor(model, sheet, { projectName: "Showcase" }).primitives.flatMap((p) => (p.kind === "text" ? [p.text.toUpperCase()] : []));
+      expect(words).toContain("SDPWS CODE OF RECORD");
+      expect(words.some((w) => /^SDPWS 2021 RECORDED/.test(w))).toBe(true);
+      expect(blocksOver(model, sheet)).toEqual([]);
+    });
+  });
   it("shear walls: 700 plf x 0.92 / 2.0 for wind and / 2.8 for seismic; every check stated passes", () => {
     const r = lateral(model);
     expect(r.sdpws?.ok).toBe(true);
@@ -74,7 +83,7 @@ describe("Showcase S-613 and S-614", () => {
   });
   it("the full check finds no error in the house", () => {
     const ours = new Set<string>([ids.lateral, ids.connectors, ids.fireBlocking, ids.floorFraming, ids.transfer, ...ids.walls, ...ids.wallFraming]);
-    const found = withModelStatePacks(model, () => { const e = new LintEngine(); e.build(model, []); return e.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.elementIds.some((id) => ours.has(id))); });
+    const found = withModelStatePacks(model, () => { const e = new LintEngine(); e.build(model, []); return e.check({ config: withoutSheetLabels(DEFAULT_LINT_CONFIG) }).filter((f) => f.elementIds.some((id) => ours.has(id))); });
     expect(found.filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   });
   it("draws hangers and fire blocks on the Level 2 plans", () => {

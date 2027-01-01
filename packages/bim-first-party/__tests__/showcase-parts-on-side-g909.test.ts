@@ -11,7 +11,8 @@ import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { parts, units } from "@permitzip/bim-script";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_PANELS, PARTS_ON_SIDE_PANEL_PIPE, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
+import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_PANELS, PARTS_ON_SIDE_PANEL_PIPE, PARTS_ON_SIDE_RAFTER, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
+import { checkAsBuilt, withoutSheetLabels } from "../testing/showcase";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g909");
 
@@ -43,6 +44,20 @@ it("draws the L unit on its side as its L: its solid holds the L's area along it
   expect([box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z].map(Math.round)).toEqual([2000, 600, 600]);
 });
 
+it("brings RF-1, a notched level rafter, in from IFC on its side with its class, its unnamed type told apart by the rafter's name", () => {
+  const rafter = model.elements[PARTS_ON_SIDE_RAFTER] as PartInstance;
+  expect(rafter).toMatchObject({ kind: "part", mark: "RF-1", mount: "on_side" });
+  const type = model.elements[rafter.typeId] as PartTypeElement;
+  expect(type.definition).toMatchObject({ familyName: "Rafter 1", typeName: "Unnamed type", category: "generic", source: { kind: "ifc", entity: "IfcMember", exportClass: { occurrence: "RAFTER" } } });
+  const box = elementsAabb(model, [rafter.id])!;
+  expect([box.min.x - PARTS_ON_SIDE_X0, box.min.y - PARTS_ON_SIDE_Y0, box.max.x - PARTS_ON_SIDE_X0, box.max.y - PARTS_ON_SIDE_Y0, box.max.z - box.min.z].map(Math.round)).toEqual([0, 3800, 2200, 3860, 200]);
+  // Its two seats stay cut: twelve corners, not its box's four.
+  const [solid, ...more] = type.definition.geometry;
+  expect(more).toEqual([]);
+  expect(solid).toMatchObject({ kind: "extrusion", height: 60 });
+  expect(solid?.kind === "extrusion" ? solid.profile : []).toHaveLength(12);
+});
+
 it("turns the pipe out of the corner with a continuous PEX field bend", () => {
   expect(model.elements["g909-pipe-f1"]).toMatchObject({ kind: "run_fitting", family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } });
 });
@@ -50,7 +65,7 @@ it("turns the pipe out of the corner with a continuous PEX field bend", () => {
 it("reports no clash for the pipe in the L's open corner", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
-  const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule.startsWith("clash") && f.elementIds.some((id) => id.startsWith("g909-")));
+  const findings = engine.check({ config: withoutSheetLabels({ ...DEFAULT_LINT_CONFIG, ruleset: "issue" }) }).filter((f) => f.rule.startsWith("clash") && f.elementIds.some((id) => id.startsWith("g909-")));
   expect(findings).toEqual([]);
 }), 60_000);
 
@@ -58,7 +73,7 @@ it("reports no clash for the pipe through HB-1's opening, whether or not the sol
   const found = () => {
     const engine = new LintEngine();
     engine.build(model, []);
-    return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } }).filter((f) => f.rule.startsWith("clash") && f.elementIds.includes(PARTS_ON_SIDE_HOLLOW)).map((f) => f.message);
+    return engine.check({ config: withoutSheetLabels({ ...DEFAULT_LINT_CONFIG, ruleset: "issue" }) }).filter((f) => f.rule.startsWith("clash") && f.elementIds.includes(PARTS_ON_SIDE_HOLLOW)).map((f) => f.message);
   };
   expect(found()).toEqual([]);
   await withSolids(() => expect(found()).toEqual([]));
@@ -165,8 +180,8 @@ it("holds the plan, the section and the note on G-909, its labels clear", () => 
 it("adds no model problems: no lint finding on any G-909 element or the sheet, and nothing invalid", () => withSolids(() => {
   const engine = new LintEngine();
   engine.build(model, []);
-  const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET);
-  const findings = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Showcase" }).filter((f) => g909(f.elementIds));
+  const g909 = (ids: readonly string[]) => ids.some((id) => id.startsWith("g909-") || id === PARTS_ON_SIDE_SHEET || id === PARTS_ON_SIDE_RAFTER);
+  const findings = checkAsBuilt(engine, { config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" }, projectName: "Showcase" }).filter((f) => g909(f.elementIds));
   expect(findings.map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   expect(validateModel(model).filter((i) => g909(i.elementIds ?? []))).toEqual([]);
 }), 60_000);
@@ -174,7 +189,7 @@ it("adds no model problems: no lint finding on any G-909 element or the sheet, a
 it("sits near the rest of the Showcase and keeps clear of it", () => {
   const near = (p: { x: number; y: number } | undefined) => !!p && typeof p.x === "number" && p.x > PARTS_ON_SIDE_X0 - 3000 && p.x < PARTS_ON_SIDE_X0 + 7000 && p.y > PARTS_ON_SIDE_Y0 - 3000 && p.y < PARTS_ON_SIDE_Y0 + 7000;
   const others = Object.values(model.elements).filter((el) => {
-    if (el.id.startsWith("g909-")) return false;
+    if (el.id.startsWith("g909-") || el.id === PARTS_ON_SIDE_RAFTER) return false;
     const r = el as { position?: { x: number; y: number }; outline?: readonly { x: number; y: number }[]; start?: { x: number; y: number }; end?: { x: number; y: number } };
     return [r.position, r.start, r.end, ...(r.outline ?? [])].some(near);
   });

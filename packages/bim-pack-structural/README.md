@@ -52,6 +52,15 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I or E with a verified catalogue `Ix`, the largest elastic deflection
   and where it is).
+- **Composite steel beam with headed stud anchors** (`struct.composite_steel_beam`):
+  AISC 360-22 Chapter I LRFD composite W-shape beam check (effective slab width
+  §I3.1a, concrete modulus `E_c = w_c^1.5·√f'c` §I2.1a, steel headed stud anchor
+  strength `Q_n` with `R_g`/`R_p` §I8.2a Eq. I8-1, exact 3-regime plastic neutral
+  axis solver for full/partial composite flexure §I3.2a with `phi_b = 0.90`,
+  bare-steel construction check §F2.1, web shear §I4/§G2.1, and transformed
+  `I_tr` / effective `I_eff` / lower-bound `I_LB` serviceability deflections per
+  Commentary §I3.2). Ships with four hand-worked reference cases and a live
+  calculation sheet block (`CALC_SHEET_POINT`).
 - **Seismic base shear** (`struct.asce7_seismic_base_shear`): the ASCE 7-22
   §12.8 equivalent lateral force base shear, run with `ctx.calc` and needing
   no model, and as a live block on a sheet (Showcase S-701). Site values and
@@ -63,6 +72,167 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   sit in one table, `ASCE7_22_ELF_EQ`. The sheet prints Ta, Cu·Ta when a
   computed period is given, and enough digits of Cs to check the printed V
   by hand. The calculation uses the unrounded Cs.
+- **Seismic vertical force distribution, story shear & overturning**
+  (`struct.asce7_seismic_vertical_distribution`): ASCE 7-22 §12.8.3 vertical
+  distribution of lateral seismic forces (exponent $k$ linearly interpolated
+  between 1.0 for $T \le 0.5\text{ s}$ and 2.0 for $T \ge 2.5\text{ s}$,
+  Eq. 12.8-12 $C_{vx}$, Eq. 12.8-11 $F_x$), §12.8.4 cumulative story shear
+  $V_x$ (Eq. 12.8-13), §12.8.5 story and base overturning moments $M_x$ and
+  $M_{\text{base}}$, and optional §12.10.1.1 diaphragm design forces $F_{px}$
+  (Eq. 12.10-1 bounded by Eq. 12.10-2 and 12.10-3) when `sds_g` and `ie` are
+  supplied with explicit sources. Runs standalone with `ctx.calc` and as a live
+  calculation sheet block (`CALC_SHEET_POINT`). Every seismic parameter and
+  story weight carries `{ value, source }`; omitted `sds_g`/`ie` returns
+  `f_px_kip: null` with a "Not checked" warning. Three hand-worked reference
+  cases ship with it.
+- **Seismic story drift and P-Delta stability**
+  (`struct.asce7_seismic_drift`): ASCE 7-22 §12.8.6 amplified deflections
+  $\delta_x = C_d \delta_{xe} / I_e$ (Eq. 12.8-15), story drifts $\Delta_x$
+  and drift ratios $\Delta_x / h_{sx}$ checked against Table 12.12-1 allowable
+  drift $\Delta_a$, plus §12.8.7 P-Delta stability coefficient
+  $\theta_x = P_x \Delta_x I_e / (V_x h_{sx} C_d)$ (Eq. 12.8-16), upper limit
+  $\theta_{\max} = \min(0.5 / (\beta C_d), 0.25)$ (Eq. 12.8-17), regime
+  classification (`not_required` / `amplify` / `potentially_unstable` /
+  `not_checked`), and amplified drift check $a_d = 1 / (1 - \theta_x)$. Runs
+  standalone with `ctx.calc` / `structural.seismicDriftCheck` and as a live
+  calculation sheet block (`CALC_SHEET_POINT` / `structural.seismicDriftBlock`).
+  Every code coefficient carries `{ value, source }`; omitted
+  `allowable_drift_ratio` or per-story $P_x/V_x$ returns `null` /
+  `"not_checked"` with explicit "Not checked" warnings. Four hand-worked
+  reference cases ship with it.
+- **Steel tension brace & gusset plate** (`struct.steel_tension_gusset`):
+  AISC 360-22 Chapters D, E & J and AISC Manual Part 9 LRFD design check for
+  bolted or welded concentric steel tension braces and gusset plates. Evaluates
+  optional §D1 slenderness ($L/r \le 300$), brace tensile yielding (§D2(a)),
+  brace tensile rupture with shear lag $U$ and §B4.3b net area (§D2(b),
+  Table D3.1), brace block shear (§J4.3), bolt shear & bearing/tearout (§J3.6,
+  §J3.10) or fillet weld & base-metal shear (§J2.4, §J4.2), gusset Whitmore
+  section yielding/rupture & block shear (§J4.1, §J4.3), and optional Thornton
+  gusset compression buckling (§J4.4, §E3) when reversible compression demand
+  `pu_comp_kip > 0` is given. Runs standalone via `ctx.calc` /
+  `structural.steelTensionGussetCheck` and as a live calculation sheet block
+  (`CALC_SHEET_POINT` / `structural.steelTensionGussetBlock`). Four hand-worked
+- **Concrete anchor bolt tension, shear & interaction**
+  (`struct.anchor_bolt_aci318`): ACI 318-19 Chapter 17 cast-in-place headed
+  anchor bolt / rod group design check — steel tension (§17.6.1), concrete
+  tension breakout (§17.6.2 with §17.6.2.1.2 narrow-section $h'_{ef}$ and
+  §17.6.2.2.3 deep-embedment $N_b$), concrete pullout (§17.6.3), side-face
+  blowout (§17.6.4), steel shear (§17.7.1 with grout pad 0.80 option), concrete
+  shear breakout (§17.7.2), concrete pryout (§17.7.3), seismic 0.75 concrete
+  capacity factor (§17.10.5.4), and combined tension-shear interaction (§17.8
+  trilinear + 5/3 power-law). Runs standalone with `ctx.calc` /
+  `structural.aciAnchorBoltCheck` and as a live calculation sheet block
+  (`CALC_SHEET_POINT` / `structural.aciAnchorBoltBlock`). Four hand-worked
+  reference cases ship with it.
+- **Wind MWFRS directional pressures** (`struct.asce7_wind_mwfrs_directional`):
+  ASCE 7-22 Ch. 26 & Ch. 27 directional procedure velocity pressures `qz` / `qh`
+  (Eq. 26.10-1) and net design wind pressures `p = Kd·[q·G·Cp - qh·(±GCpi)]`
+  (Eq. 27.3-1) for both positive and negative internal pressure across named
+  windward, leeward, side wall and roof surfaces, run with `ctx.calc` and as a
+  live block (Showcase S-702). Every wind speed and code coefficient goes in
+  with its source (`{ value, source }`). Omitting `ke` uses conservative
+  `Ke = 1.0` (§26.9) with a "Not checked" warning.
+- **Wind vertical distribution to diaphragms** (`struct.wind_vertical`):
+  ASCE 7-22 Ch. 27 MWFRS directional procedure vertical distribution of wind
+  pressures to horizontal diaphragms (`Kz(z)` per Table 26.10-1 Note 1,
+  `qz`/`qh` Eq. 26.10-1, `p_net = Kd·G·(qz·Cp_w - qh·Cp_l)` Eq. 27.3-1,
+  optional roof parapet `p_p = Kd·qp·GCpn` §27.3.4 Eq. 27.3-4 with moment arm
+  `h_roof + h_p / 2`, per-diaphragm tributary line load `w_i` and force `F_i`,
+  cumulative story shear `V_i`, overturning moment `M_i`, base totals `V_base`
+  and `M_base`, and ASCE 7-22 §27.1.5 16 psf minimum wall-load check). Exposed
+  via `ctx.calc`, `structural.windVertical`, `structural.windVerticalBlock`,
+  and as a live calculation sheet block (`CALC_SHEET_POINT`). Four hand-worked
+  reference cases ship with it.
+- **Diaphragm unit shear and chord force** (`struct.diaphragm_shear`):
+  simple-span flexible diaphragm statics between wall lines (`R = w·L/2`,
+  `v = R/B`, `M = w·L²/8`, `T = C = M/B`, `L/B`), taking either `w_plf` or
+  `f_kip` plus optional sourced capacities (`v_cap_plf`, `chord_cap_kip`).
+  Omitted capacities produce `null` utilization with a "Not checked" warning.
+  Shown live on Showcase S-703.
+- **Shear wall unit shear and hold-down tension**
+  (`struct.shear_wall_unit_shear`): segmented wall-line unit shear `v = V/ΣL`,
+  overturning moment `M_ot = v·L_i·h_i`, dead-load counter-moment `M_r`, and
+  net hold-down tension `T_hd = max(0, (M_ot - M_r)/L_i)` across named wall
+  segments. When dead load is given, `dead_load_factor` must be supplied with
+  its source; omitted dead loads or capacities produce `null` with a "Not
+  checked" warning. Shown live on Showcase S-703.
+- **Wood structural panel shear wall design** (`struct.wood_shear_wall`):
+  ANSI/AWC SDPWS-2021 Chapter 4 shear wall design using sourced Table 4.3A
+  nominal unit shear `v_n` and apparent shear stiffness `G_a`, §4.1.4 ASD
+  (wind `/ 2.0`, seismic `/ 2.8`) and LRFD (wind `× 0.80`, seismic `× 0.50`)
+  conversion, framing specific gravity factor `C_G = min(1, 1 - (0.50 - G))`,
+  double-sided sheathing (§4.3.5.4.1), unblocked factor `C_ub` (Table 4.3.5.3),
+  Table 4.3.3 fail-closed aspect ratio limits (`3.5:1` blocked, `2.0:1`
+  unblocked), §4.3.3.2 (`1.25 - 0.125 h/b`) and §4.3.5.5.1 Exception 1 (`2b/h`)
+  aspect ratio reductions, overturning/hold-down tension, compression chord,
+  sill anchor bolt spacing/count, and §4.3.2 Eq. 4.3-1 three-term deflection
+  (`8vh³/(EAb) + vh/(1000Ga) + hΔa/b`). Runs standalone via `ctx.calc` /
+  `structural.woodShearWallCheck` and as a live calculation sheet block
+  (`CALC_SHEET_POINT` / `structural.woodShearWallBlock`). Five hand-worked
+  reference cases ship with it.
+- **Geotechnical bearing capacity and settlement** (`struct.geo_bearing_capacity_general`,
+  `struct.geo_consolidation_settlement`, `struct.geo_immediate_settlement`):
+  standalone shallow-foundation calcs run with `ctx.calc` (no model needed) and
+  as live calculation sheet blocks. General bearing capacity implements Vesic
+  (1973) and Meyerhof (1963) with shape, depth, inclination, eccentricity and
+  groundwater adjustments. Undrained clay (zero friction angle) uses total
+  overburden. The safety factor must be at least one. Primary consolidation
+  sums 1D Terzaghi settlement
+  across clay layers (NC, OC below `pc'`, and OC crossing `pc'`) with 2:1 or
+  Boussinesq center stress distribution. Supply nonoverlapping layers with
+  OCR at least one. Split layers at the influence depth and give each part
+  its own midpoint stresses. Immediate settlement computes elastic
+  half-space settlement with closed-form Timoshenko & Goodier / Steinbrenner /
+  Giroud influence factors, a rigid-footing approximation (0.93 times the
+  flexible average) or an explicit sourced `I_s`. Every soil parameter
+  and safety factor is given as `{ value, source }`: none are built in, and
+  omitted optional checks return `null` with a "Not checked" warning. Three
+  hand-worked reference cases ship with each calc.
+- **Cantilever concrete retaining wall stability & design**
+  (`struct.retaining_wall_cantilever`): per 1 ft strip of a uniform or tapered
+  cantilever reinforced concrete retaining wall under dry cohesionless backfill.
+  Computes exact Rankine active earth pressure $K_a$ (level or sloped backfill
+  $0^\circ \le \beta < \phi$, or caller-supplied `{ value, source }` $K_a$ or
+  equivalent fluid pressure), service external stability per IBC §1807.2.3
+  (overturning with live surcharge excluded conservatively, sliding with
+  explicit opt-in passive resistance, middle-third eccentricity, trapezoidal or
+  cracked-base triangular soil bearing), and ACI 318-19 / ASCE 7-22 LRFD flexure
+  (strain-based $\phi$ per Table 21.2.2) and one-way shear (size-effect
+  $\lambda_s$ per §22.5.5.1.3) for stem base, heel slab and toe slab. Runs
+  standalone with `ctx.calc` and as a live calculation sheet block
+  (`CALC_SHEET_POINT`), with four hand-worked reference cases.
+- **Modeled shear wall check** (`struct.shear_wall_from_model`): segmented
+  shear wall check fed directly from modeled `wall` elements and their hosted
+  `opening` elements (selected by `wall_ids`, or by `level` + `axis` +
+  `axis_coord_ft`, or an explicit wall snapshot for standalone verification),
+  plus a live calculation sheet block (`MODELED_SHEAR_WALL_SHEET`). Subtracts
+  hosted openings via `fullHeightPieces` for the active phase (or a supplied
+  `phase_id`) to derive solid full-height piers,
+  distributes sourced line shear proportionally by counted segment length
+  (equal unit shear `v = V / sum(L)`), screens aspect ratios `h/L` against an
+  optional sourced `aspect_ratio_limit`, computes overturning moment,
+  dead-load counter-moment, net hold-down tension and chord compression through
+  the shared `segmentOverturning` statics primitive, and checks unit shear
+  utilization against an optional sourced `unit_shear_capacity_plf` (reporting
+  `null` and a `"Not checked"` warning when omitted). Use `uplift_plf` for
+  uniform factored uplift per foot of solid pier before stabilizing dead load.
+  Supply `dead_load_factor` with its source for positive `dead_load_plf`. Set
+  `load_basis` and document alternatives with `dead_load_justification` when
+  the credit exceeds the ordinary wind stability screen. The chord arm equals
+  pier length less twice `hold_down_offset_in`. Five hand-worked reference
+  cases include a simultaneous gravity and uplift example.
+- **Steel beam-to-column moment connection** (`struct.steel_moment_connection`):
+  AISC 360-22 Chapter J10 (LRFD) welded-flange rolled W-shape beam-to-column
+  moment connection check, run with `ctx.calc` (no model needed) and as a live
+  calculation sheet block (`CALC_SHEET_POINT`). Evaluates flange local bending
+  (§J10.1, Eq. J10-1), web local yielding (§J10.2, Eq. J10-2/J10-3), web local
+  crippling (§J10.3, Eq. J10-4/J10-5a/J10-5b), two-sided opposing web
+  compression buckling (§J10.5, Eq. J10-8), and web panel-zone shear (§J10.6,
+  Eq. J10-9..J10-12 elastic/inelastic with column axial-load reduction
+  `Pr/Pc`), plus transverse continuity plate and web doubler plate sizing and
+  verification (§J10.8 / Table B4.1a), distance-to-member-end reductions, and
+  optional beam plastic-moment demand (`use_beam_plastic_moment` with optional
+  `ry`). Four hand-worked reference cases ship pinned to `1.0.0`.
 - **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
   LRFD or ASD moment and shear demands, material properties, restraint inputs
   and a property-verified section catalogue are required. It applies AISC
@@ -444,11 +614,23 @@ and criteria records.
   `Live incomplete`: part of the live load is unknown, so the total covers only
   the known loads and there is no live value. `Live unavailable` and `Total
   unavailable`: that one couldn't be calculated. `Unavailable`: neither could,
-  or no load was counted. `Modeled` does not mean the loads are complete: deck
-  self-weight is never counted.
+  or no load was counted. `Modeled` does not mean the loads are complete:
+  one-way decks omit any weight not stated on the deck or its type. The load
+  path names every missing self-weight. A metal deck also reports missing
+  superimposed dead load. Foundation weights are omitted.
 - A beam end bears on a column whose top, with its offsets, comes up to the
   beam's underside or within 50 mm below it, or a column that runs on past it.
   Only a beam that states no depth is given more: 600 mm below its height.
+- A beam end bearing on a precast ledger beam's side ledge (an inverted tee on
+  either side, or an L-beam on its left side) transfers its end reaction as a
+  point load at that station onto the carrier girder, which is solved after the
+  members it carries. Its underside must match the ledge top within 50 mm, and
+  it must overlap the ledge positively; circular beam-support dependencies are
+  blocked and reported in `problems`.
+- A non-flanged beam (such as a spandrel panel) whose inner face meets a
+  column's side face eccentrically (aligned longitudinally with the column,
+  transversely within column half-size + member half-width + 50 mm, and with
+  the column reaching the member's underside within 50 mm) bears on that column.
 - Where other beams fill the gap, the column carries the end through them. A
   rafter on a stud wall's double top plate comes down on the stud under it. A
   sloped rafter need only meet the plate somewhere across its width. The stud
@@ -473,7 +655,8 @@ and criteria records.
   plate, ends the path. Each must also be one structure with the beam and the
   members between: no two different `struct.separation_group` names, and phases
   that stand at the same time. The load path and the bearing checks share this
-  test. It stops at the first column: what that column stands on isn't tested.
+  test, and columns carry their compatible loads down to footings, pedestals,
+  lower columns or transfer beams.
 - The column's base also has to be at least 100 mm
   below the beam end's height (exactly 100 mm counts), so a post standing on the
   beam doesn't carry it. The 100 mm is a modelling guard, not a code requirement,
@@ -481,14 +664,21 @@ and criteria records.
   is not a bearing: the end is reported in `unsupportedBeamEnds` and no load
   passes down.
 - One-way rectangular decks; beams square to the span; simple spans only.
-- Footing and deck self-weight are not counted.
-- A post standing on a beam: the load path carries none of its load into the
-  beam. `struct.column_on_beam` warns and names the beam when the post's
-  centre is on it in plan (within 50 mm, never past the post's edge) and its
-  base is at the beam's top: up to `struct.bearing_length`'s seat gap above
-  (1 in by default), up to the clash tolerance below (1/2 in by default). The
-  warning is about position, not strength. A post on a slab over a beam, or
-  set deeper into one, still gets the `struct.footing_unsupported` error.
+- Footing and pedestal self-weight are omitted. Floor slabs and decks count
+  their own weight where stated on the element or type, never from thickness.
+  `problems` names each missing self-weight, plus missing superimposed dead load
+  on metal decks.
+- A post standing on a beam: when a column's base meets a single measured beam's
+  top face (centre within 50 mm and never past the post's edge, outlines
+  overlapping in plan, base within 1 in. above or 1/2 in. below the beam top),
+  the gravity load path transfers the post's counted loads into that beam as
+  point loads at its plan station before solving the beam. When multiple beams
+  with resolved dimensions cross under the post, transfer is withheld and
+  reported in `problems` (an unmeasured crossing beam without stated dimensions
+  is noted and ignored in favour of a measured carrier). `struct.column_on_beam`
+  still warns and names the beam(s): the warning is about position and transfer
+  review, not strength. A post on a slab over a beam, or set deeper into one,
+  still gets the `struct.footing_unsupported` error.
 - `struct.prestressed_member`: gross (uncracked) sections; a lump-sum
   long-term loss with elastic shortening computed; one depression point at
   midspan or straight strands; normalweight concrete; no Vci / Vcw, stirrup

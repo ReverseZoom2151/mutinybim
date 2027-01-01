@@ -20,6 +20,7 @@ import {
   segmentRings,
   segmentWidthAxis,
   validateModel,
+  withUpgradePolicy,
   type Command,
   type ModelState,
   type PartTypeDefinition,
@@ -139,6 +140,28 @@ const X: RunPoint = { x: 1, y: 0, z: 0 };
 const Y: RunPoint = { x: 0, y: 1, z: 0 };
 
 describe("a drop between two part connectors takes its width from the openings", () => {
+  it.each(["height", "position"] as const)("still draws a saved drop when its first opening has no %s", (field) => {
+    // The other opening can supply the width if the first opening's size is unknown.
+    // When only its position is unknown the first opening can supply the width on its own.
+    const m = drop(unitOverFitting(field === "position" ? { fittingAxis: undefined } : {}), WIDE);
+    const type = m.elements["pt-rtu"];
+    if (type?.kind !== "part_type") throw new Error("missing unit type");
+    const bad = { formula: "1 / 0" };
+    const connectors: PartTypeDefinition["connectors"] = type.definition.connectors.map((c): PartTypeDefinition["connectors"][number] =>
+      field === "height" ? { ...c, height: bad } : { ...c, position: [bad, 0, 0] },
+    );
+    const saved = { ...m, elements: { ...m.elements, [type.id]: { ...type, definition: { ...type.definition, connectors } } } };
+    const riser = onlySegment(saved);
+    expectAxis(segmentWidthAxis(saved.elements, riser), X);
+    const points: Array<{ x: number; y: number }> = [];
+    drawRunSegment(saved, riser, (a, b) => { points.push(a, b); }, null, 48);
+    const span = (k: "x" | "y") => Math.max(...points.map((q) => q[k])) - Math.min(...points.map((q) => q[k]));
+    expect(span("x")).toBeCloseTo(24 * IN, 3);
+    expect(span("y")).toBeCloseTo(12 * IN, 3);
+    expect(elementSolid(saved, riser, 0)).not.toBeNull();
+    expect(validateModel(saved).some((issue) => issue.message.includes("Division by zero"))).toBe(true);
+  });
+
   it("openings 24\" wide east-west: the 24\" x 12\" drop is drawn 24\" east-west, in 3D and in plan", () => {
     const m = drop(unitOverFitting(), WIDE);
     const riser = onlySegment(m);
@@ -248,5 +271,33 @@ describe("a drop between two part connectors takes its width from the openings",
   it("where the two openings disagree, the one the drop starts from decides", () => {
     const m = drop(unitOverFitting({ fittingAxis: [0, 1, 0] }), WIDE);
     expectAxis(segmentWidthAxis(m.elements, onlySegment(m)), X);
+  });
+
+  it("carries a unit opening's width through a near-upright bend into a 1° leaning segment", () => {
+    const base = unitOverFitting();
+    const rad = Math.PI / 180;
+    const dx = 2000 * Math.sin(1 * rad);
+    const dz = 2000 * Math.cos(1 * rad);
+    let m = withUpgradePolicy(() => true, () => commit(base, {
+      type: "route_run",
+      idPrefix: "d",
+      levelId: "lvl-1",
+      domain: "duct",
+      size: WIDE,
+      elevationMm: 12 * FT,
+      riseStyle: "vertices",
+      system: SA,
+      points: [
+        { x: 0, y: 0, elevationMm: 12 * FT },
+        { x: 0, y: 0, elevationMm: 10 * FT },
+        { x: dx, y: 0, elevationMm: 10 * FT - dz },
+      ],
+    }));
+    m = withUpgradePolicy(() => true, () => commit(m, { type: "connect_runs", a: { elementId: "d-s1", port: "start" }, b: { elementId: "rtu", port: "supply" } }));
+    const segs = segments(m);
+    expect(segs).toHaveLength(2);
+    // Leaning east has cross(Z, delta) = Y, so getting X proves the unit opening's width propagated through the bend.
+    for (const seg of segs) expectAxis(segmentWidthAxis(m.elements, seg), X);
+    expect(validateModel(m)).toEqual([]);
   });
 });

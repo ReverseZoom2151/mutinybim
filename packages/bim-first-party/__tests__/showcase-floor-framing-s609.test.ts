@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Showcase S-609: wood floor framing derived from a Level 2 deck with a stair hole, on two walls and a girder on posts,
+ * Showcase S-609: wood floor framing derived from a Level 2 deck with a stair hole, on two walls and a girder on two posts and an end wall,
  * with a joist and the hole's header checked under the NDS 2018 Code of Record.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -11,6 +11,7 @@ import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { FLOOR_KEYS, floorFramingOf, floorFramingSheetSpec, floorSchedule, woodDesignRecords, woodDesignSheetSpec, woodDesignState } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { FLOOR_FRAMING_GROUP, FLOOR_FRAMING_IDS, FLOOR_FRAMING_SHEET, S609_HEADER, S609_JOIST } from "../src/seed/showcase-floor-framing";
+import { checkAsBuilt, checkEdited, withoutSheetLabels } from "../testing/showcase";
 
 const model = createShowcaseDemoModel("showcase-s609");
 const ids = FLOOR_FRAMING_IDS;
@@ -25,7 +26,7 @@ const withEl = (m: ModelState, e: BimElement): ModelState => ({ ...m, elements: 
 const findings = (m: ModelState) => withModelStatePacks(m, () => {
   const engine = new LintEngine();
   engine.build(m, []);
-  return engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.elementIds.includes(ids.framing));
+  return (m === model ? checkAsBuilt(engine, { config: DEFAULT_LINT_CONFIG }) : checkEdited(engine, { config: DEFAULT_LINT_CONFIG }, FLOOR_FRAMING_SHEET)).filter((f) => f.elementIds.includes(ids.framing));
 });
 
 describe("Showcase S-609: wood floor framing", () => {
@@ -34,7 +35,10 @@ describe("Showcase S-609: wood floor framing", () => {
     expect(r?.findings.filter((f) => f.severity !== "info")).toEqual([]);
     expect(r?.complete).toBe(true);
     const rows = floorSchedule(r?.members ?? []).map((x) => `${x.role} ${x.size} x${x.count}`);
-    expect(rows).toEqual(expect.arrayContaining(["girder 2x10 x6", "post 4x4 x3", "header 2x10 x4", "trimmer 2x10 x8", "rim_joist 2x10 x2", "band_joist 2x10 x2"]));
+    expect(rows).toEqual(expect.arrayContaining(["girder 2x10 x6", "post 4x4 x2", "header 2x10 x4", "trimmer 2x10 x8", "rim_joist 2x10 x2", "band_joist 2x10 x2"]));
+    const seated = r?.members.filter((m) => m.role === "girder" && m.bearsOn?.[1] === ids.walls[2]) ?? [];
+    expect(seated).toHaveLength(3);
+    for (const ply of seated) expect(Math.abs((ply.bearingMm?.[1] ?? 0) - 8 * 25.4)).toBeLessThan(1);
     expect(r?.members.some((m) => m.key === S609_JOIST)).toBe(true);
     expect(r?.members.filter((m) => m.role === "tail_joist").length).toBe(4);
     expect(r?.members.filter((m) => m.role === "blocking").length).toBeGreaterThan(0);
@@ -136,7 +140,7 @@ describe("Showcase S-609: wood floor framing", () => {
     const found = withModelStatePacks(model, () => {
       const engine = new LintEngine();
       engine.build(model, []);
-      return engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule === "wall-top-structure-gap" && f.elementIds.some((id) => (ids.walls as readonly string[]).includes(id)));
+      return engine.check({ config: withoutSheetLabels(DEFAULT_LINT_CONFIG) }).filter((f) => f.rule === "wall-top-structure-gap" && f.elementIds.some((id) => (ids.walls as readonly string[]).includes(id)));
     });
     expect(found).toEqual([]);
     const joist = read(model)?.members.find((m) => m.key === S609_JOIST);

@@ -2,12 +2,14 @@ import {
   componentBeyond,
   connectionTypeOf,
   fixtureKeyOf,
+  livePartType,
   loadPointLoad,
   loadPointTotals,
   loadTypicalOf,
   paramValue,
   partConnectionTypeName,
   typicalFactor,
+  unlessFormulaFails,
   type BimElement,
   type CouplingCarry,
   type LoadPointElement,
@@ -24,21 +26,21 @@ const isPartNode = (n: Node) => n.includes("#");
 
 /** The water heater kind a part's type says ("tank", "gas_tankless", "electric_tankless"), or null. */
 export function waterHeaterKind(elements: Elements, part: PartInstance): string | null {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   const v = paramValue(type.definition, part.values, "heater_kind");
   return typeof v === "string" && v.trim() !== "" ? v : null;
 }
 
 function connectorDefOf(elements: Elements, part: PartInstance, connectorId: string) {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   return type.definition.connectors.find((c) => c.id === connectorId) ?? null;
 }
 
 function hasExplicitHotWaterCouplingMetadata(elements: Elements, part: PartInstance): boolean | null {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   const explicit = paramValue(type.definition, part.values, "network_coupling");
   if (explicit === false || (typeof explicit === "string" && /^(none|false|off)$/i.test(explicit.trim()))) return false;
   if (explicit === true || (typeof explicit === "string" && explicit.trim() !== "")) return true;
@@ -61,8 +63,8 @@ function hasExplicitHotWaterCouplingMetadata(elements: Elements, part: PartInsta
  *    `flowDirection: "out"` and a `domestic_cold_water` inlet).
  */
 export function isHotWaterCoupler(elements: Elements, part: PartInstance): boolean {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return false;
+  const type = livePartType(elements, part);
+  if (!type) return false;
   const explicit = hasExplicitHotWaterCouplingMetadata(elements, part);
   if (explicit === false) return false;
   // Read raw connector definitions so `flowDirection` (omitted by `resolveConnectors`) is preserved.
@@ -98,8 +100,8 @@ export function partHotWaterWsfu(elements: Elements, part: PartInstance, connect
 }
 
 function partWaterTotals(elements: Elements, part: PartInstance, coldConnectorId: string, trackRead: (id: string) => void): { wsfu_total: number; wsfu_cold: number } {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return { wsfu_total: 0, wsfu_cold: 0 };
+  const type = livePartType(elements, part);
+  if (!type) return { wsfu_total: 0, wsfu_cold: 0 };
   const name = partConnectionTypeName(elements, part);
   const ct = name ? connectionTypeOf(elements, name) : null;
   const total = ct?.quantities?.wsfu_total ?? paramValue(type.definition, part.values, "wsfu_total");
@@ -180,8 +182,8 @@ function carryThroughHeaters({ elements, tree, systemKind, neighbours, own, also
       if (p?.kind !== "part") continue;
       trackRead(p.id);
       trackRead(p.typeId);
-      const h = partHotWaterWsfu(elements, p, m.slice(hash + 1), trackRead);
-      if (h <= 0) continue;
+      const h = unlessFormulaFails(() => partHotWaterWsfu(elements, p, m.slice(hash + 1), trackRead));
+      if (h === null || h <= 0) continue;
       hotTotal += h * typicalFactor(loadTypicalOf(elements, p, []).typical, part.groupId);
       const key = `part:${p.id}`;
       hot.set(key, (hot.get(key) ?? 0) + h);
@@ -212,8 +214,8 @@ function carryThroughHeaters({ elements, tree, systemKind, neighbours, own, also
       if (adjustedKeys.has(key)) continue;
       const h = hot.get(key);
       if (h === undefined) continue;
-      const t = partWaterTotals(elements, cp, cc, trackRead);
-      if (t.wsfu_total <= 0) continue;
+      const t = unlessFormulaFails(() => partWaterTotals(elements, cp, cc, trackRead));
+      if (!t || t.wsfu_total <= 0) continue;
       const adj = t.wsfu_total - t.wsfu_cold - h;
       adjustedKeys.add(key);
       if (adj === 0) continue;

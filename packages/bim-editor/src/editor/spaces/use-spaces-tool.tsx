@@ -2,7 +2,7 @@
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Command, ElementId, ModelState, Vec2 } from '@permitzip/bim-kernel'
+import { unitSystemOf, type Command, type ElementId, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
 import { acceptAll, acceptedSpacesCommand, decide, proposeRooms, type ProposalDecision, type ReviewedProposal } from './propose-rooms'
 import type { DrawSpaceMode } from './SpacesPlanLayer'
 import type { SeparatorLine } from './separator-tool'
@@ -108,7 +108,7 @@ export function useSpacesTool({ projectId, model, levelId, viewId, levelName, su
     setPropose(loading)
     // A cancelled or superseded load must not replace the next plan's review.
     const complete = (result: ProposeState) => setPropose(current => current === loading ? result : current)
-    drawingLineworkFrom(underlays, projectId, proposeFrom)
+    drawingLineworkFrom(underlays, projectId, proposeFrom, model.elements)
       .then((linework) => {
         if (!linework) {
           complete({ kind: 'error', message: `${drawing} has no drawn lines to read (it is a scanned picture). Draw the spaces with Draw space.` })
@@ -244,6 +244,7 @@ export function useSpacesTool({ projectId, model, levelId, viewId, levelName, su
         projectId={projectId}
         underlay={underlay?.kind === 'drawing_underlay' ? underlay : null}
         modelAt={planCentre}
+        units={unitSystemOf(model)}
         submit={submit}
       />
     </>

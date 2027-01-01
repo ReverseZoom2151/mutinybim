@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isRefrigerantLine, REFRIGERANT_KINDS } from "../services/rows";
 import {
   componentBeyond,
   connectorRoleOf,
   declaredConnectorDemand,
   elementsOfKind,
   linkDesign,
+  livePartType,
   loadPointLoad,
   paramValue,
   partNode,
   resolveConnectors,
+  unlessFormulaFails,
   type BimElement,
   type CouplingCarry,
   type ElementId,
@@ -63,14 +66,14 @@ export const HYDRONIC_LOOP_KINDS: ReadonlySet<string> = new Set([
 
 export const THERMAL_PIPE_KINDS: ReadonlySet<string> = new Set([
   ...HYDRONIC_LOOP_KINDS,
-  "refrigerant",
+  ...REFRIGERANT_KINDS,
 ]);
 
 /**
  * Pipe kinds drawn on hydronic / HVAC system schematics: closed hydronic loops and refrigerant.
  * Condensate drains are open gravity piping and belong on plumbing riser diagrams, not here.
  */
-export const SCHEMATIC_LOOP_KINDS: ReadonlySet<string> = new Set([...HYDRONIC_LOOP_KINDS, "refrigerant"]);
+export const SCHEMATIC_LOOP_KINDS: ReadonlySet<string> = THERMAL_PIPE_KINDS;
 
 /** Part categories that never appear on a mechanical system schematic (plumbing, power, lighting). */
 const NON_SCHEMATIC_CATEGORIES: ReadonlySet<string> = new Set([
@@ -137,8 +140,7 @@ export function pairedHydronicSystemKind(kind: string): string | null {
 }
 
 function partDefOf(elements: Elements, part: PartInstance): PartTypeDefinition | null {
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition : null;
+  return livePartType(elements, part)?.definition ?? null;
 }
 
 function connectorDefOf(def: PartTypeDefinition, connectorId: string): PartConnector | null {
@@ -309,7 +311,7 @@ function isLegacySingleStreamReheat(elements: Elements, part: PartInstance, def:
     air.every((c) => c.systemKind === "supply_air" && c.role === undefined && c.flow === undefined) &&
     air.some((c) => c.flowDirection === "in") &&
     air.some((c) => c.flowDirection === "out") &&
-    air.every((c) => declaredConnectorDemand(elements, part, c.id) === null);
+    air.every((c) => unlessFormulaFails(() => declaredConnectorDemand(elements, part, c.id) === null) === true);
 }
 
 export function airHydronicRoleFor(
@@ -388,8 +390,9 @@ function carryAirHydronicLoads({ elements, tree, systemKind, neighbours, own, al
     const targetNode = n === root ? findSupplyOutletInTree(elements, tree.order, n) : n;
     if (!targetNode || (own.get(targetNode) ?? 0) > 0) continue;
 
-    const gpm = coilConnectorGpm(elements, part, connId, systemKind);
-    if (gpm > 0) {
+    // One with no answer adds nothing, and its part is named by the model check that finds it.
+    const gpm = unlessFormulaFails(() => coilConnectorGpm(elements, part, connId, systemKind));
+    if (gpm !== null && gpm > 0) {
       own.set(targetNode, (own.get(targetNode) ?? 0) + gpm);
       trackRead(part.id);
       trackRead(part.typeId);
@@ -440,7 +443,7 @@ export function isHydronicPlantOutlet(elements: Elements, part: PartInstance, co
   if (!def) return false;
   const c = connectorDefOf(def, connectorId);
   if (!c || c.domain !== "pipe") return false;
-  return c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant");
+  return c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || isRefrigerantLine(c.systemKind));
 }
 
 export function hydronicPlantRoleFor(
@@ -455,12 +458,12 @@ export function hydronicPlantRoleFor(
   const c = connectorDefOf(def, connectorId);
   if (!c || c.domain !== "pipe") return null;
   if (isHydronicReturnKind(c.systemKind)) return null;
-  if (c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || c.systemKind === "refrigerant")) {
+  if (c.flowDirection === "out" && (isHydronicSupplyKind(c.systemKind) || isRefrigerantLine(c.systemKind))) {
     return "source";
   }
   const isCondenserOrPrimarySupply =
     isHydronicSupplyKind(c.systemKind) ||
-    c.systemKind === "refrigerant" ||
+    isRefrigerantLine(c.systemKind) ||
     /condenser|primary|process/i.test(c.systemKind) ||
     /condenser|primary/i.test(c.id);
   if (isCondenserOrPrimarySupply && (c.flowDirection === "in" || (c.flowDirection === undefined && looksLikeInputPort(c)))) {
@@ -503,12 +506,8 @@ function sumComponentHydronicGpm(
     trackRead(p.typeId);
     // Through-flow on a valve or pump is not an additional downstream demand.
     if (connectorRoleOf(elements, p, cId) !== "load") continue;
-    if (isAirHydronicCoupler(elements, p)) {
-      total += coilConnectorGpm(elements, p, cId, outletSystemKind);
-    } else {
-      const resolved = resolveConnectors(pDef, p.values).find((x) => x.id === cId);
-      if (resolved?.flow !== undefined && resolved.flow > 0) total += resolved.flow;
-    }
+    const gpm = unlessFormulaFails(() => isAirHydronicCoupler(elements, p) ? coilConnectorGpm(elements, p, cId, outletSystemKind) : resolveConnectors(pDef, p.values, cId)[0]?.flow);
+    if (gpm && gpm > 0) total += gpm;
   }
   return Math.round(total * 100) / 100;
 }
@@ -536,6 +535,9 @@ function carryHydronicPlantLoads({ elements, tree, systemKind, neighbours, own, 
     if (!def) continue;
     const conn = connectorDefOf(def, connId);
     if (!conn || conn.domain !== "pipe" || conn.flowDirection === "out") continue;
+
+    // A second plant on the return is another end of the circuit, not a load on it. The coils already put its water there.
+    if (isHydronicReturnKind(conn.systemKind) && connectorRoleOf(elements, part, connId) === "source") continue;
 
     // Parallel inlets on one return tree share the same supply circuit. Its total
     // says nothing about each leg's share. Leave those loads to their own ports.
@@ -572,8 +574,8 @@ function carryHydronicPlantLoads({ elements, tree, systemKind, neighbours, own, 
     }
     if (carried <= 0) {
       // Fallback to inlet connector rated design flow if secondary loads aren't routed yet
-      const resolvedIn = resolveConnectors(def, part.values).find((x) => x.id === connId);
-      if (resolvedIn?.flow !== undefined && resolvedIn.flow > 0) carried = resolvedIn.flow;
+      const rated = unlessFormulaFails(() => resolveConnectors(def, part.values, connId)[0]?.flow);
+      if (rated && rated > 0) carried = rated;
     }
     if (carried > 0) {
       own.set(targetNode, (own.get(targetNode) ?? 0) + Math.round(carried * 100) / 100);

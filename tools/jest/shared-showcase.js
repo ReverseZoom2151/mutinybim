@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { unpack } from "./exact-copy.js";
 import split from "./parts.cjs";
+import sharedBuild from "./shared-build.cjs";
 
 const ROOT = path.resolve(__dirname, "../..");
 const SHOWCASE = "../../packages/bim-first-party/src/seed/showcase";
@@ -30,6 +31,7 @@ export const BUILDS_FOR_REAL = {
   "packages/bim-first-party/__tests__/showcase-stair-move.test.ts": "watches a call the build makes",
   "packages/bim-pack-openings/__tests__/opt-in-host.test.ts": "checks a build without the add-on has nothing of it",
   "packages/bim-pack-openings/__tests__/rule-severity-per-id.test.ts": "builds with its own packs in force",
+  "packages/bim-pack-residential/__tests__/opt-in-host.test.ts": "checks a build without the add-on has nothing of it",
 };
 /** Whether a test file changes or watches what a build runs, by its source. */
 export const touchesBuild = (source) => /\bjest\s*\.\s*(?:mock|doMock|setMock|unstable_mockModule|enableAutomock|resetModules|isolateModules|spyOn)|\bsetModelStateBinder\b/.test(source);
@@ -48,10 +50,11 @@ export function build(file) {
 
 /** The Showcase this run shares, as bytes. */
 export function sharedShowcase(folder, buildInto = build) {
-  const file = path.join(folder, "showcase");
-  if (!fs.existsSync(file)) buildInto(file);
-  return fs.readFileSync(file);
+  return sharedBuild(path.join(folder, "showcase"), buildInto);
 }
+
+// A new model after an edit is no longer the shared seed, even if its revision is unchanged.
+globalThis.sharedShowcaseCopies = new WeakSet();
 
 const { testPath } = expect.getState();
 const folder = process.env.MUTINYBIM_JEST_RUN_FOLDER;
@@ -74,6 +77,7 @@ if (folder && !buildsForReal(testPath)) {
         const refused = meshFileBodies.share(digest, Buffer.from(file, "base64"));
         if (refused) throw new Error(`The shared Showcase's mesh file ${digest} wasn't loaded: ${refused}`);
       }
+      globalThis.sharedShowcaseCopies.add(copy);
       return copy;
     };
     return Object.defineProperties({}, {

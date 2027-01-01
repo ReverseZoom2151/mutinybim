@@ -1,5 +1,6 @@
 import type { ModelState, PartInstance } from "../types";
-import { resolveConnectors } from "../parts";
+import { unlessFormulaFails } from "../part-model/formula";
+import { livePartType, resolveConnectors } from "../parts";
 import { connectorLoadOf, declaredConnectorDemand, isSourceConnector, partNode, runLoadTree } from "./derive";
 import { declaredLoadPointDemand, loadPointLabel } from "../load-points/model";
 import { partLabelOf } from "./validate";
@@ -51,10 +52,11 @@ export function terminalFlowOf(elements: ModelState["elements"], unit: PartInsta
   const loads = [...terminals, ...loadPoints];
   const connectedFlow = Math.round(loads.reduce((s, t) => s + (t.flow ?? 0), 0) * 1000) / 1000;
   const unknownTerminals = loads.filter((t) => t.flow === null).length;
-  const type = elements[unit.typeId];
-  const own = type?.kind === "part_type" ? resolveConnectors(type.definition, unit.values).find((c) => c.id === connector)?.flow : undefined;
-  const scheduledFlow = given ?? own ?? declaredConnectorDemand(elements, unit, connector);
-  const scheduledFrom: ScheduledFlowSource = given !== undefined ? "given" : own !== undefined ? "connector" : scheduledFlow !== null ? "part_value" : "not_set";
+  const type = livePartType(elements, unit);
+  // Undefined: the connector states no flow, so a part value can. Null: it states one that can't be worked out, and nothing stands in for it.
+  const own = unlessFormulaFails(() => type ? resolveConnectors(type.definition, unit.values, connector)[0]?.flow : undefined);
+  const scheduledFlow = given ?? (own === undefined ? unlessFormulaFails(() => declaredConnectorDemand(elements, unit, connector)) : own);
+  const scheduledFrom: ScheduledFlowSource = given !== undefined ? "given" : typeof own === "number" ? "connector" : scheduledFlow !== null ? "part_value" : "not_set";
   const complete = !incomplete && unknownTerminals === 0 && !sharedWith.length && unit.links?.[connector] && isSourceConnector(elements, unit, connector);
   const difference = complete && scheduledFlow !== null ? Math.round((connectedFlow - scheduledFlow) * 1000) / 1000 : null;
   const state: "matches" | "over" | "under" | "unknown" = difference === null ? "unknown" : Math.abs(difference) <= tolerance ? "matches" : difference > 0 ? "over" : "under";

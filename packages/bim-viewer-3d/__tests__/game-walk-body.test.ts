@@ -37,11 +37,16 @@ function walkWith(profile: WalkProfile | undefined, body: (rig: { walk: GameWalk
   try { body({ walk, camera, run, tap }); } finally { for (const key of ["KeyW", "ShiftLeft"]) release(key); walk.stop(); }
 }
 
-it("leaves the walk as it was where a view says nothing", () => {
+it("gives whoever walks a person's pace where a view says nothing", () => {
   expect(DEFAULT_GAME_WALK_CONFIG).toMatchObject({
-    eyeHeightM: 1.65, crouchEyeHeightM: 1.15, walkSpeedMps: 3.2, sprintSpeedMps: 9.6, crouchSpeedMps: 1.7, collisionRadiusM: 0.32, maxStepUpM: 0.45, jumpSpeedMps: 3.6, gravityMps2: 9.81, ledgeM: 2.2, ladderSpeedMps: 1.4,
+    eyeHeightM: 1.65, crouchEyeHeightM: 1.15, walkSpeedMps: 1.6, sprintSpeedMps: 5.8, crouchSpeedMps: 1, flySpeedMps: 3.2, flyFastSpeedMps: 9.6, collisionRadiusM: 0.32, maxStepUpM: 0.45, jumpSpeedMps: 3.6, gravityMps2: 9.81, ledgeM: 2.2, ladderSpeedMps: 1.4,
   });
   expect(gameWalkConfig({ gravityMmPerSec2: 1620 }).resolveHorizontal).toBeUndefined();
+});
+
+it("goes at a game's pace while one is on, but for what the view says", () => {
+  expect(gameWalkConfig({}, true)).toMatchObject({ walkSpeedMps: 3.2, sprintSpeedMps: 9.6, crouchSpeedMps: 1.7 });
+  expect(gameWalkConfig({ walkMmPerSec: 1000 }, true)).toMatchObject({ walkSpeedMps: 1, sprintSpeedMps: 9.6 });
 });
 
 it("walks and sprints at the view's speeds, and doesn't sprint or change speed where it may not", () => {
@@ -89,6 +94,52 @@ it("neither jumps nor flies where the view says not", () => {
     tap(100);
     expect(run(2)).toBeLessThan(0.8);
     expect(walk.standingAt()?.y).toBeCloseTo(0);
+  });
+});
+
+it("drops flight input when switching to a grounded view", () => {
+  const grounded = gameWalkConfig({ abilities: { fly: false } });
+  walkWith(undefined, ({ walk, tap, run }) => {
+    tap();
+    tap(100);
+    press("KeyE");
+    run(0.3);
+    expect(walk.isSteering()).toBe(true);
+    walk.setBody(grounded);
+    expect(walk.isSteering()).toBe(false);
+    release("KeyE");
+    run(1);
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+  });
+});
+
+it("does not pair taps across a view that forbids flight", () => {
+  walkWith(undefined, ({ walk, tap, run }) => {
+    tap();
+    walk.setBody(gameWalkConfig({ abilities: { fly: false } }));
+    walk.setBody();
+    tap(100);
+    run(2);
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+  });
+});
+
+it("does not arm flight with a tap made while flight is unavailable", () => {
+  walkWith({ abilities: { fly: false } }, ({ walk, tap, run }) => {
+    tap();
+    run(0.1);
+    walk.setBody();
+    tap(100);
+    run(2);
+    expect(walk.standingAt()).not.toBeNull();
+    expect(walk.standingAt()?.y).toBeCloseTo(0);
+    tap();
+    tap(100);
+    press("KeyE");
+    try {
+      expect(run(0.6)).toBeGreaterThan(1);
+      expect(walk.standingAt()).toBeNull();
+    } finally { release("KeyE"); }
   });
 });
 

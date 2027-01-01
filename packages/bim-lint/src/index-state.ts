@@ -3,6 +3,7 @@ import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { BodySources } from "./body-sources";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure, verticalSpan } from "./geometry/convex";
+import { keptShapesInForce } from "./kept-shapes";
 import { convexHull2, elementName, elementShape, hasFlatSides, usesFittingRings, levelElevation, linkedStraightSolid, placedFloor, type BodyRole, partBodyRole, type ElementShape } from "./shapes";
 import { UniformGrid } from "./spatial/grid";
 import { finish, type Steps } from "./turns";
@@ -42,6 +43,8 @@ export interface BodyRecord {
   readonly plumb: boolean;
   /** A level name when the element's height is assumed: compared only with bodies of the same name (or with known heights). */
   readonly layer: string | null;
+  /** Plain-words basis when a class body provider substituted an assumed dimension (e.g. default depth). */
+  readonly assumed?: string;
   pieces(): readonly Convex[];
   /** A slab part kept as a mesh file: its solid spans on a vertical line, from its own triangles (`ElementShape.line`). */
   line?(): MeshLineReader | null;
@@ -107,6 +110,28 @@ const LEVEL_ID_KINDS = ["run_segment", "run_fitting", "part", "space"] as const;
 const LEVEL_NAME_KINDS = ["duct_segment", "equipment", "wall", "column", "beam", "slab", "component", "room"] as const;
 const PAIR_CACHE_MAX = 200_000;
 
+/** The extent a slab, a room, an add-on's roof or deck, or a part that stands for a slab is indexed by as a surface. Null for anything else. */
+function floorBox(elements: Elements, el: BimElement, elevationOf: (name: string) => number | null): Aabb | null {
+  if (el.kind === "part") return partIsSlab(elements, el) ? (elementShape(elements, el, elevationOf)?.box ?? null) : null;
+  if (el.kind === "slab") {
+    if (el.outline.length < 3) return null;
+    const top = placedFloor(elements, el, elevationOf).floorMm;
+    return planBox(el.outline, top - el.thickness, top);
+  }
+  if (el.kind === "room") {
+    if (el.outline.length < 3) return null;
+    const bottom = elevationOf(el.partition?.level ?? "") ?? 0;
+    return planBox(el.outline, bottom, bottom + ROOM_HEIGHT_MM);
+  }
+  const row = NATIVE_SURFACE_KINDS.has(el.kind) ? null : surfaceFaceRow(el.kind);
+  const extent = row && row.role !== "ceiling" ? faceExtent(row, el, elements) : null;
+  return extent && planBox(extent.outline, extent.underside, extent.top);
+}
+
+function planBox(outline: readonly Vec2[], bottom: number, top: number): Aabb {
+  return { min: p3(Math.min(...outline.map((p) => p.x)), Math.min(...outline.map((p) => p.y)), bottom), max: p3(Math.max(...outline.map((p) => p.x)), Math.max(...outline.map((p) => p.y)), top) };
+}
+
 /** Travel close enough to straight up or down to count as a riser (wider than the kernel's own plumb test, so no riser is missed). */
 export function nearPlumb(d: RunPoint): boolean {
   return Math.hypot(d.x, d.y) < 0.15 * Math.abs(d.z);
@@ -147,6 +172,7 @@ class Body implements BodyRecord {
     readonly layer: string | null,
     readonly trianglesMm?: readonly number[],
     readonly straight?: LinkedStraightBody,
+    readonly assumed?: string,
   ) {}
 
   pieces(): readonly Convex[] {
@@ -263,6 +289,7 @@ export class IndexState {
   private linkedModels: readonly LinkedModelIndex[] = [];
   private readonly pieceCache = new Map<number, readonly Convex[]>();
   private readonly lineCache = new Map<number, MeshLineReader | null>();
+  private readonly assumedOf = new Map<number, string>();
   // Surfaces: ours as records; linked ones as (model, element) per slot, read on demand.
   private readonly surfaces: Array<Surface | undefined> = [];
   private surfaceLinkedModelOf = new Int32Array(1024).fill(-1);
@@ -354,6 +381,7 @@ export class IndexState {
       this.layerNames[this.layerOf[slot] ?? 0] ?? null,
       linkedEl?.trianglesMm,
       linkedEl?.straight,
+      m < 0 ? this.assumedOf.get(slot) : undefined,
     );
   }
 
@@ -609,6 +637,7 @@ export class IndexState {
         this.put(el, from);
       }
       if (stillReadWith(readWith)) this.partsReadWith = readWith;
+      keptShapesInForce()?.trim(this.elements);
       if (linked.length > 0) {
         yield;
         this.setLinked(linked);
@@ -628,6 +657,16 @@ export class IndexState {
       for (const id of ids) {
         const el = data[id];
         if (!el) continue;
+        // A centered branch stores its port on the axis. The host alone can
+        // change the fitting's hub and the cutback of its connected run.
+        if (el.kind === "run_segment") {
+          for (const branch of el.branches) {
+            const fitting = data[branch];
+            if (fitting?.kind !== "run_fitting" || fitting.host?.segmentId !== id || !usesFittingRings(fitting)) continue;
+            (out ??= new Set(ids)).add(branch);
+            for (const leg of joinedRunIds(fitting)) if (data[leg]?.kind === "run_segment") out.add(leg);
+          }
+        }
         if (el.kind === "run_fitting" && usesFittingRings(el)) {
           for (const leg of joinedRunIds(el)) {
             if (data[leg]?.kind === "run_segment") (out ??= new Set(ids)).add(leg);
@@ -864,12 +903,28 @@ export class IndexState {
    * The box of a part that is the same here and in `next`: it is read from the part, its type and its level, and none
    * of them is in `changedIds`. Its role also depends on the classes in force, so that is read again.
    */
-  private unchangedPart(next: Elements, el: BimElement, changedIds: ReadonlySet<string>): Pick<ElementShape, "role" | "layer" | "box"> | undefined {
-    if (el.kind !== "part" || changedIds.has(el.id) || changedIds.has(el.typeId) || changedIds.has(el.levelId)) return undefined;
+  private unchangedPart(next: Elements, el: BimElement, changedIds: ReadonlySet<string>): Pick<ElementShape, "role" | "layer" | "assumed" | "box"> | undefined {
+    if (el.kind !== "part" || this.unread.has(el.id) || changedIds.has(el.id) || changedIds.has(el.typeId) || changedIds.has(el.levelId)) return undefined;
     const slot = this.slotOf.get(el.id);
     const box = slot === undefined ? undefined : this.grid.box(slot);
     const type = next[el.typeId];
     return box && type?.kind === "part_type" ? { role: partBodyRole(next, el, type), box } : undefined;
+  }
+
+  /**
+   * A part's box from those the host keeps between calls (`KeptShapes`), or read now and kept for the next one. As in
+   * `unchangedPart`, its role is read again. Undefined: nothing is kept here, or the part has no box to keep.
+   */
+  private partShape(el: BimElement, source: string | null | undefined): Pick<ElementShape, "role" | "layer" | "assumed" | "box"> | undefined {
+    const kept = el.kind === "part" && source !== null ? keptShapesInForce() : null;
+    if (!kept || el.kind !== "part") return undefined;
+    const type = this.elements[el.typeId];
+    const box = type?.kind === "part_type" ? kept.boxOf(this.elements, el, source ?? undefined) : undefined;
+    if (box && type?.kind === "part_type") return { role: partBodyRole(this.elements, el, type), box };
+    const shape = elementShape(this.elements, el, (n) => this.elevationOfLevel(n), (err) => this.unread.set(el.id, err));
+    // A partial box can find a real clash, but reusing it would hide the missing body.
+    if (shape && !this.unread.has(el.id)) kept.keep(this.elements, el, source ?? undefined, shape.box);
+    return shape ?? undefined;
   }
 
   private put(el: BimElement, before?: IndexedBefore): void {
@@ -884,10 +939,11 @@ export class IndexState {
     else this.ceilingPanels.delete(id);
     this.unread.delete(id);
     let from = before;
+    let source: string | null | undefined;
     if (el.kind === "part") {
       // A vendor file can become available to this model alone without advancing the global epoch.
       // Record the source when we read the box. A type seen with two sources cannot be reused.
-      const source = this.shapeSourceOf(el.typeId);
+      source = this.shapeSourceOf(el.typeId);
       if (source !== undefined) {
         const seen = this.shapeSources.get(el.typeId);
         this.shapeSources.set(el.typeId, seen === undefined || seen === source ? source : null);
@@ -895,6 +951,7 @@ export class IndexState {
       }
     }
     const shape = from?.state.unchangedPart(this.elements, el, from.changedIds)
+      ?? this.partShape(el, source)
       ?? elementShape(this.elements, el, (n) => this.elevationOfLevel(n), (err) => this.unread.set(id, err));
     // A part that stands for a slab is a surface too, as a linked slab is: read from its body. Any other part is none.
     if (el.kind === "part") {
@@ -902,6 +959,13 @@ export class IndexState {
       else this.dropSurface(id);
     }
     if (!shape) {
+      this.dropBody(id);
+      return;
+    }
+    const { min, max } = shape.box;
+    if (![min.x, min.y, min.z, max.x, max.y, max.z].every(Number.isFinite)) {
+      // The grid finds no box without a place, so every rule would pass it by without a word.
+      this.unread.set(id, new Error("Its position or size isn't a number."));
       this.dropBody(id);
       return;
     }
@@ -919,6 +983,8 @@ export class IndexState {
     this.elementKindOf[slot] = this.kindCode(el.kind);
     this.pieceCache.delete(slot);
     this.lineCache.delete(slot);
+    if (shape.assumed) this.assumedOf.set(slot, shape.assumed);
+    else this.assumedOf.delete(slot);
     this.grid.insert(slot, shape.box);
   }
 
@@ -978,6 +1044,33 @@ export class IndexState {
         yield owner;
       }
     }
+  }
+
+  /** Our elements of one kind whose bodies meet `box`. */
+  *elementsMeeting(box: Aabb, kind: string): Iterable<BimElement> {
+    for (const slot of this.grid.query(box)) {
+      const id = this.elementKindAt(slot) === kind ? this.elementIdAt(slot) : null;
+      const el = id === null ? undefined : this.elements[id];
+      if (el) yield el;
+    }
+  }
+
+  /**
+   * Where the slabs, rooms, roofs and decks among `ids` are, in this model and in `other` (the other side of an edit, where
+   * an added or deleted one still is). The same extents their surfaces are indexed by.
+   */
+  floorBoxes(ids: readonly string[], other?: Elements): Aabb[] {
+    const out: Aabb[] = [];
+    for (const elements of other && other !== this.elements ? [this.elements, other] : [this.elements]) {
+      let levels: Map<string, number> | undefined;
+      const elevationOf = (name: string) => elevationIn((levels ??= elements === this.elements ? this.levelElevations : this.elevationsIn(elements)), name);
+      for (const id of ids) {
+        const el = elements[id];
+        const box = el && floorBox(elements, el, elevationOf);
+        if (box) out.push(box);
+      }
+    }
+    return out;
   }
 
   private indexEndAttachments(el: BimElement | undefined, add: boolean): void {
@@ -1070,6 +1163,7 @@ export class IndexState {
     this.elementKindOf[slot] = 0;
     this.pieceCache.delete(slot);
     this.lineCache.delete(slot);
+    this.assumedOf.delete(slot);
     this.free.push(slot);
   }
 

@@ -1,3 +1,4 @@
+import { castInHost } from "./cast-in";
 import { partLabelOf, routingIssues, runLabel, type ModelState, type RunIssue } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Aabb } from "./geometry/convex";
@@ -45,7 +46,7 @@ export interface LintBlock {
   /** Errors open around the edit now: clashes involving what it changed, and other findings in its scope (new and old). */
   readonly open_errors: number;
   readonly truncated: boolean;
-  /** Why the run deferred, or what it could not check after this edit: a travel's coverage, a sheet whose check crashed. */
+  /** Why the run deferred, or what it could not check after this edit: a linked model that changed, a travel's coverage, a sheet whose check crashed. */
   readonly reason?: string;
 }
 
@@ -132,7 +133,9 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
     const was = before.elements[id]?.kind;
     const now = after.elements[id]?.kind;
     // A part read as structure or building fabric starts no pair with ours, as a column or slab: the services near it speak, on either side of the edit.
-    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isObstaclePart(before, id) || isObstaclePart(after, id);
+    return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isObstaclePart(before, id) || isObstaclePart(after, id)
+      // A sleeve cast into a wall decides whether the pipe through it meets that wall.
+      || castInHost(before.elements[id]) !== undefined || castInHost(after.elements[id]) !== undefined;
   });
   const pairPadMm = Math.max(Math.max(config.soft_clearance_in, config.structure_clearance_in, 1) * 25.4, config.tolerance_in * 25.4 + obstacles.paddingMm);
   const pairObstacleBoxes = obstacleIds.length === moved.length
@@ -171,7 +174,7 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   const overBudget = () => deferred(`Over the ${budget} ms lint budget. Run checks.clashes(ctx, { ruleset: "${config.ruleset}" }) with reads: { all: true }. Add ids for a local check.`);
   let beforeFindings: Finding[];
   try {
-    beforeFindings = engine.run(scope, { ...options, deadline, previous: null, editedByAgent: false });
+    beforeFindings = engine.run({ ...scope, nextElements: after.elements }, { ...options, deadline, previous: null, editedByAgent: false });
   } catch (err) {
     engine.advance(after, changedIds);
     // not skipped: the block says the check was deferred and why
@@ -202,7 +205,10 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   // A check that crashed after the edit proves nothing, accepted or not: what it found before is unknown now, not resolved.
   const crashed = allAfter.filter(isNotChecked);
   const unknown = (f: Finding) => crashed.some((c) => c.rule === f.rule && c.elementIds.every((id) => f.elementIds.includes(id)));
-  const reason = [coverage?.message, notCheckedWords(afterFindings)].filter(Boolean).join(" ");
+  // Asked only once a check has its answer, so a deferred one leaves it for the next.
+  const relinked = config.include_linked && engine.takeLinkedChange()
+    ? `A linked model changed since the last edit check. This one covers only what is near the edit. To check the rest against it, run checks.clashes(ctx, { ruleset: "${config.ruleset}" }) with reads: { all: true }.` : null;
+  const reason = [relinked, coverage?.message, notCheckedWords(afterFindings)].filter(Boolean).join(" ");
   const block: LintBlock = {
     status: "ok",
     ruleset: config.ruleset,

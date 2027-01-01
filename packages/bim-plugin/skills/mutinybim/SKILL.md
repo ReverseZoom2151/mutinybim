@@ -226,7 +226,10 @@ the person on every apply, whatever `approval` says), `host_decides` (your
 host's own approval step) or `not_asked` (`--approve auto`, a local demo).
 On a branch, `lands_without_approval: true` means the model's branch rule
 lets it land without asking, whatever `approval_asks` says (the owner sets it on Main with
-`branches.setApprovals`). Main always asks.
+`branches.setApprovals`). Direct Main edits always ask. Only the separate
+`none_including_merges` option allows authorized agents to submit and land
+merges into Main from an eligible development branch without another prompt.
+The host rechecks the plan and merge permissions on apply.
 
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only
@@ -253,6 +256,10 @@ These hold here and in every family.
     Repeated identical `summary` lines may show a count ("Drew 3 walls ×50").
     If `summaryTruncated` is true, some text or lines are omitted. Check the
     revision in history for details. Current model queries omit removed ids.
+  - `pending` with `save_confirmed: true` → the change is saved as
+    `revision`; its check or files are still being made. Say so. To read
+    them, send exactly the same `apply_with.args` again. Never send the
+    change anew. Without `save_confirmed`, the save isn't confirmed yet.
   - `conflict` → someone changed the same thing after your read. Read again
     at `latestRevision`. If your change no longer collides, redo it on the
     new revision; if it would replace their value, say who changed what and
@@ -262,8 +269,12 @@ These hold here and in every family.
     it, suggest a valid alternative; do not try random variations. "doesn't
     take <key>" lists the keys and units it does take: resend with those,
     never drop the value silently.
-  - `not_saved_yet` → the server could not confirm. It retries with the same
-    key. Do not send a different change to compensate; read again to check.
+  - `not_saved_yet` → the server could not confirm the save. Follow the
+    answer's `next` step. If it offers a history check, use the same sign-in,
+    project, model and branch and send exactly the same `apply_with.args`.
+    If it does not, or after a sign-in change or a long delay, inspect the
+    model and any files or analyses before deciding whether to retry.
+    Do not send a different change to compensate.
 - Never say a change was made because you called the tool, or because it was
   approved.
 - **Look at what you drew inside `bim_run_script` first.** After anything that

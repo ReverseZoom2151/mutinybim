@@ -1,5 +1,6 @@
 import { partDisplayName } from "../part-display-name";
-import { formatParam, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
+import { unlessFormulaFails } from "../part-model/formula";
+import { formatParam, livePartType, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
 import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { measuredRunPiece } from "../routing/fittings/geometry";
@@ -81,6 +82,7 @@ export const BASE_FIELDS: Readonly<Record<string, string>> = {
 export const SHEET_FIELDS: Readonly<Record<string, string>> = {
   number: "SHEET NUMBER",
   name: "SHEET NAME",
+  numbering_scope: "NUMBERING SCOPE",
   revision: "REV",
   revision_date: "REV DATE",
   revision_description: "REV DESCRIPTION",
@@ -114,8 +116,8 @@ export type RecordModel = Pick<ModelState, "elements"> & { readonly settings?: P
 /** One row's raw values for an element of the category. */
 export function elementRecord(model: RecordModel, el: BimElement, levels: LevelNames): Record_ | null {
   if (el.kind === "part") {
-    const type = model.elements[el.typeId];
-    if (type?.kind !== "part_type") return null;
+    const type = livePartType(model.elements, el);
+    if (!type) return null;
     const def = type.definition;
     const name = partDisplayName(def, unitSystemOf(model));
     const values: Record<string, string> = {
@@ -191,10 +193,12 @@ function partAirflowCfm(def: PartTypeDefinition, values: Readonly<Record<string,
 const typeAirflow = new WeakMap<PartTypeDefinition, number | null>();
 
 function airflowOf(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, order: readonly SystemKind[]): number | null {
-  const ducts = resolveConnectors(def, values).filter((c) => c.domain === "duct" && c.flow !== undefined && c.flow > 0);
+  const ducts = resolveConnectors(def, values).filter((c) => c.domain === "duct");
   for (const kind of order) {
-    const of = ducts.filter((c) => c.systemKind === kind);
-    if (of.length > 0) return of.reduce((sum, c) => sum + (c.flow ?? 0), 0);
+    // A flow with no answer leaves the cell blank: the rest of them isn't the part's total, nor is another service's.
+    const total = unlessFormulaFails(() => ducts.filter((c) => c.systemKind === kind).reduce((sum, { flow }) => (flow !== undefined && flow > 0 ? sum + flow : sum), 0));
+    if (total === null) return null;
+    if (total > 0) return total;
   }
   return null;
 }
@@ -335,7 +339,7 @@ export function legacyScheduleRecord(
   if (el.kind === "sheet") {
     if (el.deleted) return null;
     const rev = lastRevision(el.props?.revisions);
-    return { values: { number: el.number, name: el.title, revision: rev?.number ?? "", revision_date: rev?.date ?? "", revision_description: rev?.description ?? "" }, numbers: {}, reads: [el.id] };
+    return { values: { number: el.number, name: el.title, numbering_scope: el.props?.numberingScope ?? "", revision: rev?.number ?? "", revision_date: rev?.date ?? "", revision_description: rev?.description ?? "" }, numbers: {}, reads: [el.id] };
   }
   if (isDeleted(el)) return null;
   const levelName: LevelNames = {

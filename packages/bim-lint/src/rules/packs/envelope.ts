@@ -17,6 +17,8 @@ import {
   organizationOf,
   phasesCoexist,
   notClosedWords,
+  openingRunsPastTop,
+  openingsCombine,
   resolveElementMaterial,
   selfIntersects,
   spaceLabel,
@@ -25,6 +27,8 @@ import {
   unitSystemOf,
   wallBaseAtMm,
   wallBodyProfile,
+  wallOverRoomPoint,
+  wallPointTopMm,
   zoneBoundsOf,
   zoneSpaceIds,
   type BimElement,
@@ -446,10 +450,13 @@ function wallTopAtProfile(profile: readonly WallBodyPoint[], sMm: number): numbe
     stretch = [p, q];
     if (sMm <= q.atMm) break;
   }
-  if (!stretch) return profile[0]?.topMm ?? 0;
+  if (!stretch) return profile[0] ? wallPointTopMm(profile[0], "min") : 0;
   const [p, q] = stretch;
   const run = q.atMm - p.atMm;
-  return p.topMm + ((q.topMm - p.topMm) / run) * (sMm - p.atMm);
+  const t = (sMm - p.atMm) / run;
+  const left = wallPointTopMm(p, "left") + (wallPointTopMm(q, "left") - wallPointTopMm(p, "left")) * t;
+  const right = wallPointTopMm(p, "right") + (wallPointTopMm(q, "right") - wallPointTopMm(p, "right")) * t;
+  return Math.min(left, right);
 }
 
 /** Minimum wall top elevation (mm above the wall's level) across `[spanStartMm, spanEndMm]`, honoring `wall.bodyProfile`. */
@@ -461,7 +468,10 @@ function minWallTopOverSpanMm(wall: Wall, spanStartMm: number, spanEndMm: number
   const b = Math.max(a, Math.min(wallLen, spanEndMm));
   let minTop = Math.min(wallTopAtProfile(profile, a), wallTopAtProfile(profile, b));
   for (const pt of profile) {
-    if (pt.atMm > a && pt.atMm < b && pt.topMm < minTop) minTop = pt.topMm;
+    if (pt.atMm > a && pt.atMm < b) {
+      const low = wallPointTopMm(pt, "min");
+      if (low < minTop) minTop = low;
+    }
   }
   return minTop;
 }
@@ -517,6 +527,20 @@ function elementAtPoint(ctx: RuleContext, el: BimElement): { readonly level: str
     return { level, x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(zMm) };
   }
   return { level, x_ft: 0, y_ft: 0, z_ft: feet(zMm) };
+}
+
+/** Both checks use the same wall profile and require the opening to cut actual wall. */
+function openingHead(elements: Elements, el: Opening, host: Wall) {
+  const halfW = el.width / 2;
+  const spanStart = el.offset - halfW;
+  const spanEnd = el.offset + halfW;
+  const sill = openingSillMm(elements, el);
+  const midBase = wallBaseAtMm(host, el.offset);
+  const headZ = midBase + sill + el.height;
+  const maxTopZ = minWallTopOverSpanMm(host, spanStart, spanEnd);
+  const cutsTop = openingRunsPastTop(el) && sill >= -OPENING_TOL_MM &&
+    midBase + sill < maxTopZ - OPENING_TOL_MM && headZ > maxTopZ + OPENING_TOL_MM;
+  return { spanStart, spanEnd, sill, midBase, headZ, maxTopZ, cutsTop };
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +605,7 @@ export const envelopeRules: readonly RuleDef[] = [
           elementIds: ids,
           at: { level, x_ft: feet(near.x), y_ft: feet(near.y), z_ft: zFt },
           message: clip(notClosedWords(ctx.model.elements, el) ?? `${spaceLabel(el)} has an open wall boundary and is no longer closed`),
-          fix: { tool: "bim_run_script", hint: "close the bounding walls around the space or add a space_separator" },
+          fix: { tool: "bim_run_script", hint: wallOverRoomPoint(ctx.model.elements, el) ? "move the wall off the room's point, or delete the room and make it again" : "close the bounding walls around the space or add a space_separator" },
         });
         return;
       }
@@ -836,13 +860,7 @@ export const envelopeRules: readonly RuleDef[] = [
       if (!host || host.kind !== "wall") return;
 
       const wallLenMm = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
-      const halfW = el.width / 2;
-      const spanStart = el.offset - halfW;
-      const spanEnd = el.offset + halfW;
-      const sill = openingSillMm(elements, el);
-      const midBase = wallBaseAtMm(host, el.offset);
-      const headZ = midBase + sill + el.height;
-      const maxTopZ = minWallTopOverSpanMm(host, spanStart, spanEnd);
+      const { spanStart, spanEnd, sill, midBase, headZ, maxTopZ, cutsTop } = openingHead(elements, el, host);
 
       const level = levelNameOfElement(ctx, el);
       const hostFloorMm = elevationOfElementMm(ctx, host);
@@ -858,7 +876,7 @@ export const envelopeRules: readonly RuleDef[] = [
       }
       if (sill < -OPENING_TOL_MM) {
         boundsProblems.push(`sill (${lengthText(sill, units)}) sits below ${hostLabel} base`);
-      } else if (headZ > maxTopZ + OPENING_TOL_MM) {
+      } else if (headZ > maxTopZ + OPENING_TOL_MM && !cutsTop) {
         boundsProblems.push(`head (${lengthText(headZ, units)}) extends above ${hostLabel} top (${lengthText(maxTopZ, units)})`);
       }
 
@@ -883,7 +901,7 @@ export const envelopeRules: readonly RuleDef[] = [
       const hi1 = sill + el.height;
 
       for (const other of siblings) {
-        if (other.id === el.id) continue;
+        if (other.id === el.id || openingsCombine(el, other)) continue;
         const a2 = other.offset - other.width / 2;
         const b2 = other.offset + other.width / 2;
         const overlapX = Math.min(spanEnd, b2) - Math.max(spanStart, a2);
@@ -909,6 +927,31 @@ export const envelopeRules: readonly RuleDef[] = [
           },
         });
       }
+    },
+  },
+  {
+    id: "envelope-opening-past-top",
+    version: 1,
+    pack: "coordination",
+    severity: "warning",
+    title: "An intentional opening cuts through the top edge of a wall",
+    scope: "element",
+    kinds: ["opening"],
+    reads: ["wall"],
+    run: (ctx, el) => {
+      if (el.kind !== "opening" || !openingRunsPastTop(el)) return;
+      const host = ctx.model.elements[el.hostId];
+      if (host?.kind !== "wall") return;
+      const { cutsTop, headZ, maxTopZ } = openingHead(ctx.model.elements, el, host);
+      if (!cutsTop) return;
+      ctx.emit({
+        rule: "envelope-opening-past-top",
+        severity: "warning",
+        elementIds: [el.id, host.id],
+        at: elementAtPoint(ctx, el),
+        message: clip(`${openingLabel(el)} runs ${lengthText(headZ - maxTopZ, unitSystemOf(ctx.model))} past the top of ${ctx.name(host.id)}, so the wall's top edge is cut through there`),
+        fix: { tool: "bim_run_script", hint: "check what sits on the wall there (a plate, a beam, a slab) and the wall's fire rating, or move the opening down so wall is left over it" },
+      });
     },
   },
   {

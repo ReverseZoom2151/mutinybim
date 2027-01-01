@@ -8,7 +8,8 @@
  *   3. `envelope-missing-space-height`
  *   4. `envelope-missing-thermal-data`
  *   5. `envelope-opening-geometry`
- *   6. `envelope-missing-thermal-zone`
+ *   6. `envelope-opening-past-top`
+ *   7. `envelope-missing-thermal-zone`
  */
 import {
   DEFAULT_SETTINGS,
@@ -209,8 +210,8 @@ const OFFICE_USE: SpaceUseRef = { libraryId: "ashrae-90.1", useId: "office_open"
 // Structural & performance invariants
 
 describe("envelopeRules metadata and incremental invariants", () => {
-  it("exports all 6 rules with scope === 'element', pack === 'coordination', and its version", () => {
-    expect(envelopeRules).toHaveLength(6);
+  it("exports all 7 rules with scope === 'element', pack === 'coordination', and its version", () => {
+    expect(envelopeRules).toHaveLength(7);
     const ids = envelopeRules.map((r) => r.id);
     expect(ids).toEqual([
       "envelope-non-convex-space",
@@ -218,6 +219,7 @@ describe("envelopeRules metadata and incremental invariants", () => {
       "envelope-missing-space-height",
       "envelope-missing-thermal-data",
       "envelope-opening-geometry",
+      "envelope-opening-past-top",
       "envelope-missing-thermal-zone",
     ]);
     for (const rule of envelopeRules) {
@@ -313,6 +315,15 @@ describe("envelope-unclosed-space", () => {
     expect(hits[0]?.at.x_ft).toBeCloseTo(6000 / 304.8, 1);
     expect(hits[0]?.at.y_ft).toBeCloseTo(2000 / 304.8, 1);
     expect(hits[0]?.message).toMatch(/no longer closed/i);
+  });
+
+  it("names the wall standing on the room's point, and says to move it", () => {
+    const { walls, space } = boundedBoxRoom("r1", 0, 0, 6000, 4000);
+    if (space.bounds.kind !== "bounded") throw new Error("not bounded");
+    const covered: Space = { ...space, bounds: { ...space.bounds, seed: { x: 6000, y: 2000 }, open: { near: { x: 6000, y: 2000 }, elementId: eid("r1-e") } } };
+    const [hit] = byRule(checkEnvelope(makeModel({ ...walls, [covered.id]: covered })), "envelope-unclosed-space");
+    expect(hit?.message).toMatch(/wall r1-e covers the point it was placed from\. Move the wall/);
+    expect(hit?.fix?.hint).toMatch(/move the wall off the room's point/);
   });
 
   it("fires a warning for a space with bounds.kind === 'none'", () => {

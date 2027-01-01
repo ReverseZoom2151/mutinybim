@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { peerReads } from "../elements/feature";
-import { requireKind, TrackedReader } from "../model";
+import { requireKind, TrackedReader, requireLivePartType } from "../model";
 import { mountPoint, type PartMount } from "../part-mount";
 import type { ResolvedConnector, Vec3 } from "../parts";
 import { draftElements } from "../store";
 import { asElementId, type ModelState } from "../types";
-import { connectorSize, dist3, dot3, hostedPoints, partConnector, segmentAxis, withLink, worldConnector } from "./geometry";
+import { connectorSize, dist3, dot3, hostedPoints, partConnector, segmentAxis, withLink, worldDirection } from "./geometry";
 import { branchFitsTrunk, connectorDomainOf, systemRules } from "./rules";
 import { RUN_FACE_PORT, TAP_FITTING, type RunSegment } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -61,7 +61,7 @@ export function attachRunFace(model: ModelState, cmd: AttachRunFaceCommand): Exe
   const segment = requireKind(reader.get(asElementId(cmd.segmentId)), "run_segment");
   const system = requireKind(reader.get(segment.systemId), "mep_system");
   const part = requireKind(reader.get(asElementId(cmd.partId)), "part");
-  const type = requireKind(reader.get(part.typeId), "part_type");
+  const type = requireLivePartType(reader.get(part.typeId), `mounting ${part.mark || part.id} on the run`);
   const fittingId = asElementId(cmd.fittingId);
   if (!peerReads(RUN_FACE_FEATURE)) refuse("invalid_value", "Update the server before mounting parts directly on runs.");
   if (reader.find(fittingId)) refuse("already_exists", "A fitting needs an unused id.", [fittingId]);
@@ -87,7 +87,7 @@ export function attachRunFace(model: ModelState, cmd: AttachRunFaceCommand): Exe
   if (size.shape === "rect" && width) {
     const axis = segmentAxis(segment);
     const expected = at.host.face ? { x: -axis.y, y: axis.x, z: 0 } : axis;
-    const actual = worldConnector(part, { ...w.connector, direction: width }).direction;
+    const actual = worldDirection(part, width);
     if (Math.abs(dot3(actual, expected)) < 0.99999) {
       refuse("unsupported_geometry", "Align the opening width along the run on a side, or across the run on top or bottom.", [part.id]);
     }
