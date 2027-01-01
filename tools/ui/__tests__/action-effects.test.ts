@@ -200,6 +200,27 @@ describe("dispatching once", () => {
     expect(checkMethodSwap([otherTarget], { ...clickSave, deliveryMethod: "pointer" })).toBeUndefined();
   });
 
+  it("matches the failed target by its ID when a fresh look relabels it, and by a normalized label without one", () => {
+    const failed = result({ ...clickSave, deliveryMethod: "accessibility_action" }, "driver_refused", "not_delivered");
+    const relabelled = { verb: "click", target: { id: " save ", label: "Save changes" }, deliveryMethod: "pointer" } as const;
+    expect(checkMethodSwap([failed], relabelled)?.reason).toBe("method_swap_refused");
+    const failedByLabel = result({ verb: "click", target: { label: "Save  Draft" }, deliveryMethod: "accessibility_action" }, "driver_refused", "not_delivered");
+    expect(checkMethodSwap([failedByLabel], { verb: "click", target: { label: " save draft" }, deliveryMethod: "pointer" })?.reason).toBe("method_swap_refused");
+  });
+
+  it("keeps the guard after a confirmed outcome the host could not verify", () => {
+    const unverified = result({ ...clickSave, deliveryMethod: "accessibility_action" }, "confirmed", "delivered_unverified");
+    expect(verdictFor(unverified).verdict).toBe("look_again");
+    expect(checkMethodSwap([unverified], { ...clickSave, deliveryMethod: "pointer" })?.reason).toBe("method_swap_refused");
+    const typeSave: ComputerUseAction = { verb: "type", target: saveButton, requestedChars: 5 };
+    const partial: ActionResult = {
+      ...result({ ...typeSave, deliveryMethod: "set_value" }, "confirmed", "delivered_verified"),
+      typing: { requestedChars: 5, confirmedChars: 2 },
+    };
+    expect(verdictFor(partial).verdict).toBe("look_again");
+    expect(checkMethodSwap([partial], { ...typeSave, deliveryMethod: "clipboard" })?.refusedEffects).toEqual(["takes_focus", "writes_clipboard"]);
+  });
+
   it("sends nothing for a refused choice and stops with main's policy verdict", async () => {
     const fake = driver((action) => result(action, "confirmed", "delivered_verified"));
     const refusal = await dispatchOnce(background, clickSave, ["pointer"], fake.send);

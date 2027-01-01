@@ -41,6 +41,7 @@ import { z } from "zod";
 import {
   ACTION_VERBS,
   makeDisposition,
+  verdictFor,
   type ActionResult,
   type ActionVerb,
   type ComputerUseAction,
@@ -239,14 +240,25 @@ export async function dispatchOnce(
   return send({ ...action, deliveryMethod: decision.method });
 }
 
-const targetKey = (action: ComputerUseAction): string | undefined =>
-  action.target === undefined ? undefined : `${action.target.id ?? ""}\u0000${action.target.label}`;
+/**
+ * The target's stable identity, the same way `action-retry-safety.ts` matches targets: its ID when it has one, else its
+ * label trimmed, lower-cased and with runs of spaces collapsed. A fresh look that relabels the same element keeps the key.
+ */
+const targetKey = (action: ComputerUseAction): string | undefined => {
+  const target = action.target;
+  if (target === undefined) return undefined;
+  const id = target.id?.trim();
+  if (id !== undefined && id.length > 0) return `id:${id}`;
+  const label = target.label.trim().toLowerCase().replace(/\s+/g, " ");
+  return label.length > 0 ? `label:${label}` : undefined;
+};
 
 /**
  * Refuses trying the same verb on the same target again by a method with effects the last attempt's method did not
- * have, when that attempt was not confirmed. This stops a driver or model from answering a failed background method
- * with a foreground one, even in foreground: the failure goes back to the person instead. Moving to a method with fewer
- * effects is allowed, and so is anything after a confirmed result.
+ * have, unless the host verified that attempt as done (`verdictFor` says `done`). A confirmed outcome the host could not
+ * verify, such as `delivered_unverified` or partial typing, still counts as not done. This stops a driver or model from
+ * answering a failed background method with a foreground one, even in foreground: the failure goes back to the person
+ * instead. Moving to a method with fewer effects is allowed, and so is anything after a verified result.
  */
 export function checkMethodSwap(history: readonly ActionResult[], nextAction: ComputerUseAction): EffectRefusal | undefined {
   const key = targetKey(nextAction);
@@ -254,7 +266,7 @@ export function checkMethodSwap(history: readonly ActionResult[], nextAction: Co
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const step = history[i];
     if (!step || step.action.verb !== nextAction.verb || targetKey(step.action) !== key) continue;
-    if (step.outcome === "confirmed") return undefined;
+    if (verdictFor(step).verdict === "done") return undefined;
     const before = declaredEffects(step.action.verb, step.action.deliveryMethod);
     const after = declaredEffects(nextAction.verb, nextAction.deliveryMethod);
     if (before === undefined || after === undefined) return undefined;
