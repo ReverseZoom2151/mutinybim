@@ -61,8 +61,14 @@ test('the editor root says edit, view or waiting, and view only once the server 
   const mark = (input: Parameters<typeof editAccess>[0]) => editAccessMark({ ...input, ...editAccess(input) })
   expect(mark(open)).toBe('edit')
   expect(mark({ ...open, editPaused: MODEL_VIEW_ONLY })).toBe('view')
-  expect(mark({ ...open, status: 'denied' })).toBe('view')
-  expect(mark({ ...open, problem: connectionProblem('no_access') })).toBe('view')
+  const viewer = { ...open, editPaused: MODEL_VIEW_ONLY }
+  expect(mark({ ...open, status: 'denied' })).toBe('waiting')
+  expect(mark({ ...open, problem: connectionProblem('no_access') })).toBe('waiting')
+  expect(mark({ ...viewer, problem: connectionProblem('no_access') })).toBe('waiting')
+  expect(mark({ ...viewer, status: 'offline' })).toBe('waiting')
+  expect(mark({ ...viewer, status: 'connecting' })).toBe('waiting')
+  expect(mark({ ...viewer, model: false })).toBe('waiting')
+  expect(mark({ ...viewer, live: false })).toBe('waiting')
   // Still connecting, or a host that waits for a write grant: not yet either answer.
   expect(mark({ ...open, model: false })).toBe('waiting')
   expect(mark({ ...open, live: false, requireWriteGrant: true })).toBe('waiting')

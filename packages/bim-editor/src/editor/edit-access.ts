@@ -35,12 +35,8 @@ export function editAccess({ status, model, problem, live, requireWriteGrant, ed
  * model, `view` once the server has said they may only look, `waiting` until it has said either. A screen session starts
  * only on `view`; the server still refuses every edit from a viewer whatever the page sends.
  */
-export function editAccessMark({ canEdit, status, problem, editPaused }: {
-  readonly canEdit: boolean
-  readonly status: ConnectionStatus | 'read_only'
-  readonly problem: ConnectionProblem | null
-  readonly editPaused: string | null
-}): 'edit' | 'view' | 'waiting' {
+export function editAccessMark({ canEdit, status, model, live, problem, editPaused }: Parameters<typeof editAccess>[0] & { readonly canEdit: boolean }): 'edit' | 'view' | 'waiting' {
   if (canEdit) return 'edit'
-  return editPaused === MODEL_VIEW_ONLY || problem?.kind === 'no_access' || status === 'denied' ? 'view' : 'waiting'
+  // A denied session or a cached grant while reconnecting cannot confirm a live viewer.
+  return live && model && status === 'live' && !problem && editPaused === MODEL_VIEW_ONLY ? 'view' : 'waiting'
 }

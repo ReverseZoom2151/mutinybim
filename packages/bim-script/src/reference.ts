@@ -390,7 +390,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
 
   {
     name: "structural.gravityTransfer",
-    summary: "Carry the gravity loads of wood or cold-formed steel floors and roofs down to the foundations. List the floor and roof framing sets, wood or steel (framing; each set in one transfer only, refused if another transfer carries it) and state each area load with its source: floorLoads.dead and .live, roofLoads.dead, .roofLive, .snow, .windDown and .windUp (negative), as { psf, source } on the horizontal projection. Trusses bring their supplier's reactions by case (building.woodTruss, bearings[].cases), never an area load. addedLoads puts a line or point load straight on a wall (a wall's own weight, a rim), or a point load on a framing set at a point on plan (a chimney): the member under it takes it, or the two either side share it where there is deck between them. Over an opening nothing carries it, and the read says so. A wall standing on a roof, such as a dormer's face or cheek, bears on the rafters under it at the roof's height there. Nothing is taken from the project's load criteria or assumed: a load left out is carried as nothing and reported. On every read the path is worked out from the model: joist and rafter loads over their net tributary areas (to half way to the next member, less the holes drawn in the floor and the roof's openings; an opening hosted on the floor, not drawn as a hole in it, is not taken out), reactions by statics on what each member bears on, girders, headers and ridge beams onto their posts and walls, walls and posts down to the wall, floor member or footing under them, a wall's load over an opening onto the jambs by the lever rule, a continuous member over all its supports, a concentrated load into the stud pack under it (structural.setStudPacks), and modeled wood or plain rectangular beams through timber posts, wall plates, stud packs, beam pockets and supporting beams to footings. Other beams and columns without a stated timber material are handed off. Changing a set (give id) makes its review stale. Read levels, component, wall, opening, slab, architecture.roof, beam, column, part, part_type, element_type, organization and service_catalog.",
+    summary: "Carry the gravity loads of wood or cold-formed steel floors and roofs down to the foundations. List the floor and roof framing sets, wood or steel (framing; each set in one transfer only, refused if another transfer carries it) and state each area load with its source: floorLoads.dead and .live, roofLoads.dead, .roofLive, .snow, .windDown and .windUp (negative), as { psf, source } on the horizontal projection. Trusses bring their supplier's reactions by case (building.woodTruss, bearings[].cases), never an area load. addedLoads puts a line or point load straight on a wall (a wall's own weight, a rim), or a point load on a framing set at a point on plan (a chimney): the member under it takes it, or the two either side share it where there is deck between them. Over an opening nothing carries it, and the read says so. A wall standing on a roof, such as a dormer's face or cheek, bears on the rafters under it at the roof's height there. A hip or valley on a ridge board puts all its load on its low end unless hipBraces names a support below its peak. Name the framing set if the key repeats. Check each brace, its ends, lateral thrust and uplift separately. Nothing is taken from the project's load criteria or assumed: a load left out is carried as nothing and reported. On every read the path is worked out from the model: joist and rafter loads over their net tributary areas (to half way to the next member, less the holes drawn in the floor and the roof's openings; an opening hosted on the floor, not drawn as a hole in it, is not taken out), reactions by statics on what each member bears on, girders, headers and ridge beams onto their posts and walls, walls and posts down to the wall, floor member or footing under them, a wall's load over an opening onto the jambs by the lever rule, a continuous member over all its supports, a concentrated load into the stud pack under it (structural.setStudPacks), and modeled wood or plain rectangular beams through timber posts, wall plates, stud packs, beam pockets and supporting beams to footings. Other beams and columns without a stated timber material are handed off. Changing a set (give id) makes its review stale. Read levels, component, wall, opening, slab, architecture.roof, beam, column, part, part_type, element_type, organization and service_catalog.",
     topics: ["structural", "wood", "gravity", "load path", "load transfer", "carrying beam", "beam pocket", "timber post", "tributary area", "reactions", "bearing wall", "header", "opening", "girder", "post", "point load", "concentrated load", "dormer", "chimney", "foundation", "footing", "multi-story", "discontinuous wall", "missing support", "duplicate load", "residential"],
     signature: "gravityTransfer(ctx: ScriptContext, spec: GravityTransferSpec): string",
     example: kitExampleSource("residential-gravity-transfer"),
@@ -5911,6 +5911,8 @@ export interface GravityTransferSpec {
   readonly floorLoads?: { readonly dead?: StatedLoad; readonly live?: StatedLoad };
   readonly roofLoads?: { readonly dead?: StatedLoad; readonly roofLive?: StatedLoad; readonly snow?: StatedLoad; readonly windDown?: StatedLoad; readonly windUp?: StatedLoad };
   readonly addedLoads?: readonly AddedLoadSpec[];
+  /** Braces under the tops of hips and valleys that meet a ridge board. hip is the key in its roof framing (H1); framing is its set, where there is more than one; on is the wall, beam or column it stands on. */
+  readonly hipBraces?: readonly { readonly hip: string; readonly framing?: string; readonly on: string; readonly source: string }[];
   readonly id?: string;
 }
 export interface TransferForces { readonly dead: Measure; readonly floorLive: Measure; readonly roofLive: Measure; readonly snow: Measure; readonly windDown: Measure; readonly windUp: Measure }
@@ -29061,6 +29063,11 @@ export interface InstallSequence {
   readonly checkpointProblems: readonly InstallCheckpointProblem[];
   readonly complete: boolean;
 }
+/** A corner or ordered list of corners can turn the isometric toward the work. */
+export type InstallStepCorner = "south_west" | "south_east" | "north_west" | "north_east";
+export interface InstallStepSheetsSpec extends InstallSequenceSpec { readonly numbers: readonly string[]; readonly titleBlock?: string; readonly lookFrom?: InstallStepCorner | readonly InstallStepCorner[] }
+export interface InstallStepPage { readonly number: string; readonly sheetId: string; readonly blockId: string; readonly viewId: string; readonly viewportId: string; readonly lookFrom: InstallStepCorner }
+export interface InstallStepSheetsResult { readonly sequence: InstallSequence; readonly pages: readonly InstallStepPage[]; readonly scale: number }
 /** What documents.installSheet made. viewIds: one 3D view per step, empty when pictures is false. */
 export interface InstallSheetResult { readonly sheetId: string; readonly blockId: string; readonly viewIds: readonly string[]; readonly viewportIds: readonly string[]; readonly sequence: InstallSequence; readonly unassigned: readonly string[]; readonly unknown: readonly string[] }
 /** Product selection state reported in a bill of materials or long-lead timeline. */
@@ -30630,6 +30637,16 @@ export interface LayerProductSpec {
   /** Added to the measured area, such as units.of("ratio", 10, "%"). */
   readonly waste: Measure;
 }
+/** Whole packs for new work. Spares and stock are pieces. Give a source for each pack size. */
+export interface PurchasePack {
+  readonly typeId: string; readonly perPack: number; readonly source: string; readonly spares?: number; readonly onHand?: number;
+}
+export interface PurchasePacksSpec { readonly products: readonly PurchasePack[] }
+export interface PurchasePackRow extends Required<PurchasePack> {
+  readonly label: string; readonly product: string; readonly selectionState: ProductSelectionState; readonly partIds: readonly string[];
+  readonly placed: number; readonly shortfall: number; readonly packs: number; readonly ordered: number; readonly overage: number;
+}
+export interface PurchasePackTakeoff { readonly rows: readonly PurchasePackRow[]; readonly unordered: readonly string[]; readonly unused: readonly string[] }
 export interface LayerPackagesSpec {
   readonly products: readonly LayerProductSpec[];
   /** Only these elements. Left out: every wall, slab and roof. */
@@ -33666,6 +33683,32 @@ export interface DesignValueDecisionInput {
   readonly from: "model" | ScenarioOverlay;
   readonly to: "model" | ScenarioOverlay;
 }
+export interface WalkDeckOptions {
+  /** A captured view or selection. An empty selection must stay empty. */
+  readonly ids?: readonly string[];
+  readonly discipline?: string;
+  readonly search?: string;
+  readonly section?: "decisions" | "parts" | "reports";
+  readonly index?: number;
+}
+export interface WalkSlide {
+  readonly id: string;
+  readonly title: string;
+  readonly section: "decisions" | "parts" | "reports";
+  readonly discipline: string;
+  readonly source: string;
+  readonly subjectId?: string;
+  readonly text: string;
+  readonly incomplete: boolean;
+}
+export interface WalkDeck {
+  readonly revision: number;
+  readonly disciplines: readonly string[];
+  readonly total: number;
+  readonly index: number;
+  readonly slide: WalkSlide | null;
+}
+
 export interface DesignValueSpec {
   /** One to four decisions. */
   readonly decisions: readonly DesignValueDecisionInput[];

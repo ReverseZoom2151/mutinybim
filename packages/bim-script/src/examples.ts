@@ -1444,6 +1444,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["installed", "install status", "view filter", "colour by status", "color by status", "printed hatch", "monochrome hatch", "late", "4d", "site", "legend"],
   },
   {
+    name: "step-pages",
+    title: "One installation sheet per step",
+    builds: "Creates three numbered sheets for a small equipment stand with documents.installStepSheets. Each shows the current instruction and live parts with a large, isolated 3D view of the assembly.",
+    topics: ["one sheet per step", "installation guide", "step pages", "assembly instructions", "large isometric", "staged assembly"],
+  },
+  {
     name: "earned-value",
     title: "Earned value (PV, EV, SV, SPI) from priced installed quantity",
     builds: "Draws walls and a column across two dated construction stages, records installs with schedule.setInstallStatus, imports a synthetic private rate book in memory with cost.sourceFromTable, and computes BAC, planned value (PV), earned value (EV), schedule variance (SV), and schedule performance index (SPI) with cost.earnedValue while reporting unpriced items transparently.",
@@ -1460,6 +1466,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Live design metrics: area and cost before and after an edit",
     builds: "Draws three tagged floors and one with no use on two levels, reads the design metrics (gross area by use and level, counts) priced with placeholder rates per area, grows one floor, reads them again and prints the change, then makes a live design metrics schedule.",
     topics: ["design metrics", "gross area", "area by use", "area by level", "live cost", "cost per area", "change", "massing", "feasibility", "schedule"],
+  },
+  {
+    name: "purchase-packs",
+    title: "Whole packs of counted parts",
+    builds: "Counts clips for new work, reserves two spares, uses stock on hand and prints the number of whole boxes to buy on a live sheet.",
+    topics: ["whole packs", "hardware order", "stock on hand", "spares", "whole boxes", "fasteners", "pack size", "procurement"],
   },
   {
     name: "bill-of-materials",
@@ -2195,6 +2207,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Design options side by side",
     builds: "One office unit as it stands (double glazing) against triple glazing and a window type the price book has no rate for: energy, quantity changes and first cost from one model revision, \"not compared\" with a reason where a metric can't run, and the same comparison on a sheet as a live block.",
     topics: ["design options", "compare options", "energy vs cost", "first cost", "triple glazing", "scenario overlay", "not compared", "live sheet"],
+  },
+  {
+    name: "walk-deck",
+    title: "Walk presentation deck",
+    builds: "Record public design intent in Storybook and read the slide in Walk.",
+    topics: ["walk deck", "meeting slides", "walkthrough presentation"],
   },
   {
     name: "design-value-report",

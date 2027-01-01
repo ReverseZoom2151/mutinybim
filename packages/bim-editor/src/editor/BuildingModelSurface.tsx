@@ -1486,7 +1486,8 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   }, [referenceLevels, ownLevelNames])
 
   const status: ConnectionStatus | 'read_only' = config && !config.authority ? 'read_only' : connection
-  const { canEdit, blockedReason } = editAccess({ status, model: model !== null, problem, live: live !== null, requireWriteGrant: hostCapabilities.requireWriteGrant === true, editPaused: sessionChrome.editPaused })
+  const accessInput = { status, model: model !== null, problem, live: live !== null, requireWriteGrant: hostCapabilities.requireWriteGrant === true, editPaused: sessionChrome.editPaused }
+  const { canEdit, blockedReason } = editAccess(accessInput)
 
   // Branches, versions, responsibilities, merges and change orders (round 8b) ride the same model socket.
   const syncChannel = sessionChrome.channel
@@ -5082,7 +5083,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
       data-testid="building-model-root"
       data-phase={loadError ? 'error' : phase ? 'loading' : 'ready'}
       data-open={open.kind === 'model' ? open.mode : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}`}
-      data-mutiny-edit-access={editAccessMark({ canEdit, status, problem, editPaused: sessionChrome.editPaused })}
+      data-mutiny-edit-access={editAccessMark({ ...accessInput, canEdit })}
       {...editorIdleAttributes(idleState)}
     >
       <div className={partEditor || shapeEditor ? 'hidden' : 'contents'} inert={!!partEditor || !!shapeEditor}>

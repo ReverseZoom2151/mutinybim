@@ -405,6 +405,13 @@ export default defineScript({
     example: kitExampleSource("commissioning-checklist"),
   },
   {
+    name: "documents.installStepSheets",
+    summary: "Create one sheet per step for a reviewed assembly (Showcase M-732 to M-734). Pass assembly, members, steps and optional on as for documents.installSequence, plus numbers in step order (one unused sheet number each). Each page has its own live instruction, parts and checkpoint, assembly-wide CHECK and one large 3D view. Earlier parts are grey, current parts hatched. Later parts and nearby objects are hidden at creation. Recheck the crop and hidden list after adding or moving objects. lookFrom accepts one isometric corner or one per step (south_west by default, south_east, north_east, north_west). Use ARCH D (default), ANSI B (11 x 17), ISO A3 or larger. Needs reads: { all: true }.",
+    signature: "installStepSheets(ctx: ScriptContext, spec: InstallStepSheetsSpec): InstallStepSheetsResult",
+    topics: ["one sheet per step", "one page per step", "installation guide", "install steps", "assembly instructions", "large isometric", "staged assembly", "step pages", "installStepSheets", "M-732"],
+    example: kitExampleSource("step-pages"),
+  },
+  {
     name: "documents.proposeInstallSequence",
     summary: "Propose a deterministic, connection-based step-by-step install order for an assembly (supports and hosts before primary units and main runs, branches and fittings after mains, terminals last) for human review. Writes nothing and never applies automatically (reviewRequired is always true). Disconnected members are listed in disconnected without guessing; dependency cycles are broken by element id and surfaced in ambiguous; missing ids are listed in missing. Returns draft (an InstallSequenceSpec ready to review, edit and pass to documents.installSequence or documents.installSheet). Needs reads: { all: true }.",
     signature: "proposeInstallSequence(ctx: ScriptContext, spec: ProposeInstallSequenceSpec): InstallSequenceProposal",
@@ -827,6 +834,13 @@ export default defineScript({
     signature: "catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport",
     topics: ["product catalog", "material catalog", "map materials to products", "product number", "SKU", "manufacturer product", "which product", "catalog revision", "submittal product", "missing product", "ambiguous product", "A-1152"],
     example: kitExampleSource("catalog-match"),
+  },
+  {
+    name: "cost.purchasePacks",
+    summary: 'How many whole boxes of counted parts to buy. Give products with typeId, perPack and source. Optional spares and onHand are pieces. Uses the new work in schedule.billOfMaterials, adds spares, deducts stock and rounds up once per part type. Each row gives placed, shortfall, packs, ordered pieces, overage beyond spares and selectionState. Check generic products, allowances and instance options before buying. unordered lists bill type ids without a pack size. unused lists supplied ids absent from the bill. No prices or orders. Requires reads: { all: true }. For a live sheet use documents.placeCalcBlock(ctx, sheet, "architecture.purchase_packs", at, { subjectId: typeId, options: { perPack: 4, source: "Example carton" } }).',
+    signature: "purchasePacks(ctx: ScriptContext, spec: PurchasePacksSpec): PurchasePackTakeoff",
+    topics: ["whole boxes", "whole packs", "pack size", "hardware order", "carton count", "stock on hand", "spares", "part shortfall", "packs to buy", "fasteners", "joist hangers", "E-153"],
+    example: kitExampleSource("purchase-packs"),
   },
   {
     name: "cost.layerPackages",
@@ -8370,6 +8384,14 @@ export default defineScript({
     topics: ["design options", "compare options", "option copies", "option copy", "lineage option copy", "role option", "reads.optionCopies", "compare two layouts", "layout comparison", "options side by side", "alternatives", "value engineering", "energy vs cost", "first cost", "annual energy cost", "EUI", "triple glazing", "heat pump", "scenario overlay", "not compared", "embodied carbon", "kgCO2e", "tCO2e", "carbon factors", "EPD", "A1-A3", "maintenance", "annual maintenance cost", "handover maintenance", "expected life", "replacement reserve", "service life", "O&M", "no blended score"],
   },
   {
+    name: "documents.walkDeck",
+    summary: "Read one Walk presentation slide from this revision with reads: { all: true }. Use ids for a view or selection, discipline for a trade, section for decisions, reports or parts, search for a title, source or ID. Advance index from zero to total minus one. Storybook uses recorded publicNote only. Reports render live sheet blocks. Check incomplete before presenting. Use ctx.decisions.record for new design intent.",
+    signature: "walkDeck(ctx: ScriptContext, options?: WalkDeckOptions): WalkDeck",
+    example: kitExampleSource("walk-deck"),
+    searchPhrases: ["walk deck", "present design decisions", "walkthrough presentation", "meeting slides", "presentation deck", "design intent slides", "equipment slides", "present calculations"],
+    topics: ["walk deck", "walkthrough", "meeting slides", "design intent", "presentation", "equipment slides", "present calculations"],
+  },
+  {
     name: "documents.designValue",
     summary: "A design value report, read-only: for each design decision you pick, what it changed. Each decision is `{ recordId, label?, from, to }`: its Storybook record (a determination id; a record not in the model is named in `record: { found: false }` and the warnings, and its row is still read) and the two states it was chosen between, each `\"model\"` (the model as it stands) or a `ScenarioOverlay`. Per decision, from one model revision: `quantities` (to less from), `firstCost` (your own `CostSourceDef` on both sides, `deltaMinor`), `annualEnergy` (`thermal.compareScenarios`, value for value: `deltaKwh` with electricity/fuel splits and run sources), `annualEnergyCost` (your own `energyPrice: { currency, electricityPerKwh?, fuelPerKwh? }`, per year, major units), `payback` (`{ kind: \"years\", years }`, `{ kind: \"no_saving\" }`, or `{ kind: \"no_extra_cost\" }`), `carbon` (EN 15978 A1–A3 embodied carbon `deltaKgCo2e`, factor source, `coverage`, and `unfactoredShare` from your own `carbon: { source }` over material layers or element types/classes; like first cost, only what the job builds, with what was there before it counted in `existingElementCount`), and `annualMaintenanceCost` (`currency/yr` delta from `#2263` handover `maintenance_tasks` / `expected_life_years` priced with your own private `maintenance: { currency, source, rates }`). Any column that can't be read is in `notCompared` with its plain-language reason, never zero. `totals` add only compared decisions and list the rest in `leftOut` (and partial carbon rows in `partialRows`). Export the ledger in a performance metrics package via `documents.exportModel(ctx, { format: \"metrics-json\", metrics: set, designValue: { decisions, carbon?, ... } })`. No blended score; no private prices or rates are stored. Needs `reads: { all: true }`.",
     signature: "designValue(ctx: ScriptContext, spec: DesignValueSpec): DesignValueLedger",
@@ -8843,10 +8865,10 @@ export default defineScript({
   },
   {
     name: "documents.impactedSheets",
-    summary: "Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.",
+    summary: "Compare the authorized model at the start of the script with the staged edits. Lists new, changed and removed sheets with reasons and paper-space highlight boxes (mm) for affected viewports, schedules and sheet notes. Pass element ids to check those records as modified instead. Use reads: { all: true } to cover the entire drawing set.",
     signature: "impactedSheets(ctx: ScriptContext, elementIds?: readonly string[]): readonly { readonly sheetId: string; readonly number: string; readonly name: string; readonly discipline: string; readonly changedElementIds: readonly string[]; readonly reasons: readonly string[]; readonly highlights: readonly { readonly elementId: string; readonly status: \"added\" | \"modified\" | \"removed\"; readonly label: string; readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number }; readonly viewportId?: string }[] }[]",
-    example: layout(`    const sheets = documents.impactedSheets(ctx, ["dc-crah-1"]);\n    ctx.report("Impacted sheets", sheets.map((s) => s.number));`, '{ kinds: ["sheet", "viewport", "part"] }'),
-    topics: ["sheets", "impact", "diff", "redline", "review", "viewport", "schedule"],
+    example: layout(`    const id = documents.sheet(ctx, { number: "G-062", name: "Layout review" });\n    const sheets = documents.impactedSheets(ctx);\n    ctx.report("New sheet", sheets.find((s) => s.sheetId === id)?.reasons);`, '{ all: true }'),
+    topics: ["sheets", "impact", "diff", "redline", "review", "viewport", "schedule", "changed sheets", "staged changes", "new sheets", "affected drawings"],
   },
   {
     name: "documents.codeReferences",
