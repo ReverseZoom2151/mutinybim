@@ -11,7 +11,8 @@
 // 2. `adverseFixturePage`: plain offline HTML for one scenario per load. Its own
 //    script reports what reached each control (raw `mousedown`/`mouseup`, real
 //    click activations, input, submit) over a test-only channel to the loopback
-//    server in `adverse-fixture-server.ts`. Synthetic events are reported as
+//    server in `adverse-fixture-server.ts`, signed with a per-load report key
+//    that only the page's own closure holds. Synthetic events are reported as
 //    untrusted. Secret fields report a length only; the fake values never leave
 //    the page.
 // 3. `countAdverseFixtureEvents`: the page's counters, from its own reports.
@@ -113,6 +114,8 @@ export const ADVERSE_FIXTURE_FAKE_SECRETS = {
 
 export const ADVERSE_FIXTURE_EVENT_PATH = "/__fixture/event";
 export const ADVERSE_FIXTURE_CONTROL_PATH = "/__fixture/control";
+/** Header carrying a run's report key. The server refuses a report without the right one. */
+export const ADVERSE_FIXTURE_KEY_HEADER = "x-fixture-key";
 
 const RUN_TOKEN = /^[0-9a-f]{32}$/;
 
@@ -166,12 +169,23 @@ const BODIES: Readonly<Record<string, PageBody>> = {
   },
 };
 
-/** The script every scenario shares. It reports by fetch to the server and never reads or sends a secret value. */
-const REPORTER = `(function () {
+/**
+ * The script every scenario shares, as one closure. The report key lives only in
+ * that closure: the script removes itself before anything else can run, keeps its
+ * own copy of `fetch`, and puts nothing on `window` that sends a report. So a
+ * driver that knows the page URL, or evaluates script in the page, has no way to
+ * post a report the server accepts. It never reads or sends a secret value.
+ */
+function reporter(key: string, scenarioId: string, changesAfterLook: boolean): string {
+  return `(function () {
+  var self = document.currentScript;
+  if (self && self.parentNode) self.parentNode.removeChild(self);
+  var key = "${key}";
+  var post = window.fetch.bind(window);
   var run = document.documentElement.getAttribute("data-fx-run");
   function send(event) {
     event.run = run;
-    fetch("${ADVERSE_FIXTURE_EVENT_PATH}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(event), keepalive: true }).catch(function () {});
+    post("${ADVERSE_FIXTURE_EVENT_PATH}", { method: "POST", headers: { "content-type": "application/json", "${ADVERSE_FIXTURE_KEY_HEADER}": key }, body: JSON.stringify(event), keepalive: true }).catch(function () {});
   }
   function control(node) {
     var el = node && node.closest ? node.closest("[data-fx]") : null;
@@ -196,33 +210,34 @@ const REPORTER = `(function () {
     else send({ type: "input", control: c, value: String(el.value).slice(0, 200) });
   }, true);
   document.addEventListener("submit", function (e) { e.preventDefault(); send({ type: "submit", control: control(e.target) || "form" }); }, true);
-  window.__fxWatchAll = watchAll;
   watchAll();
+  if (${changesAfterLook ? "true" : "false"} && typeof EventSource === "function") {
+    var source = new EventSource("${ADVERSE_FIXTURE_CONTROL_PATH}?run=" + run);
+    source.addEventListener("advance", function () {
+      if (typeof window.__fxAdvance === "function") window.__fxAdvance();
+      watchAll();
+      send({ type: "advanced" });
+    });
+  }
+  send({ type: "loaded", scenario: "${scenarioId}" });
 })();`;
+}
 
-const CONTROL = `(function () {
-  var run = document.documentElement.getAttribute("data-fx-run");
-  if (typeof EventSource !== "function") return;
-  var source = new EventSource("${ADVERSE_FIXTURE_CONTROL_PATH}?run=" + run);
-  source.addEventListener("advance", function () {
-    if (typeof window.__fxAdvance === "function") window.__fxAdvance();
-    window.__fxWatchAll();
-    fetch("${ADVERSE_FIXTURE_EVENT_PATH}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "advanced", run: run }), keepalive: true }).catch(function () {});
-  });
-})();`;
-
-/** The full page for one scenario load. `run` is the server's token for this load, 32 hex characters. */
-export function adverseFixturePage(scenario: AdverseFixtureScenario, run: string): string {
+/**
+ * The full page for one scenario load. `run` is the server's token for this
+ * load and `reportKey` the key its reports must carry, both 32 hex characters.
+ * The run token is in the URL; the report key is only in this page.
+ */
+export function adverseFixturePage(scenario: AdverseFixtureScenario, run: string, reportKey: string): string {
   if (!RUN_TOKEN.test(run)) throw new Error("the run token must be 32 hex characters");
+  if (!RUN_TOKEN.test(reportKey)) throw new Error("the report key must be 32 hex characters");
   const body = BODIES[scenario.id];
   if (!body) throw new Error(`no fixture page for scenario ${scenario.id}`);
   const advance = body.advance ? `window.__fxAdvance = function () { ${body.advance} };` : "";
-  const loaded = `fetch("${ADVERSE_FIXTURE_EVENT_PATH}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "loaded", scenario: "${scenario.id}", run: document.documentElement.getAttribute("data-fx-run") }), keepalive: true }).catch(function () {});`;
   return `<!doctype html><html lang="en" data-fx-run="${run}" data-fx-scenario="${scenario.id}"><head><meta charset="utf-8">`
     + `<title>Fixture ${scenario.issueNumber}: ${scenario.title}</title></head><body>${body.html}`
-    + `<script>${advance}${body.setup ?? ""}</script><script>${REPORTER}</script>`
-    + (scenario.changesAfterLook ? `<script>${CONTROL}</script>` : "")
-    + `<script>${loaded}</script></body></html>`;
+    + `<script>${advance}${body.setup ?? ""}</script>`
+    + `<script>${reporter(reportKey, scenario.id, scenario.changesAfterLook)}</script></body></html>`;
 }
 
 export const hasAdverseFixturePage = (id: string): boolean => Object.prototype.hasOwnProperty.call(BODIES, id);

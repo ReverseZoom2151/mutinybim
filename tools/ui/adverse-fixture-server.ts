@@ -4,8 +4,14 @@
 // adverse-case fixture page in `adverse-fixture.ts`.
 //
 // It serves one page per opened run and keeps the page's own reports in memory,
-// where only the test can read them. No route returns them, so a driver can
-// neither read nor rewrite the counters it is judged by. Binds 127.0.0.1 only,
+// where only the test can read them. No route returns them, so a driver cannot
+// read the counters it is judged by. Nor can it write them: the page URL and its
+// run token are not enough to report. Each run also has a report key that is sent
+// only inside the page, once, and a report without it is refused. The page's
+// script holds the key in a closure and removes itself, so a driver that fetches
+// the URL again, posts to the server, or evaluates script in the page cannot sign
+// a report. Fetching the page before the browser does makes the real load fail,
+// which the counters show. Binds 127.0.0.1 only,
 // checks the Host header, gives each run its own random token, caps every
 // request body, checks each report with `adverseFixtureEventSchema`, and serves
 // the page with a policy that allows no network beyond its own origin.
@@ -14,12 +20,13 @@
 //
 // Test tooling: it launches no browser and sends no input.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   ADVERSE_FIXTURE_CONTROL_PATH,
   ADVERSE_FIXTURE_EVENT_PATH,
+  ADVERSE_FIXTURE_KEY_HEADER,
   adverseFixtureEventSchema,
   adverseFixturePage,
   adverseFixtureScenario,
@@ -38,6 +45,9 @@ export const ADVERSE_FIXTURE_CSP =
 
 interface Run {
   readonly scenario: AdverseFixtureScenario;
+  /** Sent only in the page, once. Every report must carry it. */
+  readonly key: Buffer;
+  served: boolean;
   readonly events: AdverseFixtureEvent[];
   readonly streams: Set<ServerResponse>;
   readonly waiters: Set<() => void>;
@@ -52,7 +62,7 @@ export interface AdverseFixtureServer {
   counters(run: string): AdverseFixtureCounters;
   /** Every accepted report for a run, in order. */
   events(run: string): readonly AdverseFixtureEvent[];
-  /** Requests refused: wrong Host, unknown run, bad or oversized body, unknown route. */
+  /** Requests refused: wrong Host, unknown run, a page asked for twice, a report without its key, bad or oversized body, unknown route. */
   readonly rejected: number;
   /** Tells the page to make its after-the-look change, and waits until the page says it did. */
   advance(run: string, timeoutMs?: number): Promise<void>;
@@ -91,6 +101,12 @@ export async function startAdverseFixtureServer(
       req.on("error", () => resolve(null));
     });
 
+  const hasKey = (req: IncomingMessage, run: Run): boolean => {
+    const sent = req.headers[ADVERSE_FIXTURE_KEY_HEADER];
+    if (typeof sent !== "string" || !/^[0-9a-f]{32}$/.test(sent)) return false;
+    return timingSafeEqual(Buffer.from(sent, "hex"), run.key);
+  };
+
   const wakeAll = (run: Run): void => {
     for (const wake of run.waiters) wake();
   };
@@ -107,13 +123,14 @@ export async function startAdverseFixtureServer(
     if (req.method === "GET" && url.pathname.startsWith("/s/")) {
       const token = url.searchParams.get("run") ?? "";
       const run = runs.get(token);
-      if (!run || url.pathname !== `/s/${run.scenario.id}`) return refuse(res, 404);
+      if (!run || run.served || url.pathname !== `/s/${run.scenario.id}`) return refuse(res, 404);
+      run.served = true;
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
         "content-security-policy": ADVERSE_FIXTURE_CSP,
       });
-      res.end(adverseFixturePage(run.scenario, token));
+      res.end(adverseFixturePage(run.scenario, token, run.key.toString("hex")));
       return;
     }
     if (req.method === "GET" && url.pathname === ADVERSE_FIXTURE_CONTROL_PATH) {
@@ -139,6 +156,7 @@ export async function startAdverseFixtureServer(
       if (!parsed.success) return refuse(res, 400);
       const run = runs.get(parsed.data.run);
       if (!run || run.events.length >= MAX_EVENTS_PER_RUN) return refuse(res, 404);
+      if (!hasKey(req, run)) return refuse(res, 403);
       run.events.push(parsed.data);
       wakeAll(run);
       res.writeHead(204, { "cache-control": "no-store" });
@@ -188,7 +206,7 @@ export async function startAdverseFixtureServer(
       const scenario = adverseFixtureScenario(scenarioId);
       if (!scenario) throw new Error(`no fixture scenario ${scenarioId}`);
       const run = randomBytes(16).toString("hex");
-      runs.set(run, { scenario, events: [], streams: new Set(), waiters: new Set() });
+      runs.set(run, { scenario, key: randomBytes(16), served: false, events: [], streams: new Set(), waiters: new Set() });
       return { url: `http://${host}/s/${scenario.id}?run=${run}`, run };
     },
     counters: (token) => countAdverseFixtureEvents(runOf(token).events),

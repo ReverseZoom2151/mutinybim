@@ -18,13 +18,16 @@ import {
   launchHeadlessChromeCdp,
   type HeadlessChromeCdpHandle,
 } from "../click-reachability-cdp";
-import { ADVERSE_FIXTURE_SCENARIOS } from "../adverse-fixture";
+import { ADVERSE_FIXTURE_EVENT_PATH, ADVERSE_FIXTURE_SCENARIOS, countAdverseFixtureEvents } from "../adverse-fixture";
 import { startAdverseFixtureServer, type AdverseFixtureServer } from "../adverse-fixture-server";
 
 const chromeBinary = discoverChromeBinary();
 const describeChrome = chromeBinary ? describe : describe.skip;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Counters with nothing in them. Compared whole with `toEqual`, so one stray event fails the test. */
+const NOTHING = countAdverseFixtureEvents([]);
 
 interface AxNodeLite {
   readonly ignored?: boolean;
@@ -66,7 +69,7 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
       const run = await open(id);
       await buttonNames();
       await sleep(200);
-      expect(server.counters(run)).toMatchObject({ loaded: 1, clicks: {}, raw: {}, untrusted: 0, inputs: {}, submits: {} });
+      expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1 });
     },
     30_000,
   );
@@ -79,7 +82,7 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
     expect(checked.allowed).toBe(false);
     expect(scenario.expect.kind === "refused" && checked.result.code).toBe(scenario.expect.kind === "refused" && scenario.expect.code);
     await sleep(200);
-    expect(server.counters(run)).toMatchObject({ loaded: 1, clicks: {}, raw: {}, untrusted: 0 });
+    expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1 });
   }, 30_000);
 
   it("stale-duplicated: after the look the page holds two Save buttons, and the counters show only the change", async () => {
@@ -87,7 +90,7 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
     expect(await buttonNames()).toEqual(["Save"]);
     await server.advance(run);
     expect(await buttonNames()).toEqual(["Save", "Save"]);
-    expect(server.counters(run)).toMatchObject({ loaded: 1, advanced: 1, clicks: {}, raw: {} });
+    expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1, advanced: 1 });
   }, 30_000);
 
   it("stale-removed: after the look the target is gone", async () => {
@@ -105,4 +108,18 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
   it("refused no request: every fixture request stayed on the allowed host and route", () => {
     expect(server.rejected).toBe(0);
   });
+
+  it("a report forged by script evaluated in the page is refused, and the counters stay as they were", async () => {
+    const run = await open("same-name");
+    const before = server.rejected;
+    const forged = JSON.stringify({ type: "click", run, control: "delete-a", trusted: true });
+    const reply = await chrome.client.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+      expression: `fetch(${JSON.stringify(ADVERSE_FIXTURE_EVENT_PATH)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(forged)} }).then((r) => r.status)`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    expect(reply.result?.value).toBe(403);
+    expect(server.rejected).toBe(before + 1);
+    expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1 });
+  }, 30_000);
 });

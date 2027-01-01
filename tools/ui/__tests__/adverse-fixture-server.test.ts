@@ -5,10 +5,16 @@
 //
 // First slice of permitzip/mutinybim#3513: the fixture's loopback server. It
 // serves each opened run once, counts the page's own reports, refuses anything
-// else, and has no route a driver could use to read or rewrite the counters.
+// else, has no route that returns the counters, and refuses any report that lacks
+// the run's report key, which only the served page holds.
 
 import { request } from "node:http";
-import { ADVERSE_FIXTURE_CONTROL_PATH, ADVERSE_FIXTURE_EVENT_PATH, countAdverseFixtureEvents } from "../adverse-fixture";
+import {
+  ADVERSE_FIXTURE_CONTROL_PATH,
+  ADVERSE_FIXTURE_EVENT_PATH,
+  ADVERSE_FIXTURE_KEY_HEADER,
+  countAdverseFixtureEvents,
+} from "../adverse-fixture";
 import { startAdverseFixtureServer, type AdverseFixtureServer } from "../adverse-fixture-server";
 
 interface Reply {
@@ -17,11 +23,18 @@ interface Reply {
   readonly body: string;
 }
 
-function send(server: AdverseFixtureServer, method: string, path: string, body?: string, host = server.host): Promise<Reply> {
+function send(
+  server: AdverseFixtureServer,
+  method: string,
+  path: string,
+  body?: string,
+  host = server.host,
+  extra: Record<string, string> = {},
+): Promise<Reply> {
   const [hostname, port] = server.host.split(":");
   return new Promise((resolve, reject) => {
     const req = request(
-      { hostname, port: Number(port), method, path, headers: { host, ...(body !== undefined ? { "content-type": "application/json" } : {}) } },
+      { hostname, port: Number(port), method, path, headers: { host, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...extra } },
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -34,8 +47,18 @@ function send(server: AdverseFixtureServer, method: string, path: string, body?:
   });
 }
 
-const post = (server: AdverseFixtureServer, event: object): Promise<Reply> =>
-  send(server, "POST", ADVERSE_FIXTURE_EVENT_PATH, JSON.stringify(event));
+/** Opens a run and loads its page the way the browser does, once, taking the report key from the page. */
+async function load(server: AdverseFixtureServer, id: string): Promise<{ readonly run: string; readonly key: string; readonly path: string }> {
+  const { url, run } = server.open(id);
+  const path = new URL(url).pathname + new URL(url).search;
+  const page = await send(server, "GET", path);
+  const key = /var key = "([0-9a-f]{32})"/.exec(page.body)?.[1];
+  if (page.status !== 200 || !key) throw new Error(`the ${id} page did not load`);
+  return { run, key, path };
+}
+
+const post = (server: AdverseFixtureServer, event: object, key?: string): Promise<Reply> =>
+  send(server, "POST", ADVERSE_FIXTURE_EVENT_PATH, JSON.stringify(event), server.host, key ? { [ADVERSE_FIXTURE_KEY_HEADER]: key } : {});
 
 describe("adverse fixture server (#3513)", () => {
   let server: AdverseFixtureServer;
@@ -74,8 +97,30 @@ describe("adverse fixture server (#3513)", () => {
     expect((await send(server, "PUT", ADVERSE_FIXTURE_EVENT_PATH, "{}")).status).toBe(404);
   });
 
+  it("refuses a report that knows the page URL and run token but not the page's report key", async () => {
+    const other = await load(server, "same-name");
+    const { run, key, path } = await load(server, "same-name");
+    const forged = { type: "click", run, control: "delete-a", trusted: true };
+    expect((await post(server, forged)).status).toBe(403);
+    expect((await post(server, forged, other.key)).status).toBe(403);
+    expect((await post(server, forged, "0".repeat(32))).status).toBe(403);
+    expect((await post(server, forged, key.slice(0, 31))).status).toBe(403);
+    // A driver that asks for the page again, to read the key, is refused.
+    expect((await send(server, "GET", path)).status).toBe(404);
+    expect(server.counters(run)).toEqual(countAdverseFixtureEvents([]));
+    expect(server.rejected).toBe(5);
+    expect((await post(server, forged, key)).status).toBe(204);
+    expect(server.counters(run).clicks).toEqual({ "delete-a": 1 });
+  });
+
+  it("refuses a report before the page has been served, since no one has the key yet", async () => {
+    const { run } = server.open("same-name");
+    expect((await post(server, { type: "click", run, control: "delete-a", trusted: true })).status).toBe(403);
+    expect(server.counters(run)).toEqual(countAdverseFixtureEvents([]));
+  });
+
   it("counts the page's reports, keeping untrusted clicks and raw events apart from real clicks", async () => {
-    const { run } = server.open("disabled-button");
+    const { run, key } = await load(server, "disabled-button");
     for (const event of [
       { type: "loaded", run, scenario: "disabled-button" },
       { type: "raw", run, event: "mousedown", control: "submit", trusted: true },
@@ -86,7 +131,7 @@ describe("adverse fixture server (#3513)", () => {
       { type: "input", run, control: "password", length: 8 },
       { type: "submit", run, control: "form" },
     ]) {
-      expect((await post(server, event)).status).toBe(204);
+      expect((await post(server, event, key)).status).toBe(204);
     }
     expect(server.counters(run)).toEqual({
       loaded: 1,
@@ -100,25 +145,25 @@ describe("adverse fixture server (#3513)", () => {
   });
 
   it("refuses a report for an unknown run, with extra fields, a bad shape or an oversized body", async () => {
-    const { run } = server.open("same-name");
-    expect((await post(server, { type: "click", run: "f".repeat(32), control: "delete-a", trusted: true })).status).toBe(404);
-    expect((await post(server, { type: "click", run, control: "delete-a", trusted: true, extra: 1 })).status).toBe(400);
-    expect((await post(server, { type: "click", run, control: "Delete A", trusted: true })).status).toBe(400);
-    expect((await post(server, { type: "teleport", run })).status).toBe(400);
+    const { run, key } = await load(server, "same-name");
+    expect((await post(server, { type: "click", run: "f".repeat(32), control: "delete-a", trusted: true }, key)).status).toBe(404);
+    expect((await post(server, { type: "click", run, control: "delete-a", trusted: true, extra: 1 }, key)).status).toBe(400);
+    expect((await post(server, { type: "click", run, control: "Delete A", trusted: true }, key)).status).toBe(400);
+    expect((await post(server, { type: "teleport", run }, key)).status).toBe(400);
     expect((await send(server, "POST", ADVERSE_FIXTURE_EVENT_PATH, "{not json")).status).toBe(400);
     expect((await send(server, "POST", ADVERSE_FIXTURE_EVENT_PATH, JSON.stringify({ type: "input", run, control: "name", value: "x".repeat(5000) }))).status).toBe(413);
     expect(server.counters(run)).toEqual(countAdverseFixtureEvents([]));
   });
 
   it("advances a changing scenario only after the page has connected and confirmed", async () => {
-    const { run } = server.open("stale-removed");
+    const { run, key } = await load(server, "stale-removed");
     const [hostname, port] = server.host.split(":");
     const seen: string[] = [];
     const stream = request({ hostname, port: Number(port), path: `${ADVERSE_FIXTURE_CONTROL_PATH}?run=${run}`, headers: { host: server.host } }, (res) => {
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
         seen.push(chunk);
-        if (chunk.includes("event: advance")) void post(server, { type: "advanced", run });
+        if (chunk.includes("event: advance")) void post(server, { type: "advanced", run }, key);
       });
     });
     stream.end();

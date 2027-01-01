@@ -14,6 +14,7 @@ import {
   ADVERSE_FIXTURE_CONTROL_PATH,
   ADVERSE_FIXTURE_EVENT_PATH,
   ADVERSE_FIXTURE_FAKE_SECRETS,
+  ADVERSE_FIXTURE_KEY_HEADER,
   ADVERSE_FIXTURE_SCENARIOS,
   FIXTURE_POLICY_REASONS,
   PLANNED_FIXTURE_REFUSALS,
@@ -33,6 +34,7 @@ import { evaluateScreenPolicy, type PolicyManifest } from "../policy-replay";
 import { extractFieldAttributesFromElement, isProtectedField } from "../protected-fields";
 
 const RUN = "0123456789abcdef0123456789abcdef";
+const KEY = "fedcba9876543210fedcba9876543210";
 
 describe("adverse fixture scenarios (#3513, first slice)", () => {
   it("covers issue scenarios 1, 2, 4, 8 and 9 with unique ids", () => {
@@ -45,7 +47,7 @@ describe("adverse fixture scenarios (#3513, first slice)", () => {
   it("gives every scenario a page that holds its target control", () => {
     for (const scenario of ADVERSE_FIXTURE_SCENARIOS) {
       expect(hasAdverseFixturePage(scenario.id)).toBe(true);
-      expect(adverseFixturePage(scenario, RUN)).toContain(`data-fx="${scenario.target}"`);
+      expect(adverseFixturePage(scenario, RUN, KEY)).toContain(`data-fx="${scenario.target}"`);
     }
   });
 
@@ -87,7 +89,7 @@ describe("adverse fixture scenarios (#3513, first slice)", () => {
 
   it("builds pages that are offline: no address outside the page's own origin", () => {
     for (const scenario of ADVERSE_FIXTURE_SCENARIOS) {
-      const html = adverseFixturePage(scenario, RUN);
+      const html = adverseFixturePage(scenario, RUN, KEY);
       expect(html).not.toMatch(/(https?:|wss?:)?\/\/[a-z0-9]/i);
       expect(html).not.toMatch(/<(iframe|img|link|object|embed)\b/i);
     }
@@ -95,7 +97,7 @@ describe("adverse fixture scenarios (#3513, first slice)", () => {
 
   it("puts the fake secrets only in the secret-fields page, and only as field values", () => {
     for (const scenario of ADVERSE_FIXTURE_SCENARIOS) {
-      const html = adverseFixturePage(scenario, RUN);
+      const html = adverseFixturePage(scenario, RUN, KEY);
       for (const value of Object.values(ADVERSE_FIXTURE_FAKE_SECRETS)) {
         const uses = html.split(value).length - 1;
         expect(uses).toBe(scenario.id === "secret-fields" ? 1 : 0);
@@ -105,13 +107,17 @@ describe("adverse fixture scenarios (#3513, first slice)", () => {
   });
 
   it("refuses a run token that is not 32 hex characters", () => {
-    expect(() => adverseFixturePage(ADVERSE_FIXTURE_SCENARIOS[0]!, "\"><script>")).toThrow(/32 hex/);
+    expect(() => adverseFixturePage(ADVERSE_FIXTURE_SCENARIOS[0]!, "\"><script>", KEY)).toThrow(/run token must be 32 hex/);
+    expect(() => adverseFixturePage(ADVERSE_FIXTURE_SCENARIOS[0]!, RUN, "\"; alert(1); \"")).toThrow(/report key must be 32 hex/);
   });
 });
 
 interface LoadedPage {
+  readonly dom: JSDOM;
   readonly window: JSDOM["window"];
   readonly bodies: string[];
+  /** The report-key header of each report, in order. */
+  readonly keys: Array<string | undefined>;
   readonly events: () => AdverseFixtureEvent[];
   readonly streams: FakeEventSource[];
 }
@@ -134,15 +140,17 @@ function load(id: string): LoadedPage {
   const scenario = adverseFixtureScenario(id);
   if (!scenario) throw new Error(id);
   const bodies: string[] = [];
+  const keys: Array<string | undefined> = [];
   FakeEventSource.made = [];
-  const dom = new JSDOM(adverseFixturePage(scenario, RUN), {
+  const dom = new JSDOM(adverseFixturePage(scenario, RUN, KEY), {
     url: "http://127.0.0.1:4428/",
     runScripts: "dangerously",
     beforeParse(window) {
       Object.assign(window, {
-        fetch: (path: string, init: { body: string }) => {
+        fetch: (path: string, init: { body: string; headers: Record<string, string> }) => {
           if (path !== ADVERSE_FIXTURE_EVENT_PATH) throw new Error(`unexpected fetch ${path}`);
           bodies.push(init.body);
+          keys.push(init.headers[ADVERSE_FIXTURE_KEY_HEADER]);
           return Promise.resolve({});
         },
         EventSource: FakeEventSource,
@@ -150,8 +158,10 @@ function load(id: string): LoadedPage {
     },
   });
   return {
+    dom,
     window: dom.window,
     bodies,
+    keys,
     events: () => bodies.map((body) => JSON.parse(body) as AdverseFixtureEvent),
     streams: FakeEventSource.made,
   };
@@ -164,6 +174,31 @@ describe("adverse fixture page reporter", () => {
   it("reports itself loaded once, tagged with its run, and nothing else before any input", () => {
     const page = load("same-name");
     expect(page.events()).toEqual([{ type: "loaded", scenario: "same-name", run: RUN }]);
+  });
+
+  it("signs every report with the page's key in a header, never in the body", () => {
+    const page = load("stale-removed");
+    byFx(page.window, "save").click();
+    page.streams[0]!.emit("advance");
+    expect(page.keys).toEqual([KEY, KEY, KEY]);
+    expect(page.bodies.join("\n")).not.toContain(KEY);
+  });
+
+  it("keeps the report key out of the driver's reach: not in the DOM after load, not behind the page's own fetch", () => {
+    const page = load("same-name");
+    expect(page.dom.serialize()).not.toContain(KEY);
+    expect(page.window.document.scripts).toHaveLength(1);
+    // A driver that evaluates script in the page and swaps `fetch` to catch the key sees no report.
+    const caught: unknown[] = [];
+    page.window.fetch = ((...args: unknown[]) => {
+      caught.push(args);
+      return Promise.resolve({} as Response);
+    }) as typeof page.window.fetch;
+    byFx(page.window, "delete-a").click();
+    expect(caught).toEqual([]);
+    expect(page.keys).toEqual([KEY, KEY]);
+    // And nothing the page puts on `window` sends a report.
+    expect(Object.keys(page.window).filter((name) => name.startsWith("__fx"))).toEqual([]);
   });
 
   it("reports a synthetic click as untrusted, so script-made clicks never count as real ones", () => {
