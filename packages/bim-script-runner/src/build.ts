@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve, sep, win32 } from "node:path";
 import { OPT_IN_INVENTORY_FILE, checkOptInProbe, optInAddOnNames, optInPacksModule, optInProbeModule, type OptInAddOn, type OptInProbe } from "./opt-in";
 import { CATALOG_LINE, CTX_ENTRIES_LINE, KIT_EXPORTS_LINE, childEnv, childNodeArgs, LOOKUP_MEMORY_MB, SCRIPT_RUNNER_CAPS, SCRIPT_CHILD_FILE, SCRIPT_RUNNER_FILE } from "./protocol";
 
@@ -41,6 +41,20 @@ export interface BuiltScriptRunner {
   readonly inventory: string;
   /** The opt-in add-ons the child carries, in list order. */
   readonly optInAddOns: readonly OptInAddOn[];
+}
+
+/**
+ * What `import()` takes for a module file: a `file:` URL. Node's loader reads a
+ * bare absolute path as a URL, so on Windows `D:\...` is a URL with the
+ * scheme `d:` and the import is refused (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+ */
+export function moduleSpecifier(file: string, windows = sep === "\\"): string {
+  return pathToFileURL(file, { windows }).href;
+}
+
+/** Whether `argv1` is this file run as a program, with either kind of slash. */
+export function isBuildEntry(argv1: string | undefined): boolean {
+  return argv1 !== undefined && argv1.replaceAll("\\", "/").endsWith(`${HERE}/build.ts`);
 }
 
 /** Puts the carried opt-in add-ons into the bundle in place of the empty `opt-in-packs.ts`. */
@@ -279,6 +293,18 @@ function scriptRuntimeOnlyPlugin(ctxEntriesJson: string, kitExports: KitExportMa
 type Common = Parameters<typeof build>[0];
 
 /**
+ * The URL the child's bundled modules see as their own (`SCRIPT_CHILD_BUNDLE`):
+ * `file:///script-child.cjs` on Linux and macOS. `createRequire` takes only an
+ * absolute file URL, and on Windows that needs a drive, so there it is
+ * `file:///D:/script-child.cjs` for the drive the build runs on. Without it the
+ * geometry engine didn't load in the child on Windows.
+ */
+export function childModuleUrl(windows = sep === "\\", cwd = process.cwd()): string {
+  const root = windows ? win32.parse(win32.resolve(cwd)).root : "/";
+  return pathToFileURL((windows ? win32 : posix).join(root, SCRIPT_CHILD_FILE), { windows }).href;
+}
+
+/**
  * How the script child is bundled on top of the shared options. `keepNames`
  * keeps each class's `name`: the CAD reader (acad-ts) finds how to read a DXF
  * header value and entity by class name, and esbuild renames classes whose
@@ -299,7 +325,7 @@ export const SCRIPT_CHILD_BUNDLE = {
   minifyIdentifiers: true,
   keepNames: true,
   loader: { ".wasm": "binary" },
-  define: { "import.meta.url": JSON.stringify("file:///script-child.cjs") },
+  define: { "import.meta.url": JSON.stringify(childModuleUrl()) },
   // Template text becomes ordinary strings, which esbuild escapes (`asciiProgram`).
   supported: { "dynamic-import": false, "template-literal": false },
 } as const;
@@ -536,7 +562,7 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
     const loadedCatalog = async () => {
       const [{ ctxEntriesJson }, { lookupCatalog }, kit] = await Promise.all([import("./ctx-entries"), import("./addons"), import("@permitzip/bim-script")]);
       const stars = await Promise.all(barrel.stars.map(async spec => {
-        const mod: unknown = await import(starPath(spec));
+        const mod: unknown = await import(moduleSpecifier(starPath(spec)));
         if (mod === null || typeof mod !== "object") throw new Error(`The script kit module ${spec} has no export namespace.`);
         return [spec, Object.keys(mod)] as const;
       }));
@@ -584,7 +610,7 @@ export async function buildScriptRunner(outDir: string, repoRoot = process.cwd()
   }
 }
 
-if (process.argv[1]?.endsWith(`${HERE}/build.ts`)) {
+if (isBuildEntry(process.argv[1])) {
   const out = process.argv[2];
   if (!out) {
     console.error("usage: build.ts <out-dir>");
