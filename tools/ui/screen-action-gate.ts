@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ContentDigest } from "@permitzip/bim-authorship";
 import {
-  checkApprovalMarkerPolicy,
+  indexApprovalMarkers,
   isKnownEvidence,
   parseScreenLook,
   type Evidence,
-  type ScreenLook,
-  type ScreenNode,
+  type ApprovalMarkerPolicyResult,
 } from "./fail-closed-evidence";
-import { ScrollDirectionSchema, type LoopGuard, type LoopGuardAction, type ScrollDirection } from "./loop-guard";
+import { Cnsa2ContentDigestSchema, ScrollDirectionSchema, type LoopGuard, type LoopGuardAction, type ScrollDirection } from "./loop-guard";
 import {
   evaluateScreenPolicy,
   INPUT_ACTIONS,
@@ -235,8 +234,7 @@ function known<T>(evidence: Evidence<T>): T | undefined {
   return isKnownEvidence(evidence) ? evidence.value : undefined;
 }
 
-function approvalEvidence(look: ScreenLook, nodeId: string): ApprovalMarkerEvidence {
-  const result = checkApprovalMarkerPolicy(look, nodeId);
+function approvalEvidence(result: ApprovalMarkerPolicyResult): ApprovalMarkerEvidence {
   if (result.reason === "known_outside_approval_marker") return "known_outside";
   if (result.reason === "inside_approval_marker") return "known_inside";
   return "unknown";
@@ -273,11 +271,13 @@ export class ScreenOffers {
     this.current = null;
     const parsed = parseScreenLook(look);
     if (!parsed.success) return refuse("bad_look", "gate.look_schema", "the look does not match the screen look schema");
-    const nodes = new Map<string, ScreenNode>(parsed.data.nodes.map((node) => [node.id, node]));
+    const signature = Cnsa2ContentDigestSchema.safeParse(screenSignature);
+    if (!signature.success) return refuse("bad_look", "gate.look_signature", "the loop guard requires a supported screen signature");
+    const indexForLook = indexApprovalMarkers(parsed.data);
     const map = new Map<string, Offered>();
     const refs: string[] = [];
     for (const [index, element] of elements.entries()) {
-      const node = nodes.get(element.nodeId);
+      const node = indexForLook.node(element.nodeId);
       if (!node) return refuse("bad_look", "gate.look_node", "an offered element is not a node of the look");
       const ref = `r${this.lookNumber}-${index + 1}`;
       map.set(
@@ -286,7 +286,7 @@ export class ScreenOffers {
           nodeId: node.id,
           lookId: parsed.data.lookId,
           actions: Object.freeze([...element.actions]),
-          approvalMarker: approvalEvidence(parsed.data, node.id),
+          approvalMarker: approvalEvidence(indexForLook.check(node.id)),
           protectedField: protectedEvidence(element.field),
           role: known(node.role),
           name: known(node.name),
@@ -356,6 +356,8 @@ export interface ScreenGateContext {
   readonly nowMs: number;
   /** Where the page is, as read from the driver. Unknown or absent evidence reaches the policy as no target, which it refuses. */
   readonly host: Evidence<string>;
+  /** Application observed by the desktop driver. Never inferred from the page or model reply. */
+  readonly app?: Evidence<string> | undefined;
   readonly surface?: ActionSurface | undefined;
   readonly stepCount?: number | undefined;
   readonly actionCount?: number | undefined;
@@ -368,6 +370,7 @@ function targetFactsFor(context: ScreenGateContext, element: Offered | null): Ta
     approvalMarker: element ? element.approvalMarker : "known_outside",
     protectedField: element ? element.protectedField : "known_safe",
     host: known(context.host),
+    app: context.surface === "desktop" && context.app ? known(context.app) : undefined,
     surface: context.surface,
     role: element?.role,
     marker: element?.name,

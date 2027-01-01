@@ -2,8 +2,8 @@
 //
 // Hostile model replies for the screen-action gate (#3512). Every one is refused before the driver is called.
 
-import { sha384Digest, utf8Bytes } from "@permitzip/bim-authorship";
-import { absentEvidence, knownEvidence, unknownEvidence, type ScreenLook, type ScreenNode } from "../fail-closed-evidence.ts";
+import { sha384Digest, utf8Bytes, type ContentDigest } from "@permitzip/bim-authorship";
+import { absentEvidence, indexApprovalMarkers, knownEvidence, unknownEvidence, type ScreenLook, type ScreenNode } from "../fail-closed-evidence.ts";
 import { createLoopGuard, type LoopGuard } from "../loop-guard.ts";
 import { INPUT_ACTIONS, READ_ONLY_ALLOWED_ACTIONS, type PolicyManifest } from "../policy-replay.ts";
 import {
@@ -104,6 +104,40 @@ describe("screen-action verb table", () => {
 });
 
 describe("ScreenOffers", () => {
+  it("builds the approval index once across a large set of offered controls", () => {
+    const controls = Array.from({ length: 10000 }, (_, i) => node("b" + i, "root", "button", "Open"));
+    const snapshot = look("large", controls);
+    const read = jest.fn(() => snapshot.nodes);
+    const index = indexApprovalMarkers({ ...snapshot, get nodes() { return read(); } });
+    const allowed = controls.filter(control => index.check(control.id).allowed);
+    expect(allowed).toHaveLength(controls.length);
+    expect(read).toHaveBeenCalledTimes(1);
+    const offers = new ScreenOffers();
+    const result = offers.offer(snapshot, SIG_1, controls.map(control => ({ nodeId: control.id, actions: ["click"], field: BUTTON })));
+    expect(result.ok && result.refs.length).toBe(controls.length);
+  });
+
+  it("refuses unsupported or malformed signatures before input and clears old refs", () => {
+    for (const digest of ["sha256:" + "a".repeat(64), "broken"]) {
+      const { offers, button } = lookedOnce();
+      expect(code(offers.offer(look("next"), digest as ContentDigest, []))).toBe("bad_look");
+      expect(offers.signature()).toBeNull();
+      expect(code(gateReply(offers, { verb: "click", target: button }))).toBe("ref_from_earlier_look");
+    }
+  });
+
+  it("uses only observed application evidence for desktop actions", () => {
+    const { offers, button } = lookedOnce();
+    const desktop = context(offers, {
+      surface: "desktop", manifest: { ...manifest("desktop"), allowedTargets: ["Drawing"] },
+      app: knownEvidence("Drawing"),
+    });
+    expect(code(admitScreenAction(desktop, { verb: "look" }))).toBe("ok");
+    expect(code(admitScreenAction(desktop, { verb: "click", target: button }))).toBe("ok");
+    expect(code(admitScreenAction({ ...desktop, app: knownEvidence("Other") }, { verb: "look" }))).toBe("target_not_allowed");
+    expect(code(admitScreenAction({ ...desktop, app: undefined, host: knownEvidence("Drawing") }, { verb: "look" }))).toBe("target_unknown");
+  });
+
   it("offers nothing for a look that fails main's look schema, or a node the look does not hold", () => {
     const offers = new ScreenOffers();
     expect(code(offers.offer({ lookId: "x", complete: true, stopReason: "timeout", nodes: [] }, SIG_1, []))).toBe("bad_look");
