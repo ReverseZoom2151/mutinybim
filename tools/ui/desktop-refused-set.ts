@@ -106,7 +106,7 @@ const refusedTargetSchema: z.ZodType<RefusedTarget> = z
 
 const blockedChordSchema: z.ZodType<BlockedChord> = z.strictObject({
   platform: platformSchema,
-  keys: z.array(z.string().min(1).max(32)).min(1).max(5),
+  keys: z.array(z.string().min(1).max(32)).min(1).max(5).refine((keys) => parseChord(keys) !== undefined, "at most one non-modifier key"),
   why: whySchema,
 });
 
@@ -140,7 +140,14 @@ const SECURITY = "decides what runs or who signs in";
 const SYSTEM_CHORD = "acts on the whole machine, not the app";
 
 /** The built-in set. Always applied; an extension only adds to it. */
-export const BUILT_IN_DESKTOP_REFUSED_SET: DesktopRefusedSetData = {
+function freezePolicy({ refusedTargets, blockedChords }: DesktopRefusedSetData): DesktopRefusedSetData {
+  return Object.freeze({
+    refusedTargets: Object.freeze(refusedTargets.map((target) => Object.freeze({ ...target }))),
+    blockedChords: Object.freeze(blockedChords.map((chord) => Object.freeze({ ...chord, keys: Object.freeze([...chord.keys]) }))),
+  });
+}
+
+export const BUILT_IN_DESKTOP_REFUSED_SET = freezePolicy({
   refusedTargets: [
     ...targets("windows", "terminal", SHELL,
       ["cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "conhost.exe", "openconsole.exe", "windowsterminal.exe", "wt.exe", "bash.exe", "wsl.exe", "wslhost.exe", "mintty.exe", "putty.exe", "conemu.exe", "conemu64.exe", "alacritty.exe", "wezterm-gui.exe"],
@@ -167,10 +174,10 @@ export const BUILT_IN_DESKTOP_REFUSED_SET: DesktopRefusedSetData = {
     ...chords("macos", SYSTEM_CHORD, [["meta", "q"], ["meta", "w"], ["meta", "tab"], ["meta", "space"], ["ctrl", "meta", "q"], ["meta", "alt", "escape"], ["meta", "shift", "q"], ["ctrl", "space"], ["ctrl", "up"], ["ctrl", "down"], ["meta", "alt", "d"]]),
     ...chords("linux", SYSTEM_CHORD, [["meta"], ["alt", "f4"], ["alt", "f2"], ["alt", "tab"], ["ctrl", "alt", "backspace"], ["ctrl", "alt", "l"], ["ctrl", "alt", "t"], ["ctrl", "alt", "f1"], ["ctrl", "alt", "f2"], ["ctrl", "alt", "f3"], ["ctrl", "alt", "f4"], ["ctrl", "alt", "f5"], ["ctrl", "alt", "f6"], ["ctrl", "alt", "f7"]]),
   ],
-};
+});
 
 /** Ctrl+Alt+Delete cannot be sent on any platform, by any rule or extension. */
-export const NEVER_SENDABLE_CHORDS: readonly (readonly string[])[] = [["ctrl", "alt", "delete"]];
+export const NEVER_SENDABLE_CHORDS: readonly (readonly string[])[] = Object.freeze([Object.freeze(["ctrl", "alt", "delete"])]);
 
 // ---------------------------------------------------------------------------
 // 3. Loader (outside data checked once, here)
@@ -190,8 +197,6 @@ export type LoadDesktopRefusedSetResult =
       readonly issues: readonly DesktopRefusedSetIssue[];
     };
 
-const freezeAll = <T extends object>(items: readonly T[]): readonly T[] => Object.freeze(items.map((item) => Object.freeze({ ...item })));
-
 function toIssues(error: z.ZodError): DesktopRefusedSetIssue[] {
   return error.issues.map((issue) => ({ path: issue.path.length > 0 ? issue.path.join(".") : "$", message: issue.message }));
 }
@@ -202,7 +207,7 @@ export function loadDesktopRefusedSet(platformInput: unknown, extension?: unknow
   if (!platform.success) {
     return { ok: false, errorCode: "INVALID_PLATFORM", message: "The platform is not windows, macos or linux.", issues: toIssues(platform.error) };
   }
-  const extra = desktopRefusedSetExtensionSchema.safeParse(extension ?? {});
+  const extra = desktopRefusedSetExtensionSchema.safeParse(extension === undefined ? {} : extension);
   if (!extra.success) {
     const issues = toIssues(extra.error);
     return {
@@ -218,7 +223,7 @@ export function loadDesktopRefusedSet(platformInput: unknown, extension?: unknow
   const digest = sha384Digest(canonicalBytes({ platform: platform.data, refusedTargets, blockedChords }));
   return {
     ok: true,
-    refusedSet: Object.freeze({ platform: platform.data, refusedTargets: freezeAll(refusedTargets), blockedChords: freezeAll(blockedChords), digest }),
+    refusedSet: Object.freeze({ platform: platform.data, ...freezePolicy({ refusedTargets, blockedChords }), digest }),
   };
 }
 

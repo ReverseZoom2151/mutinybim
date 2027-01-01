@@ -41,6 +41,25 @@ function manifest(allowedTargets: readonly string[]): PolicyManifest {
 const facts = (app: string): TargetFacts => ({ approvalMarker: "known_outside", protectedField: "known_safe", app, surface: "desktop", role: "button" });
 
 describe("desktop refused set: data", () => {
+  it("rejects null and multi-key extensions before creating a policy", () => {
+    for (const bad of [null, { blockedChords: [{ platform: "windows", keys: ["ctrl", "a", "b"], why: "invalid" }] }]) {
+      expect(loadDesktopRefusedSet("windows", bad)).toMatchObject({ ok: false, errorCode: "INVALID_EXTENSION" });
+    }
+    expect(checkDesktopChord(refusedSet(), ["ctrl", "s"]).outcome).toBe("allow");
+  });
+
+  it("keeps every chord immutable and separate from caller and built-in arrays", () => {
+    const keys = ["ctrl", "s"];
+    const set = refusedSet("windows", { blockedChords: [{ platform: "windows", keys, why: "local" }] });
+    keys.pop();
+    for (const chord of [...set.blockedChords, ...BUILT_IN_DESKTOP_REFUSED_SET.blockedChords]) {
+      expect(Object.isFrozen(chord.keys)).toBe(true);
+    }
+    expect(set.blockedChords[0]!.keys).not.toBe(refusedSet().blockedChords[0]!.keys);
+    expect(checkDesktopChord(set, ["ctrl", "s"]).outcome).toBe("refuse");
+    expect(checkDesktopChord(set, ["ctrl", "p"]).outcome).toBe("allow");
+  });
+
   it("is valid against its own schema, with entries in every category on every platform", () => {
     expect(builtInDesktopRefusedSetIsValid()).toBe(true);
     for (const platform of DESKTOP_PLATFORMS) {
