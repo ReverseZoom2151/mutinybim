@@ -23,7 +23,8 @@ import { launchHeadlessChromeCdp, type CdpClient } from './click-reachability-cd
 import { DEFAULT_AX_TREE_FIXTURES_DIR } from './check-ax-tree'
 
 /** The Showcase model the capture opens. Never a person's model. */
-export const CAPTURE_MODEL_PATH = '/m/showcase-demo'
+export const CAPTURE_MODEL_ID = 'showcase-demo'
+export const CAPTURE_MODEL_PATH = `/m/${CAPTURE_MODEL_ID}`
 
 /** Screens reached by URL alone, so a capture presses nothing. */
 export const CAPTURE_SCREENS = {
@@ -73,6 +74,26 @@ export type CaptureResult =
   | { readonly ok: false; readonly error: string }
 
 const cdpAxTreeAnswerSchema = z.looseObject({ nodes: z.array(z.unknown()) })
+
+/**
+ * The page's own server answers every project address with the model it was started
+ * with, so opening `/m/showcase-demo` does not prove the Showcase is loaded: a dev server
+ * started with another preset would be captured over the Showcase fixtures. This asks
+ * that server, from the page, which model it serves.
+ */
+export const LOADED_MODEL_EXPRESSION = `fetch('/api/projects/${CAPTURE_MODEL_ID}/building-model', { credentials: 'same-origin' }).then((res) => (res.ok ? res.json() : null))`
+
+const loadedModelAnswerSchema = z.looseObject({
+  result: z.looseObject({ value: z.looseObject({ authority: z.looseObject({ modelId: z.string() }) }) }),
+})
+
+/** The id of the model the page's server serves, or an error saying why it is not known. */
+export async function readLoadedModelId(client: CdpClient): Promise<{ readonly ok: true; readonly modelId: string } | { readonly ok: false; readonly error: string }> {
+  const raw: unknown = await client.send('Runtime.evaluate', { expression: LOADED_MODEL_EXPRESSION, awaitPromise: true, returnByValue: true })
+  const parsed = loadedModelAnswerSchema.safeParse(raw)
+  if (!parsed.success) return { ok: false, error: 'The dev server did not say which model it serves.' }
+  return { ok: true, modelId: parsed.data.result.value.authority.modelId }
+}
 
 /**
  * Reads the whole accessibility tree from a page already on `capturedFrom`, keeping
@@ -166,7 +187,7 @@ const USAGE = [
  * Exit codes, as `check-ax-tree.ts`:
  * - `0`: captured (and saved unless `--dry-run`), and the tree is agent-ready
  * - `1`: captured, but the tree needs a fallback (it is still saved, so the diff shows why)
- * - `2`: bad arguments, Chrome unavailable, the editor never became ready, or the tree could not be read
+ * - `2`: bad arguments, Chrome unavailable, the editor never became ready, the server is not serving the Showcase, or the tree could not be read
  */
 export async function runAxTreeCapture(args: readonly string[], io: AxTreeCaptureCliIo = {}): Promise<number> {
   const stdout = io.stdout ?? ((line: string) => console.log(line))
@@ -220,6 +241,15 @@ export async function runAxTreeCapture(args: readonly string[], io: AxTreeCaptur
     await browser.navigate(url, 400)
     if (!(await browser.waitForSelector(readySelector(screen), 60_000))) {
       stderr(`Error: the editor at ${url} did not finish loading the ${screen} view.`)
+      return 2
+    }
+    const loaded = await readLoadedModelId(browser.client)
+    if (!loaded.ok) {
+      stderr(`Error: ${loaded.error} Nothing is captured.`)
+      return 2
+    }
+    if (loaded.modelId !== CAPTURE_MODEL_ID) {
+      stderr(`Error: the dev server at ${origin} serves the model "${loaded.modelId}", not the Showcase, so nothing is captured. Start it with npm run demo.`)
       return 2
     }
     const result = await captureAxTree(browser.client, { screen: name, capturedFrom: url })

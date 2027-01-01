@@ -28,22 +28,26 @@ function chromeAnswer(opts: { unnamedButton?: boolean } = {}) {
   }
 }
 
-function fakeClient(answer: unknown): CdpClient & { readonly calls: string[] } {
+/** What `Runtime.evaluate` of the loaded-model question returns when the server serves `modelId`. */
+const serving = (modelId: string) => ({ result: { type: 'object', value: { projectNumber: 'DEMO', references: [], authority: { url: 'ws://127.0.0.1:3095/sync', modelId } } } })
+
+function fakeClient(answer: unknown, loadedModel: unknown = serving('showcase-demo')): CdpClient & { readonly calls: string[] } {
   const calls: string[] = []
   return {
     calls,
     async send<T>(method: string): Promise<T> {
       calls.push(method)
+      if (method === 'Runtime.evaluate') return loadedModel as T
       return (method === 'Accessibility.getFullAXTree' ? answer : {}) as T
     },
   }
 }
 
-function fakeBrowser(answer: unknown, ready = true) {
+function fakeBrowser(answer: unknown, ready = true, loadedModel?: unknown) {
   const visited: string[] = []
   const waited: string[] = []
   let closed = false
-  const client = fakeClient(answer)
+  const client = fakeClient(answer, loadedModel)
   const browser: CaptureBrowser = {
     client,
     async navigate(url) { visited.push(url) },
@@ -138,6 +142,18 @@ describe('capture-ax-tree', () => {
       const run = io(fake.browser)
       expect(await runAxTreeCapture(['--origin', 'http://127.0.0.1:3095', '--screen', 'plan'], run.io)).toBe(2)
       expect(run.written.size).toBe(0)
+      expect(fake.isClosed()).toBe(true)
+    }
+  })
+
+  it('captures nothing when the dev server serves another model, or will not say which', async () => {
+    for (const loadedModel of [serving('blank-demo'), { result: { type: 'object', value: null } }, { exceptionDetails: { text: 'TypeError: Failed to fetch' } }]) {
+      const fake = fakeBrowser(chromeAnswer(), true, loadedModel)
+      const run = io(fake.browser)
+      expect(await runAxTreeCapture(['--origin', 'http://127.0.0.1:3095', '--screen', 'plan'], run.io)).toBe(2)
+      expect(run.written.size).toBe(0)
+      expect(fake.client.calls).not.toContain('Accessibility.getFullAXTree')
+      expect(run.err.join('\n')).toMatch(/Showcase|which model/)
       expect(fake.isClosed()).toBe(true)
     }
   })
