@@ -18,7 +18,7 @@
  *    or not a row cites it, and an unredacted `*.raw.json` is refused outright.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { canonicalize } from "@permitzip/bim-authorship";
 import {
@@ -128,6 +128,16 @@ function pathInside(parent: string, child: string): boolean {
   return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+// Only the checked-in evidence tree may supply the capture and its normalized twin.
+function hasLink(root: string, file: string): boolean {
+  let part = root;
+  for (const name of ["", ...path.relative(root, file).split(path.sep)]) {
+    part = path.join(part, name);
+    if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
 function readJson(filePath: string): { ok: true; value: unknown } | { ok: false; error: string } {
   try {
     return { ok: true, value: JSON.parse(readFileSync(filePath, "utf8")) };
@@ -160,6 +170,7 @@ export function diffNormalizedTwins(expected: unknown, actual: unknown, at = "$"
 
 function checkTwin(probeId: ProbeId, capturePath: string, label: string): string[] {
   const twinPath = normalizedTwinPath(capturePath);
+  if (lstatSync(twinPath, { throwIfNoEntry: false })?.isSymbolicLink()) return [`${label}: normalized twin must not be a symbolic link.`];
   if (!existsSync(twinPath)) {
     return [`${label}: normalized twin is missing beside the capture (expected ${path.basename(twinPath)}).`];
   }
@@ -167,7 +178,7 @@ function checkTwin(probeId: ProbeId, capturePath: string, label: string): string
   if (errors.length > 0) return errors;
   const capture = readJson(capturePath);
   const twin = readJson(twinPath);
-  if (!capture.ok || !twin.ok) return errors;
+  if (!capture.ok || !twin.ok) return [`${label}: could not read the capture and its normalized twin.`];
   const differences = diffNormalizedTwins(normalizeProbeCapture(capture.value), twin.value);
   if (differences.length > 0) {
     const shown = differences.slice(0, 5).map((d) => d.path).join(", ");
@@ -191,7 +202,12 @@ export function checkLedgerCaptures(ledger: FindingsLedger, winProbesDir: string
       errors.push(`${label}: captureRef "${row.captureRef}" must be a relative path under ${CAPTURES_DIR}/.`);
       continue;
     }
-    if (ref.endsWith(RAW_CAPTURE_SUFFIX) || ref.endsWith(NORMALIZED_TWIN_SUFFIX)) {
+    const relative = path.relative(capturesRoot, capturePath).toLowerCase();
+    if (relative.split(path.sep)[0] === "raw" || !relative.endsWith(".json") || hasLink(capturesRoot, capturePath)) {
+      errors.push(`${label}: a committed JSON capture outside raw/ is required. Symbolic links are not allowed.`);
+      continue;
+    }
+    if (relative.endsWith(RAW_CAPTURE_SUFFIX) || relative.endsWith(NORMALIZED_TWIN_SUFFIX)) {
       errors.push(`${label}: captureRef "${row.captureRef}" must name the redacted capture, not a raw capture or a twin.`);
       continue;
     }
@@ -202,14 +218,22 @@ export function checkLedgerCaptures(ledger: FindingsLedger, winProbesDir: string
   return { ok: errors.length === 0, errors };
 }
 
-function listJsonFiles(dir: string, root = dir): string[] {
-  if (!existsSync(dir)) return [];
+function listJsonFiles(dir: string, errors: string[], root = dir): string[] {
+  const info = lstatSync(dir, { throwIfNoEntry: false });
+  if (!info) return [];
+  if (!info.isDirectory()) {
+    errors.push(`${path.basename(dir)} must be a directory, without symbolic links.`);
+    return [];
+  }
   const out: string[] = [];
   for (const name of readdirSync(dir).sort()) {
     const full = path.join(dir, name);
-    if (statSync(full).isDirectory()) {
+    const entry = lstatSync(full);
+    if (entry.isSymbolicLink()) {
+      errors.push(`${path.relative(root, full)}: symbolic links are not allowed in committed captures.`);
+    } else if (entry.isDirectory()) {
       // captures/raw/ is git-ignored scratch space for unredacted runs on a person's machine.
-      if (name !== "raw" || path.dirname(full) !== root) out.push(...listJsonFiles(full, root));
+      if (name !== "raw" || path.dirname(full) !== root) out.push(...listJsonFiles(full, errors, root));
     } else if (name.toLowerCase().endsWith(".json")) out.push(full);
   }
   return out;
@@ -219,13 +243,13 @@ function listJsonFiles(dir: string, root = dir): string[] {
 export function checkCommittedCaptures(winProbesDir: string): CorpusCheckResult {
   const capturesRoot = path.resolve(winProbesDir, CAPTURES_DIR);
   const errors: string[] = [];
-  for (const file of listJsonFiles(capturesRoot)) {
+  for (const file of listJsonFiles(capturesRoot, errors)) {
     const label = path.relative(winProbesDir, file).replace(/\\/g, "/");
-    if (file.endsWith(RAW_CAPTURE_SUFFIX)) {
+    if (file.toLowerCase().endsWith(RAW_CAPTURE_SUFFIX)) {
       errors.push(`${label}: unredacted raw captures must never be committed; redact it first.`);
       continue;
     }
-    if (file.endsWith(NORMALIZED_TWIN_SUFFIX)) {
+    if (file.toLowerCase().endsWith(NORMALIZED_TWIN_SUFFIX)) {
       const capturePath = file.slice(0, -NORMALIZED_TWIN_SUFFIX.length) + ".json";
       if (!existsSync(capturePath)) errors.push(`${label}: normalized twin has no capture beside it.`);
       continue; // a twin with a capture is checked with that capture

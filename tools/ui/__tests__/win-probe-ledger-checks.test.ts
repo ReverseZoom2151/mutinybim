@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -146,6 +146,16 @@ describe("ledger rows and the captures they cite", () => {
       expect(result.ok).toBe(false);
       expect(result.errors.join("\n")).toMatch(expected);
     }
+  });
+
+  it("keeps the raw scratch folder and directory links out of evidence", () => {
+    const ref = commitCapture(dir, "captures/raw/W2.json", "W2");
+    const check = (captureRef: string) => checkLedgerCaptures(withRow(loadRepoLedger(), "W2-1", { verdict: "confirms", captureRef }), dir);
+    expect(check(ref).ok).toBe(false);
+    expect(checkCommittedCaptures(dir).ok).toBe(true);
+    symlinkSync(path.join(dir, "captures/raw"), path.join(dir, "captures/alias"), "junction");
+    expect(check("captures/alias/W2.json").ok).toBe(false);
+    expect(checkCommittedCaptures(dir).ok).toBe(false);
   });
 
   it("fails a capture that was never redacted, even when it is well formed", () => {
