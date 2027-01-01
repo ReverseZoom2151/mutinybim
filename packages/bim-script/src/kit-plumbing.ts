@@ -362,6 +362,20 @@ function codeEditions(o: { readonly plumbingEdition?: string; readonly plumbing_
   return { ...(plumbingEdition ? { plumbingEdition } : {}), ...(fuelGasEdition ? { fuelGasEdition } : {}), ...(o.state ? { state: o.state } : {}) };
 }
 
+/** `Array.isArray` narrows to `any[]`; this keeps the elements `unknown` so each is checked before it is read. */
+function isUnknownList(v: unknown): v is readonly unknown[] {
+  return Array.isArray(v);
+}
+
+/** A script's velocity band: `{ maxNominalIn, maxFps }`, both finite and above 0 (at most 1000 in. and 30 ft/s). */
+function isVelocityBand(v: unknown): v is { readonly maxNominalIn: number; readonly maxFps: number } {
+  const band = asRecord(v);
+  const size = band?.maxNominalIn;
+  const fps = band?.maxFps;
+  return typeof size === "number" && Number.isFinite(size) && size > 0 && size <= 1000
+    && typeof fps === "number" && Number.isFinite(fps) && fps > 0 && fps <= 30;
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
@@ -2927,15 +2941,14 @@ export const plumbing = {
       throw new ScriptRunError(`${helper}: maxFrictionFtPer100Ft is ft of head per 100 ft, above 0 and at most 100.`);
     }
     if (velocityLimits !== undefined && velocityLimits !== null) {
-      const bad = !Array.isArray(velocityLimits) || velocityLimits.length === 0 || velocityLimits.length > 20 ||
-        velocityLimits.some((b) => !b || !(Number.isFinite(b.maxNominalIn) && b.maxNominalIn > 0 && b.maxNominalIn <= 1000) || !(Number.isFinite(b.maxFps) && b.maxFps > 0 && b.maxFps <= 30));
+      const bad = !isUnknownList(velocityLimits) || velocityLimits.length === 0 || velocityLimits.length > 20 || !velocityLimits.every(isVelocityBand);
       if (bad) throw new ScriptRunError(`${helper}: velocityLimits is 1 to 20 bands of { maxNominalIn, maxFps }, each above 0 (maxFps at most 30).`);
     }
     const existing = projectCodeSettings(ctx, helper);
     const next: Record<string, unknown> = { ...asRecord(existing?.hydronicSizing) };
     for (const [key, value] of Object.entries({ frictionMethod, maxFrictionFtPer100Ft, velocityLimits })) {
       if (value === null) delete next[key];
-      else if (value !== undefined) next[key] = Array.isArray(value) ? value.map((b: { maxNominalIn: number; maxFps: number }) => ({ maxNominalIn: b.maxNominalIn, maxFps: b.maxFps })) : value;
+      else if (value !== undefined) next[key] = isUnknownList(value) ? value.filter(isVelocityBand).map((b) => ({ maxNominalIn: b.maxNominalIn, maxFps: b.maxFps })) : value;
     }
     const { hydronicSizing: _old, ...rest } = existing ?? {};
     const entry: Record<string, unknown> = {
