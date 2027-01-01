@@ -92,7 +92,6 @@ Allowed(a) ==
 
 \* The agent plans a new batch after the last one ended.
 Plan(q) ==
-  /\ phase = "idle" /\ batchNo < MaxBatches
   /\ phase' = "running" /\ batchNo' = batchNo + 1 /\ queue' = q
   /\ UNCHANGED <<log, refusals, skipped>>
 
@@ -107,9 +106,6 @@ Refuse ==
 \* The action is sent and the driver reports a delivery and an outcome. The
 \* batch ends at the first look_again or stop, and the rest is never sent.
 Dispatch(o, d) ==
-  /\ phase = "running" /\ queue # <<>>
-  /\ Allowed(Head(queue))
-  /\ Len(log) < MaxSends
   /\ LET a == Head(queue)
          v == Judge(o, d)
          ends == v = "look_again" \/ (v = "stop" /\ Mutant # "continue-after-stop")
@@ -124,10 +120,15 @@ Dispatch(o, d) ==
         /\ skipped' = IF ends THEN skipped + Len(queue) - 1 ELSE skipped
   /\ UNCHANGED <<batchNo, refusals>>
 
+\* Check each guard once before enumerating its enabled transitions. In particular,
+\* eligibility depends on the planned action, never the driver's future reply.
 Next ==
-  \/ \E q \in Batches : Plan(q)
+  \/ /\ phase = "idle" /\ batchNo < MaxBatches
+     /\ \E q \in Batches : Plan(q)
   \/ Refuse
-  \/ \E o \in Outcomes, d \in Deliveries : Dispatch(o, d)
+  \/ /\ phase = "running" /\ queue # <<>> /\ Len(log) < MaxSends
+     /\ Allowed(Head(queue))
+     /\ \E o \in Outcomes, d \in Deliveries : Dispatch(o, d)
 
 Spec == Init /\ [][Next]_vars
 
