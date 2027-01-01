@@ -109,7 +109,9 @@ function runTlc(out, jar, module, label, mutant, invariants, expected) {
   } else if (run.code !== 0 || !log.includes("Model checking completed. No error has been found.") || !log.includes("0 states left on queue.")) {
     throw new Error(label + ": TLC did not complete successfully; see " + dir);
   }
-  const states = log.match(/(\d+) distinct states found/u)?.[1];
+  // Read the final summary line. Progress lines group digits by locale
+  // ("96.427 distinct states found"), so an unanchored match reads a fragment.
+  const states = log.match(/^(\d+) states generated, (\d+) distinct states found/mu)?.[2];
   if (!states || Number(states) < 2) throw new Error(label + ": no meaningful exploration");
   return {
     version, states: Number(states), log,
