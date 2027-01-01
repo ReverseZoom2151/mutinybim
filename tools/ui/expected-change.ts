@@ -307,7 +307,9 @@ const waitTimingSchema = z.strictObject({
 /**
  * Polls `read` until the condition holds or the wait runs out, then judges the
  * last read against `baseline`. It stops at the first read that says the
- * condition holds and retries nothing itself.
+ * condition holds and retries nothing itself. Each read is bounded by the time
+ * left: no read starts after the deadline, and a read still running at the
+ * deadline, or finishing after it, counts as unknown, never as met.
  */
 export async function waitForExpectedChange(options: WaitForExpectedChangeOptions): Promise<ExpectedChangeWaitResult> {
   const timing = waitTimingSchema.parse({
@@ -332,15 +334,36 @@ export async function waitForExpectedChange(options: WaitForExpectedChangeOption
     });
   };
 
+  const deadline = startedAt + budget;
   let last: Evidence<boolean> = unknownEvidence("not read");
-  if (budget === 0) return done(last, 0);
-  for (let reads = 1; ; reads += 1) {
-    last = await read();
-    if (last.state === "known" && last.value) return done(last, reads);
-    const left = startedAt + budget - clock.now();
+  for (let reads = 0; ; ) {
+    const left = deadline - clock.now();
     if (left <= 0) return done(last, reads);
-    await clock.sleep(Math.min(timing.pollIntervalMs, left));
+    reads += 1;
+    const observed = await readBefore(read, clock, left);
+    // A read still running at the deadline, or one that finished after it, proves nothing either way.
+    if (observed === undefined || clock.now() > deadline) return done(unknownEvidence("the read did not finish in time"), reads);
+    last = observed;
+    if (last.state === "known" && last.value) return done(last, reads);
+    const wait = deadline - clock.now();
+    if (wait <= 0) return done(last, reads);
+    await clock.sleep(Math.min(timing.pollIntervalMs, wait));
   }
+}
+
+/**
+ * One read, bounded by the time left: undefined when `leftMs` runs out first. An error the read throws before then
+ * reaches the caller; one it throws later is dropped, because the wait has already ended.
+ */
+async function readBefore(
+  read: () => Promise<Evidence<boolean>>,
+  clock: LoopGuardClock,
+  leftMs: number,
+): Promise<Evidence<boolean> | undefined> {
+  const reading = read();
+  reading.catch(() => undefined);
+  const timedOut = clock.sleep(leftMs).then(() => undefined);
+  return Promise.race([reading, timedOut]);
 }
 
 /** Reads a condition from fresh looks, for `waitForExpectedChange`. Each call is one look. */

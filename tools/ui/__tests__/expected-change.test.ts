@@ -161,10 +161,27 @@ describe("judging a change against its baseline", () => {
 });
 
 describe("waiting for an expected change", () => {
-  // A fake clock: sleeping moves time on, so the tests never wait for real.
-  const fakeClock = (): LoopGuardClock => {
+  // A fake clock, so the tests never wait for real. Sleeps wake one at a time, earliest first, and time moves on to
+  // each wake, so a read can race a sleep. `advance` moves time on by itself, as a read that blocks would.
+  const fakeClock = (): LoopGuardClock & { advance: (ms: number) => void } => {
     let t = 0;
-    return { now: () => t, sleep: async (ms: number) => { t += ms; } };
+    const wakes: { at: number; resolve: () => void }[] = [];
+    const wakeNext = () => {
+      wakes.sort((a, b) => a.at - b.at);
+      const next = wakes.shift();
+      if (!next) return;
+      t = Math.max(t, next.at);
+      next.resolve();
+    };
+    return {
+      now: () => t,
+      sleep: (ms: number) =>
+        new Promise<void>((resolve) => {
+          wakes.push({ at: t + ms, resolve });
+          setTimeout(wakeNext, 0);
+        }),
+      advance: (ms: number) => { t += ms; },
+    };
   };
   const looks = (...snapshots: ScreenLook[]) => {
     let i = 0;
@@ -202,8 +219,30 @@ describe("waiting for an expected change", () => {
       timeoutMs: 250,
       pollIntervalMs: 100,
     });
-    expect(result).toEqual({ met: false, verdict: "failed", outcome: "failed_after_send", baseline: "known", elapsedMs: 250, reads: 4 });
-    expect(take).toHaveBeenCalledTimes(4);
+    expect(result).toEqual({ met: false, verdict: "failed", outcome: "failed_after_send", baseline: "known", elapsedMs: 250, reads: 3 });
+    expect(take).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not accept a read that finishes after the deadline", async () => {
+    const clock = fakeClock();
+    const slow = await waitForExpectedChange({
+      baseline: knownEvidence(false),
+      read: async () => { clock.advance(250); return knownEvidence(true); },
+      clock,
+      timeoutMs: 1_000,
+      remainingMs: 10,
+    });
+    expect(slow).toMatchObject({ met: false, verdict: "unknown", outcome: "unverifiable", reads: 1, elapsedMs: 250 });
+  });
+
+  it("times out a read that never finishes", async () => {
+    const hung = await waitForExpectedChange({
+      baseline: knownEvidence(false),
+      read: () => new Promise<Evidence<boolean>>(() => undefined),
+      clock: fakeClock(),
+      timeoutMs: 100,
+    });
+    expect(hung).toMatchObject({ met: false, verdict: "unknown", outcome: "unverifiable", reads: 1, elapsedMs: 100 });
   });
 
   it("is unknown when the change appears only on a cut look, or after an unreadable baseline", async () => {
