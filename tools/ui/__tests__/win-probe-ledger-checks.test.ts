@@ -194,6 +194,14 @@ describe("every committed capture", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("matches a twin to an uppercase JSON capture but never to a directory", () => {
+    commitCapture(dir, "captures/run/W2.JSON", "W2");
+    expect(checkCommittedCaptures(dir)).toEqual({ ok: true, errors: [] });
+    mkdirSync(path.join(dir, "captures/run/W3.json"));
+    writeFileSync(path.join(dir, "captures/run/W3.normalized.json"), "{}");
+    expect(checkCommittedCaptures(dir).errors.join(" ")).toContain("normalized twin has no capture");
+  });
+
   it("is checked whether or not a row cites it", () => {
     commitCapture(dir, "captures/run-1/W4.json", "W4");
     expect(checkCommittedCaptures(dir)).toEqual({ ok: true, errors: [] });

@@ -234,7 +234,10 @@ function listJsonFiles(dir: string, errors: string[], root = dir): string[] {
     } else if (entry.isDirectory()) {
       // captures/raw/ is git-ignored scratch space for unredacted runs on a person's machine.
       if (name !== "raw" || path.dirname(full) !== root) out.push(...listJsonFiles(full, errors, root));
-    } else if (name.toLowerCase().endsWith(".json")) out.push(full);
+    } else if (name.toLowerCase().endsWith(".json")) {
+      if (entry.isFile()) out.push(full);
+      else errors.push(`${path.relative(root, full)}: expected a regular file.`);
+    }
   }
   return out;
 }
@@ -243,15 +246,20 @@ function listJsonFiles(dir: string, errors: string[], root = dir): string[] {
 export function checkCommittedCaptures(winProbesDir: string): CorpusCheckResult {
   const capturesRoot = path.resolve(winProbesDir, CAPTURES_DIR);
   const errors: string[] = [];
-  for (const file of listJsonFiles(capturesRoot, errors)) {
+  const files = listJsonFiles(capturesRoot, errors);
+  // Use the discovered regular files. A capture can end in .JSON on a case-sensitive disk.
+  const twins = new Set(files.filter((f) => {
+    const name = f.toLowerCase();
+    return !name.endsWith(RAW_CAPTURE_SUFFIX) && !name.endsWith(NORMALIZED_TWIN_SUFFIX);
+  }).map(normalizedTwinPath));
+  for (const file of files) {
     const label = path.relative(winProbesDir, file).replace(/\\/g, "/");
     if (file.toLowerCase().endsWith(RAW_CAPTURE_SUFFIX)) {
       errors.push(`${label}: unredacted raw captures must never be committed; redact it first.`);
       continue;
     }
     if (file.toLowerCase().endsWith(NORMALIZED_TWIN_SUFFIX)) {
-      const capturePath = file.slice(0, -NORMALIZED_TWIN_SUFFIX.length) + ".json";
-      if (!existsSync(capturePath)) errors.push(`${label}: normalized twin has no capture beside it.`);
+      if (!twins.has(file)) errors.push(`${label}: normalized twin has no capture beside it.`);
       continue; // a twin with a capture is checked with that capture
     }
     const parsed = readJson(file);
