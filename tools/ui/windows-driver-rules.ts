@@ -23,7 +23,8 @@
 //      fresh read must hold exactly one proven match; a control that only shares
 //      the AutomationId is never used in its place.
 // - 6  `pickAppWindow`: a normal window beats the tiny and tool windows of the
-//      same process; a disabled window hands over to the open dialog it owns;
+//      same process; a disabled window hands over to the open dialog it owns,
+//      never to a tool window it owns;
 //      an ownership loop is refused.
 // - 7  `mayReadValue` maps UI Automation's `IsPassword` onto
 //      `protected-fields.ts`'s `isProtectedField`, so an unknown flag counts as
@@ -200,7 +201,10 @@ export function pickAppWindow(windows: readonly WindowRead[]): { readonly outcom
     if (isKnownTrue(chosen.enabled)) return { outcome: "allow", window: chosen };
     if (!isKnownFalse(chosen.enabled)) return refuse("identity_unproven", "windows.app_window.enabled_unknown", "Whether the app's window takes input could not be read.");
     const owner: WindowRead = chosen;
-    const dialog = windows.find((w) => w.ownerHandle === owner.handle && isKnownTrue(w.visible) && isKnownFalse(w.cloaked) && !tiny(w.bounds));
+    // Same test as a normal window, except for the owner: a tool palette the window owns is not the dialog blocking it.
+    const dialog = windows.find(
+      (w) => w.ownerHandle === owner.handle && isKnownTrue(w.visible) && isKnownFalse(w.cloaked) && isKnownFalse(w.toolWindow) && !tiny(w.bounds),
+    );
     if (!dialog) return refuse("identity_unproven", "windows.app_window.no_dialog", "The app's window is disabled and no open dialog of its own was found.");
     chosen = dialog;
   }
@@ -304,7 +308,9 @@ export function chooseCapture(input: CaptureInput): CaptureSource {
   if (above.state !== "known") {
     return refuse("capture_unavailable", "windows.capture.z_order_unknown", "The windows above the target could not be read, so screen pixels may show another app.");
   }
-  const mayCover = (w: WindowRead): boolean => !isKnownFalse(w.visible) && !isKnownTrue(w.cloaked) && overlapArea(w.bounds, bounds) > 0;
+  // Bounds that cannot be read as a rectangle prove nothing about where the window is, so it may cover the target.
+  const mayCover = (w: WindowRead): boolean =>
+    !isKnownFalse(w.visible) && !isKnownTrue(w.cloaked) && (!finiteRect(w.bounds) || overlapArea(w.bounds, bounds) > 0);
   if (above.value.some(mayCover)) {
     return refuse("capture_unavailable", "windows.capture.covered", "Another window may cover part of the target, so screen pixels could show it.");
   }

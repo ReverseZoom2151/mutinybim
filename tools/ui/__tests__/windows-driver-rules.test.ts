@@ -88,6 +88,16 @@ describe("Windows driver rules (#3525)", () => {
       expect(picked.outcome === "allow" && picked.window.handle).toBe("0x4");
     });
 
+    it("follows a disabled owner past the tool palette it owns to the modal dialog", () => {
+      const palette = win({ handle: "0x5", ownerHandle: "0x3", toolWindow: known(true), bounds: { x: 0, y: 0, width: 200, height: 400 } });
+      const dialog = win({ handle: "0x4", ownerHandle: "0x3", bounds: { x: 300, y: 300, width: 400, height: 200 } });
+      const main = win({ handle: "0x3", enabled: known(false) });
+      const picked = pickAppWindow([palette, dialog, main]);
+      expect(picked.outcome === "allow" && picked.window.handle).toBe("0x4");
+      expect(code(pickAppWindow([palette, main]))).toBe("identity_unproven");
+      expect(code(pickAppWindow([{ ...palette, toolWindow: unknown("read failed") }, main]))).toBe("identity_unproven");
+    });
+
     it("refuses when it cannot tell", () => {
       expect(code(pickAppWindow([]))).toBe("identity_unproven");
       expect(code(pickAppWindow([win({ cloaked: unknown("DWM read failed") })]))).toBe("identity_unproven");
@@ -172,6 +182,19 @@ describe("Windows driver rules (#3525)", () => {
       const unsureCover = win({ handle: "0x901", visible: unknown("read failed"), bounds: { x: 0, y: 0, width: 200, height: 200 } });
       expect(code(chooseCapture({ ...base, printWindow: unknown("PrintWindow failed"), windowsAbove: known([unsureCover]) }))).toBe("capture_unavailable");
       expect(code(chooseCapture({ ...base, printWindow: unknown("PrintWindow failed"), windowsAbove: unknown("z-order not read") }))).toBe("capture_unavailable");
+    });
+
+    it("counts a window above with bounds it cannot read as covering the target", () => {
+      for (const bounds of [
+        { x: 0, y: 0, width: -400, height: 400 },
+        { x: Number.NaN, y: 0, width: 400, height: 400 },
+        { x: 0, y: 0, width: Number.POSITIVE_INFINITY, height: 400 },
+      ]) {
+        const malformed = win({ handle: "0x905", bounds });
+        expect(code(chooseCapture({ ...base, printWindow: unknown("PrintWindow failed"), windowsAbove: known([malformed]) }))).toBe("capture_unavailable");
+      }
+      const hiddenMalformed = win({ handle: "0x906", visible: known(false), bounds: { x: 0, y: 0, width: -1, height: -1 } });
+      expect(chooseCapture({ ...base, printWindow: absent(), windowsAbove: known([hiddenMalformed]) })).toEqual({ outcome: "allow", source: "screen_copy" });
     });
 
     it("allows a screen copy only for a wholly on-screen target with nothing above it", () => {
