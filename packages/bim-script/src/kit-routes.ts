@@ -992,7 +992,7 @@ export const routes = {
   /** Whether a service link's assigned runs make its whole route, in order from its source, and the route's centerline length. Needs reads: { all: true }. */
   serviceRoute(ctx: ScriptContext, linkId: string): ServiceRoute {
     const link = serviceLink(ctx, linkId);
-    return onCompleteWorking(ctx, "routes.serviceRoute", model => assignedRoute(model.elements, link));
+    return onCompleteWorking(ctx, "routes.serviceRoute", model => assignedRoute(model.elements, link, { runs: "assigned conduit" }));
   },
   /** Trace the physical centerline of an ordered series of runs including their radius elbows. */
   tracePath(ctx: ScriptContext, segmentIds: readonly string[]): PathTrace {

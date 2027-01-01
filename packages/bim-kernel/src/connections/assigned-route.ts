@@ -35,7 +35,7 @@ export type AssignedRoute =
   /** The whole route: segments in order from the source, and their centerline length in mm. */
   | { readonly status: "complete"; readonly segmentIds: readonly ElementId[]; readonly lengthMm: number; readonly trace: RunPathTrace };
 
-/** How far outside a part's case an open conduit end may stop and still reach it. */
+/** How far outside a part's case an open run end may stop and still reach it. */
 export const ROUTE_CASE_TOLERANCE_MM = 50;
 
 type Side = "start" | "end";
@@ -65,11 +65,11 @@ function neighbours(elements: Elements, seg: RunSegment, side: Side, assigned: R
 }
 
 /** The assigned segments in path order with each end's free side, or why they are not one series. */
-function chain(elements: Elements, segments: ReadonlyMap<string, RunSegment>): { readonly ids: readonly string[]; readonly first: Side; readonly last: Side } | string {
+function chain(elements: Elements, segments: ReadonlyMap<string, RunSegment>, runs: string): { readonly ids: readonly string[]; readonly first: Side; readonly last: Side } | string {
   const assigned = new Set(segments.keys());
   const near = new Map<string, Record<Side, string[]>>();
   for (const [id, seg] of segments) near.set(id, { start: neighbours(elements, seg, "start", assigned), end: neighbours(elements, seg, "end", assigned) });
-  const notOne = "The assigned conduit isn't one unbroken path.";
+  const notOne = `The ${runs} isn't one unbroken path.`;
   const ends: string[] = [];
   for (const [id, n] of near) {
     if (n.start.length > 1 || n.end.length > 1) return notOne;
@@ -124,49 +124,55 @@ function joinConnector(elements: Elements, part: PartInstance, connectorId: stri
 }
 
 /** Null when the end at `side` of `seg` reaches `part`, else why not. */
-function reachFailure(elements: Elements, seg: RunSegment, side: Side, part: PartInstance, connectorId: string): string | null {
+function reachFailure(elements: Elements, seg: RunSegment, side: Side, part: PartInstance, connectorId: string, runs: string): string | null {
   const name = partLabelOf(elements, part);
   const link = seg.links[side];
-  if (link) return link.elementId === part.id ? null : `The assigned conduit doesn't reach ${name}.`;
+  if (link) return link.elementId === part.id ? null : `The ${runs} doesn't reach ${name}.`;
   const p = seg[side];
   const inside = inCase(elements, part, p.x, p.y, p.z + levelElevationOf(elements, seg.levelId));
-  if (inside === null) return `The assigned conduit can't be checked against ${name}: its type can't be read.`;
-  if (!inside) return `The assigned conduit doesn't reach ${name}.`;
+  if (inside === null) return `The ${runs} can't be checked against ${name}: its type can't be read.`;
+  if (!inside) return `The ${runs} doesn't reach ${name}.`;
   const connector = joinConnector(elements, part, connectorId);
-  if (connector === "unreadable") return `The assigned conduit can't be checked against ${name}: its connections can't be read.`;
-  return connector ? `The assigned conduit ends at ${name} but isn't joined to its ${connector.label} connection.` : null;
+  if (connector === "unreadable") return `The ${runs} can't be checked against ${name}: its connections can't be read.`;
+  return connector ? `The ${runs} ends at ${name} but isn't joined to its ${connector.label} connection.` : null;
 }
 
 /** Whether `link`'s assigned runs make up its whole route from its source to its one member, and the route's length. */
-export function assignedRoute(elements: Elements, link: ServiceLink): AssignedRoute {
+/** How the reasons name the assigned runs. A trade's add-on passes its own words; absent: "assigned run". */
+export interface AssignedRouteWords {
+  readonly runs?: string;
+}
+
+export function assignedRoute(elements: Elements, link: ServiceLink, words: AssignedRouteWords = {}): AssignedRoute {
+  const runs = words.runs ?? "assigned run";
   const ids = [...new Set(link.realizedBy ?? [])];
   if (!ids.length) return { status: "none" };
   const [member, ...more] = link.members;
-  if (!member || more.length) return incomplete("The assigned conduit is used only for a link to one piece of equipment.");
+  if (!member || more.length) return incomplete(`The ${runs} is used only for a link with one member.`);
   const source = placedPart(elements, link.source.elementId);
   if (!source) return incomplete(`The source ${link.source.elementId} isn't placed.`);
   const target = placedPart(elements, member.elementId);
-  if (!target) return incomplete(`The equipment it feeds, ${member.elementId}, isn't placed.`);
+  if (!target) return incomplete(`The part it serves, ${member.elementId}, isn't placed.`);
   const segments = new Map<string, RunSegment>();
   for (const id of ids) {
     const seg = elements[id];
     if (seg?.kind !== "run_segment" || !isLiveElement(seg)) return incomplete(`An assigned run, ${id}, is no longer in the model.`);
     segments.set(id, seg);
   }
-  const order = chain(elements, segments);
+  const order = chain(elements, segments, runs);
   if (typeof order === "string") return incomplete(order);
   const head = segments.get(order.ids[0] ?? "");
   const tail = segments.get(order.ids.at(-1) ?? "");
-  if (!head || !tail) return incomplete("The assigned conduit isn't one unbroken path.");
-  const forward = reachFailure(elements, head, order.first, source, link.source.port) ?? reachFailure(elements, tail, order.last, target, member.connector);
+  if (!head || !tail) return incomplete(`The ${runs} isn't one unbroken path.`);
+  const forward = reachFailure(elements, head, order.first, source, link.source.port, runs) ?? reachFailure(elements, tail, order.last, target, member.connector, runs);
   let ordered = order.ids;
   if (forward !== null) {
-    const backward = reachFailure(elements, tail, order.last, source, link.source.port) ?? reachFailure(elements, head, order.first, target, member.connector);
+    const backward = reachFailure(elements, tail, order.last, source, link.source.port, runs) ?? reachFailure(elements, head, order.first, target, member.connector, runs);
     if (backward !== null) return incomplete(forward);
     ordered = [...order.ids].reverse();
   }
   const trace = traceRunPath(elements, ordered);
-  if (trace.status === "broken" || trace.lengthMm === null) return incomplete(`The assigned conduit can't be measured: ${trace.issues[0] ?? "its bends can't be read"}`);
+  if (trace.status === "broken" || trace.lengthMm === null) return incomplete(`The ${runs} can't be measured: ${trace.issues[0] ?? "its bends can't be read"}`);
   return { status: "complete", segmentIds: ordered.map((id) => segments.get(id)?.id ?? (id as ElementId)), lengthMm: trace.lengthMm, trace };
 }
 

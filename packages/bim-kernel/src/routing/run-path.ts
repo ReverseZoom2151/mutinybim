@@ -3,12 +3,12 @@ import { isReadonlyArray } from "../is-readonly-array";
 import type { BimElement } from "../types";
 import { elbowFrame, fittingBody, straightPiece } from "./fittings/geometry";
 import { samePoint } from "./geometry";
-import type { RunPoint, RunSegment } from "./types";
+import { ELBOW_FITTING, type RunPoint, type RunSegment } from "./types";
 
 /**
  * The centerline of an ordered series of rigid runs and their smooth bends:
  * the measuring part of `routes.tracePath`, here so a takeoff can measure a
- * service link's assigned conduit with the same numbers a script reads.
+ * service link's assigned runs with the same numbers a script reads.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -78,7 +78,7 @@ export function traceRunPath(elements: Elements, ids: readonly string[], find: (
     }
     const to = s.links[exit];
     const fitting = next && to && find(to.elementId);
-    if (next && (!to || fitting?.kind !== "run_fitting" || fitting.fittingType !== "elbow" ||
+    if (next && (!to || fitting?.kind !== "run_fitting" || fitting.fittingType !== ELBOW_FITTING ||
         fitting.systemId !== s.systemId || fitting.levelId !== s.levelId || fitting.ports.length !== 2)) {
       return broken(`Check the elbow and segment order between ${s.id} and ${next.id}.`);
     }

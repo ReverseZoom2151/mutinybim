@@ -191,7 +191,7 @@ function runBasis(elements: Elements, link: ServiceLink): RunBasis {
   const notFollowed = assigned ? followsConduit(elements, link) : null;
   let why = assigned ? notFollowed : "No conduit is assigned.";
   if (assigned && notFollowed === null) {
-    const route = assignedRoute(elements, link);
+    const route = assignedRoute(elements, link, { runs: "assigned conduit" });
     if (route.status === "complete") return { kind: "drawn", m: route.lengthMm / MM_PER_M };
     why = route.status === "incomplete" ? route.reason : "No conduit is assigned.";
   }

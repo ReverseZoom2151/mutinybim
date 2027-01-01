@@ -137,7 +137,7 @@ describe("feeder wire along its drawn conduit (#4839)", () => {
   it("estimates when the conduit stops at the panel's case without joining its feeder connection", () => {
     const b = distribution();
     assign(b, drawConduit(b, { joined: false }));
-    expect(assignedRoute(b.head.elements, feeder(b))).toEqual({ status: "incomplete", reason: "The assigned conduit ends at H2 but isn't joined to its Power connection." });
+    expect(assignedRoute(b.head.elements, feeder(b), { runs: "assigned conduit" })).toEqual({ status: "incomplete", reason: "The assigned conduit ends at H2 but isn't joined to its Power connection." });
     expect(takeoff(b).values["qto.length"]).toBeCloseTo(10, 6);
   });
 

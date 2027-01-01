@@ -22,7 +22,7 @@ it("E-172 measures H2's feeder along its whole conduit and keeps H3's estimate, 
   expect(h2?.values["qto.conductor_length"]).toBeCloseTo((4 * route.lengthMm) / 1000, 6);
   expect(h2?.assumed).toBeUndefined();
 
-  expect(assignedRoute(model.elements, link(E172.toH3))).toEqual({ status: "incomplete", reason: "The assigned conduit doesn't reach H3-E172." });
+  expect(assignedRoute(model.elements, link(E172.toH3), { runs: "assigned conduit" })).toEqual({ status: "incomplete", reason: "The assigned conduit doesn't reach H3-E172." });
   const h3 = measureElement(model.elements, link(E172.toH3));
   expect(h3?.assumed?.["qto.length"]).toBe("Estimated as the right-angle distance from MSB-E172 to H3-E172. The assigned conduit doesn't reach H3-E172.");
 
