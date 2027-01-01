@@ -6,7 +6,7 @@
  * issue. A check that names no stage is unchanged, and sheet G-027 prints the
  * floors the record holds.
  */
-import { LINT_SETTINGS_FIRM_ID, type ModelState } from "@permitzip/bim-kernel";
+import { LINT_SETTINGS_FIRM_ID, layoutNote, sheetPaper, withDrawingCapitals, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine, type LintConfig } from "@permitzip/bim-lint";
 import { SHOWCASE_FIRM_RULE_SETTINGS, createShowcaseDemoModel } from "../src/seed/showcase";
@@ -46,5 +46,20 @@ describe("Showcase: the firm's floors by stage (#2387)", () => {
     expect(text).toContain("THE FIRM'S FLOORS BY STAGE");
     expect(text).toContain("view-shows-nothing: review warning, issue error");
     expect(text).toContain("stage-rule-settings");
+  });
+
+  it("keeps the whole G-027 note inside its frame, and the frame on the paper", () => {
+    const note = model.elements["note-g027-rules"];
+    const frame = model.elements["g027-frame"];
+    const sheet = model.elements["sheet-g027-rules"];
+    if (note?.kind !== "drawing_item" || !note.note || frame?.kind !== "drawing_item" || sheet?.kind !== "sheet") throw new Error("missing G-027");
+    const { paragraphs, box } = note.note;
+    const frameBottom = Math.max(...frame.points.map((p) => p.y));
+    // Laid out as it prints, in capitals and in lower case.
+    for (const capitals of [true, false]) {
+      const { height } = withDrawingCapitals(capitals, () => layoutNote(paragraphs, { width: box.width, height: null, size: note.textSize ?? 2.4 }));
+      expect(note.points[0]!.y + height).toBeLessThanOrEqual(frameBottom);
+    }
+    expect(frameBottom).toBeLessThan(sheetPaper(sheet).y - 10);
   });
 });
