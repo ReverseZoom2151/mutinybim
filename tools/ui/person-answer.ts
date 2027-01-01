@@ -22,10 +22,13 @@
 //   person's Yes is exactly that step, once, with no new model call.
 // - `advanceSession(state, event)` is the session's state machine:
 //   `running | asking | handed_over | ended`. Only a `person` event answers a
-//   card or ends a hand-over. No, a closed card or a timeout ends the session
-//   without running the step. An unattended session ends with `needs_person`
-//   the moment it would ask. A resume moves to a new view epoch, so every
-//   earlier view is stale and the first step is a look.
+//   card or ends a hand-over, and an answer names the card it answers: the
+//   session numbers each card it opens, so a late or repeated answer for an
+//   earlier card changes nothing. No, a closed card or a timeout ends the
+//   session without running the step. An unattended session ends with
+//   `needs_person` the moment it would ask or hand over. A resume moves to a
+//   new view epoch, so every earlier view is stale and the first step is a
+//   look; no card opens until that look is done.
 // - `mayUseScreen(state, kind)` allows looks, reads and input only while
 //   running: nothing is captured or sent while a card is open or the person
 //   has the screen.
@@ -294,10 +297,15 @@ export interface CardShown {
   readonly screenshotDigest: ContentDigest;
 }
 
+/**
+ * Every state but `ended` counts the cards opened so far (`cardsOpened`). The
+ * card open while `asking` is number `cardsOpened`, and only an answer naming
+ * that number can answer it.
+ */
 export type SessionState =
-  | { readonly kind: "running"; readonly epoch: number; readonly mustLookFirst: boolean }
-  | { readonly kind: "asking"; readonly epoch: number; readonly card: CardShown; readonly openedAt: number }
-  | { readonly kind: "handed_over"; readonly epoch: number; readonly reason: HandOverReason; readonly since: number }
+  | { readonly kind: "running"; readonly epoch: number; readonly mustLookFirst: boolean; readonly cardsOpened: number }
+  | { readonly kind: "asking"; readonly epoch: number; readonly card: CardShown; readonly openedAt: number; readonly cardsOpened: number }
+  | { readonly kind: "handed_over"; readonly epoch: number; readonly reason: HandOverReason; readonly since: number; readonly cardsOpened: number }
   | { readonly kind: "ended"; readonly reason: EndReason };
 
 /** Who sent an event. Only `person` can answer a card or resume. */
@@ -309,6 +317,8 @@ export type SessionEvent =
       readonly type: "answer";
       readonly by: Actor;
       readonly answer: "yes" | "no";
+      /** The number of the card being answered: the asking state's `cardsOpened` when it opened. */
+      readonly cardNumber: number;
       readonly reason?: string;
       /** From the driver, such as `isViewTokenFresh` for the card's view. */
       readonly viewCurrent: boolean;
@@ -379,7 +389,7 @@ export const DEFAULT_SESSION_OPTIONS: SessionOptions = Object.freeze({
 /** Longest typed reason kept for the trace. */
 export const MAX_NO_REASON_LENGTH = 500;
 
-export const startSession = (): SessionState => ({ kind: "running", epoch: 0, mustLookFirst: true });
+export const startSession = (): SessionState => ({ kind: "running", epoch: 0, mustLookFirst: true, cardsOpened: 0 });
 
 const ended = (reason: EndReason, extra: Omit<Transition, "state"> = {}): Transition => ({
   state: { kind: "ended", reason },
@@ -432,14 +442,23 @@ export function advanceSession(
   if (event.type === "hand_over") {
     // Anyone may ask to hand the screen over; only the person can end a hand-over.
     if (state.kind === "handed_over") return { state, ignored: "the screen is already handed over" };
+    const openCard = state.kind === "asking" ? { stepDigest: state.card.step.digest } : {};
+    if (!options.attended) {
+      // Nobody is there to take the screen, so the session ends now rather than waiting out the hand-over.
+      return ended("needs_person", {
+        releaseHeldInput: true,
+        trace: { kind: "hand_over", t: event.at, reason: event.reason, ...openCard, answer: "no_person" },
+        modelNote: "this step needs a person and nobody is here; the session ended",
+      });
+    }
     return {
-      state: { kind: "handed_over", epoch: state.epoch, reason: event.reason, since: event.at },
+      state: { kind: "handed_over", epoch: state.epoch, reason: event.reason, since: event.at, cardsOpened: state.cardsOpened },
       releaseHeldInput: true,
       trace: {
         kind: "hand_over",
         t: event.at,
         reason: event.reason,
-        ...(state.kind === "asking" ? { stepDigest: state.card.step.digest, answer: "handed_over" as const } : {}),
+        ...(state.kind === "asking" ? { ...openCard, answer: "handed_over" as const } : {}),
       },
       modelNote: "the person has the screen",
     };
@@ -453,13 +472,19 @@ export function advanceSession(
           : { state, ignored: "that look is from before the hand-over" };
       }
       if (event.type !== "ask") return { state, ignored: `${event.type} is not expected while running` };
+      if (state.mustLookFirst) {
+        // The step was chosen from a view that may be stale: no card opens until a fresh look.
+        return { state, lookFirst: true, ignored: "look first: no card opens until the screen has been looked at again" };
+      }
       if (!options.attended) {
         return ended("needs_person", {
           trace: cardLine(event.card, event.at, "no_person"),
           modelNote: "this step needs a person and nobody is here; the session ended",
         });
       }
-      return { state: { kind: "asking", epoch: state.epoch, card: event.card, openedAt: event.at } };
+      return {
+        state: { kind: "asking", epoch: state.epoch, card: event.card, openedAt: event.at, cardsOpened: state.cardsOpened + 1 },
+      };
     }
     case "asking": {
       if (event.type === "prompt_closed") {
@@ -470,6 +495,7 @@ export function advanceSession(
       }
       if (event.type !== "answer") return { state, ignored: `${event.type} is not expected while a card is open` };
       if (event.by !== "person") return { state, ignored: "only a person can answer the card" };
+      if (event.cardNumber !== state.cardsOpened) return { state, ignored: "that answer is for another card" };
       if (event.answer === "no") {
         return ended("said_no", {
           trace: cardLine(state.card, event.at, "no", event.reason?.slice(0, MAX_NO_REASON_LENGTH)),
@@ -478,14 +504,14 @@ export function advanceSession(
       }
       if (!event.viewCurrent || !frozenStepIntact(state.card.step)) {
         return {
-          state: { kind: "running", epoch: state.epoch, mustLookFirst: true },
+          state: { kind: "running", epoch: state.epoch, mustLookFirst: true, cardsOpened: state.cardsOpened },
           lookFirst: true,
           trace: cardLine(state.card, event.at, "stale"),
           modelNote: "the view changed while the card was open; look again",
         };
       }
       return {
-        state: { kind: "running", epoch: state.epoch, mustLookFirst: false },
+        state: { kind: "running", epoch: state.epoch, mustLookFirst: false, cardsOpened: state.cardsOpened },
         run: state.card.step,
         acknowledgeProvider: state.card.step.providerFlag !== null,
         trace: cardLine(state.card, event.at, "yes"),
@@ -495,7 +521,7 @@ export function advanceSession(
       if (event.type !== "resume") return { state, ignored: "nothing is read or sent while the person has the screen" };
       if (event.by !== "person") return { state, ignored: "only the person can resume" };
       return {
-        state: { kind: "running", epoch: state.epoch + 1, mustLookFirst: true },
+        state: { kind: "running", epoch: state.epoch + 1, mustLookFirst: true, cardsOpened: state.cardsOpened },
         trace: { kind: "resume", t: event.at, reason: state.reason, handedOverMs: event.at - state.since },
         modelNote: "the person gave the screen back; every earlier view is stale, so look first",
       };
