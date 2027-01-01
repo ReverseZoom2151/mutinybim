@@ -139,6 +139,31 @@ describe("PersonSession (#3530)", () => {
     expect(await expired.step("look")).toMatchObject({ ok: false, reason: "manifest_expired" });
   });
 
+  it("reads the clock after the host check, so a session that expires or goes idle during it is refused", async () => {
+    // A host check that takes `delay` ms on the session's clock.
+    const slowScreen = (clock: { now: number; delay: number }, looks: { count: number }): PersonScreen => ({
+      ...fakeScreen({ looks }),
+      pageHost: () => {
+        clock.now += clock.delay;
+        return Promise.resolve(knownEvidence(HOST));
+      },
+    });
+
+    const expiring = { now: NOW, delay: 120_000 };
+    const expiringLooks = { count: 0 };
+    const expired = new PersonSession(manifest(), personTrace(), slowScreen(expiring, expiringLooks), () => expiring.now);
+    expect(await expired.step("look")).toMatchObject({ ok: false, reason: "manifest_expired" });
+    expect(expiringLooks.count).toBe(0);
+
+    const idling = { now: NOW, delay: 0 };
+    const idleLooks = { count: 0 };
+    const idle = new PersonSession(manifest({ idleTimeoutMs: 1_000 }), personTrace(), slowScreen(idling, idleLooks), () => idling.now);
+    expect((await idle.step("wait")).ok).toBe(true);
+    idling.delay = 5_000;
+    expect(await idle.step("look")).toMatchObject({ ok: false, reason: "idle_timeout" });
+    expect(idleLooks.count).toBe(0);
+  });
+
   it("refuses a look whose tree or token is not what a driver returns", async () => {
     const session = new PersonSession(manifest(), personTrace(), fakeScreen({ tree: { nodes: "not a list" } }), () => NOW);
     expect(await session.step("look")).toMatchObject({ ok: false, reason: "evidence_unknown", ruleId: "person.look_invalid" });
@@ -232,6 +257,27 @@ describe("runPersonPrompt (#3530)", () => {
     expect(shown).toContain("refused: evidence_unknown");
     expect(shown).toContain("actions take no arguments");
     expect(readTraceSession(trace.traceDir).steps).toHaveLength(3);
+  });
+
+  it("runs none of the lines typed ahead once the prompt is aborted", async () => {
+    const looks = { count: 0 };
+    const controller = new AbortController();
+    const screen = fakeScreen({ looks });
+    const trace = personTrace();
+    // The first look aborts the prompt while it is still running, with more lines already buffered.
+    const aborting: PersonScreen = {
+      ...screen,
+      look: () => {
+        controller.abort();
+        return screen.look();
+      },
+    };
+    const session = new PersonSession(manifest(), trace, aborting, () => NOW);
+    const input = new PassThrough();
+    input.end("look\nread\nlook\n");
+    await expect(runPersonPrompt(session, { input, output: new PassThrough(), signal: controller.signal })).resolves.toBe("ended");
+    expect(looks.count).toBe(1);
+    expect(readTraceSession(trace.traceDir).steps).toHaveLength(1);
   });
 
   it("ends the session when the trace stops recording", async () => {

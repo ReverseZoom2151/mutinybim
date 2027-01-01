@@ -222,8 +222,9 @@ export class PersonSession {
     const kind = isActionKind(word) ? word : null;
     if (this.stopped) return this.refusedUntraced(step, kind, "trace_stopped", "trace.stopped");
 
-    const nowMs = this.now();
     const host = await this.screen.pageHost();
+    // Read the clock after the host check, so a session that expires or goes idle while it runs is refused.
+    const nowMs = this.now();
     const input = kind !== null && INPUT_ACTIONS.has(kind);
     const facts: TargetFacts = {
       approvalMarker: input ? "unknown" : "known_outside",
@@ -381,6 +382,8 @@ export async function runPersonPrompt(
   io.output.write("person> ");
   try {
     for await (const line of lines) {
+      // Lines typed ahead stay buffered after an abort; none of them may run.
+      if (io.signal?.aborted) break;
       const command = parsePersonLine(line);
       if (command.kind === "quit") return "quit";
       if (command.kind === "help") write(personHelpText());
