@@ -26,6 +26,20 @@ function holding(session: string, ...inputs: HeldInput[]): HeldInputLedger {
 }
 
 describe("held-input ledger (#3506)", () => {
+  it("retains every held input if a stop probe fails partway through cleanup", () => {
+    const ledger = holding("a", shift, left);
+    expect(() => ledger.stopKey((input) => {
+      if (input.kind === "key") throw new Error("probe failed");
+      return false;
+    })).toThrow("probe failed");
+    expect(ledger.isPersonInControl()).toBe(true);
+    expect(ledger.heldBy("a")).toEqual([shift, left]);
+    expect(ledger.stopKey((input) => input.kind === "key")).toEqual([
+      { session: "a", reason: "stop", release: [left], skipped: [shift] },
+    ]);
+    expect(ledger.stopKey()).toEqual([]);
+  });
+
   it("releases exactly what the session holds, last pressed first, for every way a session ends", () => {
     for (const reason of RELEASE_REASONS) {
       const ledger = holding("a", shift, left);

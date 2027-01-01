@@ -191,10 +191,12 @@ export function createHeldInputLedger(): HeldInputLedger {
 
   const releaseAll = (session: string, reason: ReleaseReason, personHolds: PersonHolds = () => false): ReleasePlan => {
     const inputs = [...(held.get(session)?.values() ?? [])].reverse();
-    held.delete(session);
     const release: HeldInput[] = [];
     const skipped: HeldInput[] = [];
     for (const input of inputs) (personHolds(input) ? skipped : release).push(input);
+    // A physical-state probe may throw. Keep every input available for retry
+    // until a complete plan can be handed to the caller.
+    held.delete(session);
     return Object.freeze({ session, reason, release: Object.freeze(release), skipped: Object.freeze(skipped) });
   };
 
