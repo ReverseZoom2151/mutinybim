@@ -6376,6 +6376,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       overlayHost={sheetDiffHost}
                       rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
                       queue={proposalQueue}
+                      readOnly={canEdit ? false : 'viewer'}
                       model={shown}
                       viewer={viewer}
                       selectedIds={selectedIds}

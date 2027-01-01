@@ -99,7 +99,7 @@ function render(config: Exclude<DemoConfig, { authority: 'native' }>, nativeMemb
       ? { ...createDemoLinkedModels(displayName), ifcImport: createDemoProposals({ userId, displayName }) } : undefined,
     // One named person per browser here, so their private "reviewed up to here" marker can stay in it.
     ...(external ? {} : { browserReviewProgress: () => window.localStorage }),
-    ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : {}),
+    ...(external ? { token: external.token, requireWriteGrant: external.requireWriteGrant } : { requireWriteGrant: viewOnly }),
   })
   const host = config.authority === 'in-process' && projectId === 'showcase-demo'
     ? { ...local, data: { ...local.data, drawingFiles: createDemoReferenceFiles() } } : local
