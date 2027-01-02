@@ -464,6 +464,54 @@ describe("an input step that carries its expected change", () => {
     expect(step.result.detail).toBe("The step was sent, but its expected change could not be read after it (terminal).");
   });
 
+  it("never sends on an expired session or a baseline that consumed the entire session", async () => {
+    const clock = fakeClock();
+    const send = jest.fn(async () => delivered(click));
+    const takeLook = jest.fn(async () => { clock.advance(100); return editing; });
+    for (const remainingMs of [0, 100]) {
+      const step = await sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock, remainingMs });
+      expect(step).toMatchObject({ ok: true, wait: null, result: { disposition: makeDisposition("not_delivered"), outcome: "timeout" } });
+    }
+    expect(takeLook).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("bounds a stalled baseline and never sends when that look eventually resolves", async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (look: ScreenLook) => void;
+      const takeLook = () => new Promise<ScreenLook>((resolve) => { finish = resolve; });
+      const send = jest.fn(async () => delivered(click));
+      const step = sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock: fakeClock(), remainingMs: 50 });
+      await jest.advanceTimersByTimeAsync(50);
+      await expect(step).resolves.toMatchObject({ ok: true, result: { outcome: "timeout" } });
+      finish(editing);
+      await Promise.resolve();
+      expect(send).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("keeps evidence of the send when the clock breaks afterwards", async () => {
+    const clock = fakeClock();
+    const send = jest.fn(async () => { clock.now = () => { throw new Error("lost clock"); }; return delivered(click); });
+    const step = await sendWithExpectedChange({ action: click, expect: saveExpected, takeLook: looks(editing, saved), send, clock });
+    expect(step).toMatchObject({ ok: true, wait: null, result: { disposition: makeDisposition("delivered_unverified"), outcome: "unverifiable" } });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("cannot turn an invalid disposition into permission to trust the result", async () => {
+    const { send, takeLook } = stepper([editing, saved], (action) => ({
+      ...delivered(action), disposition: { delivery: "delivered_verified", retry: "safe" },
+    }));
+    const step = await sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock: fakeClock() });
+    if (!step.ok) throw new Error("expected a driver response");
+    expect(verdictFor(step.result).verdict).toBe("stop");
+    expect(takeLook).toHaveBeenCalledTimes(1);
+  });
+
   it("counts the baseline read and the send against the session's time left", async () => {
     const clock = fakeClock();
     const read = jest.fn(async () => saved);

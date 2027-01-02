@@ -35,6 +35,7 @@
 
 import { z } from "zod";
 import {
+  actionDispositionSchema,
   isInputVerb,
   makeDisposition,
   type ActionOutcome,
@@ -475,17 +476,23 @@ export async function sendWithExpectedChange(options: SendWithExpectedChangeOpti
 
   const startedAt = clock.now();
   if (!Number.isFinite(startedAt)) throw new RangeError("LoopGuardClock.now() must return a finite millisecond timestamp.");
-  const baseline = evaluateExpectedCondition(condition, await takeLook());
+  const missedBaseline = (): SendWithExpectedChangeResult => ({
+    ok: true, expectation: parsed.expectation, wait: null,
+    result: { action, disposition: makeDisposition("not_delivered"), outcome: "timeout", detail: "No time left to read the baseline. No input was sent." },
+  });
+  // The baseline is also a read. Bound a stalled capture even when there is no session deadline.
+  const limit = Math.min(options.remainingMs ?? EXPECTED_CHANGE_MAX_TIMEOUT_MS, EXPECTED_CHANGE_MAX_TIMEOUT_MS);
+  if (limit === 0) return missedBaseline();
+  const baseline = await readBefore(expectedConditionReader(condition, takeLook), limit);
+  const beforeSend = clock.now();
+  if (!Number.isFinite(beforeSend) || beforeSend < startedAt) throw new RangeError("LoopGuardClock must be finite and monotonic.");
+  if (!baseline || beforeSend - startedAt >= limit) return missedBaseline();
   const sent = await send(action);
-  const wentOut = SENT_DELIVERIES.has(sent.disposition.delivery) && SENT_OUTCOMES.has(sent.outcome);
+  // Preserve invalid dispositions so verdictFor still stops on them. Never silently replace a bad retry policy.
+  const wentOut = actionDispositionSchema.safeParse(sent.disposition).success &&
+    SENT_DELIVERIES.has(sent.disposition.delivery) && SENT_OUTCOMES.has(sent.outcome);
   if (!wentOut) return { ok: true, result: sent, expectation: parsed.expectation, wait: null };
 
-  // The baseline read and the send came out of the session's time. A clock that cannot say how much leaves none.
-  const spent = clock.now() - startedAt;
-  const remainingMs =
-    options.remainingMs === undefined ? undefined
-    : Number.isFinite(spent) ? Math.max(0, Math.floor(options.remainingMs - spent))
-    : 0;
   // A step that went out is never safe to retry, so the driver's recovery hint is dropped.
   const fold = (
     delivery: "delivered_verified" | "delivered_unverified",
@@ -501,6 +508,10 @@ export async function sendWithExpectedChange(options: SendWithExpectedChangeOpti
 
   let wait: ExpectedChangeWaitResult;
   try {
+    // Once input went out, a broken clock is no more reason to retry it than a broken capture.
+    const afterSend = clock.now();
+    if (!Number.isFinite(afterSend) || afterSend < beforeSend) throw new RangeError("LoopGuardClock must be finite and monotonic.");
+    const remainingMs = options.remainingMs === undefined ? undefined : Math.max(0, Math.floor(options.remainingMs - (afterSend - startedAt)));
     wait = await waitForExpectedChange({
       baseline,
       read: expectedConditionReader(condition, takeLook),
