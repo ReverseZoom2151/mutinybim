@@ -30,9 +30,14 @@ export function pipeTypeOf(model: Pick<ModelState, "elements">, name: string): P
   return projectPipeTypes(model).find((r) => catalogKey(r.entry.name) === key)?.entry ?? null;
 }
 
+/** Resolve the id against the active pack set, after the catalog row is registered. */
+export function plumbingSettingsId() {
+  return catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME);
+}
+
 /** A partial read may include this specific record without the rest of the catalog. */
 export function savedPlumbingSettings(elements: Readonly<Record<string, BimElement>> | PipeSlopeRead): PlumbingSettingsEntry | undefined {
-  const id = catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME);
+  const id = plumbingSettingsId();
   const el = typeof elements === "function" ? elements(id) : elements[id];
   return el?.kind === "service_catalog" && el.entry.type === "plumbing_settings" ? el.entry : undefined;
 }

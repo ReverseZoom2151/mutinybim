@@ -29,6 +29,7 @@ import {
 } from "../../routing/pipe/hydraulics";
 import { buildDhwrPumpMetadata, dhwrPumpIssue, resolveDevicePressureDrop } from "../../routing/pipe/hydraulics-extras";
 import { PLUMBING_STARTER_CONNECTION_TYPES } from "../../library/plumbing";
+import { hydronicPipeDesign, hydronicReads, SIZED_HYDRONIC } from "../../routing/pipe/hydronic-design";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
 import { z } from "zod";
 import { DEFAULT_MAX_FRICTION_FT_PER_100FT, defaultMaxVelocityFps } from "@permitzip/bim-pack-mechanical";
@@ -207,9 +208,6 @@ const SIZED_WATER: ReadonlySet<SystemKind> = new Set(["domestic_cold_water", "do
 const SIZED_DRAIN: ReadonlySet<SystemKind> = new Set(["sanitary"]);
 
 export type PipeSizingServiceKind = "water" | "dhwr" | "hydronic" | "drainage" | "vent" | "storm";
-
-/** Heating and chilled water supply and return: sized from each pipe's flow. */
-const SIZED_HYDRONIC: ReadonlySet<string> = new Set(["hydronic_supply", "hydronic_return", "heating_water_supply", "heating_water_return", "chilled_water_supply", "chilled_water_return"]);
 
 export interface HydronicSizingBasis {
   readonly frictionMethod: "darcy" | "hazen_williams";
@@ -773,16 +771,17 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
 
 // ------------------------------------------------------------------ heating and chilled water
 
-/** Water at this temperature unless the system says: a heating loop hot, a chilled water loop cold. PermitZIP design defaults, verify. */
-const HYDRONIC_WATER_TEMP_F: Readonly<Record<string, number>> = { heating_water_supply: 180, heating_water_return: 180, chilled_water_supply: 44, chilled_water_return: 44 };
 /** Pounds per cubic foot in a kilogram per cubic metre. */
 const LB_FT3_PER_KG_M3 = 0.062428;
 
+function hydronicPsiPerFt(method: "darcy" | "hazen_williams", tempF: number): number {
+  return method === "hazen_williams" ? WATER_STATIC_PSI_PER_FT : (waterDensity(tempF) * LB_FT3_PER_KG_M3) / 144;
+}
+
 /** Friction in ft of head per 100 ft: Darcy-Weisbach for water at `tempF`, or Hazen-Williams, whose psi are cold water's. */
 export function hydronicFrictionFtPer100Ft(method: "darcy" | "hazen_williams", gpm: number, idMm: number, roughnessMm: number, c: number, tempF: number): number {
-  if (method === "hazen_williams") return hazenWilliamsPsiPer100Ft(gpm, c, idMm / MM_PER_IN) / WATER_STATIC_PSI_PER_FT;
-  const psiPerFtHead = (waterDensity(tempF) * LB_FT3_PER_KG_M3) / 144;
-  return darcyWaterPsiPer100Ft(gpm, idMm, roughnessMm, tempF) / psiPerFtHead;
+  const psi = method === "hazen_williams" ? hazenWilliamsPsiPer100Ft(gpm, c, idMm / MM_PER_IN) : darcyWaterPsiPer100Ft(gpm, idMm, roughnessMm, tempF);
+  return psi / hydronicPsiPerFt(method, tempF);
 }
 
 /** The velocity limit for a nominal size: the project's bands when it has them (the largest band beyond them), else the Mechanical add-on's. */
@@ -792,14 +791,12 @@ function velocityLimitFor(nominalIn: number, bands: readonly { readonly maxNomin
   return (sorted.find((b) => nominalIn <= b.maxNominalIn + 1e-9) ?? sorted[sorted.length - 1])?.maxFps ?? defaultMaxVelocityFps(nominalIn);
 }
 
-function sizeHydronic(model: ModelState, system: MepSystem, mode: ReturnType<typeof systemSizingMode>): SizingOutcome {
+function sizeHydronic(model: ModelState, system: MepSystem, mode: ReturnType<typeof systemSizingMode>, reads?: Set<ElementId>): SizingOutcome {
   const findings: PipeSizingFinding[] = [];
   const steps: CalcStep[] = [];
-  const own = system.design?.pipe;
-  const project = projectPlumbingSettings(model.elements).hydronicSizing;
-  const method = own?.frictionMethod ?? project?.frictionMethod ?? "darcy";
+  const { own, project, design } = hydronicPipeDesign(model.elements, system);
+  const { frictionMethod: method, waterTempF: tempF } = design;
   const methodFrom = own?.frictionMethod ? "system" : project?.frictionMethod ? "project" : "default";
-  const tempF = own?.waterTempF ?? HYDRONIC_WATER_TEMP_F[system.systemKind] ?? PIPE_DESIGN_DEFAULTS.waterTempF;
   const maxFt = project?.maxFrictionFtPer100Ft ?? DEFAULT_MAX_FRICTION_FT_PER_100FT;
   const vFrom = own?.maxVelocityFps ? "system" : project?.velocityLimits ? "project" : "default";
   const vmaxOf = (nominalIn: number) => own?.maxVelocityFps ?? velocityLimitFor(nominalIn, project?.velocityLimits);
@@ -820,7 +817,9 @@ function sizeHydronic(model: ModelState, system: MepSystem, mode: ReturnType<typ
 
   const proposals: PipeSizeProposal[] = [];
   let peak = 0;
+  reads?.add(system.id);
   for (const lw of walks(model, system, findings)) {
+    if (reads) hydronicReads(model.elements, [...lw.memberIds, ...lw.points.alsoRead], reads);
     // What flows through a pipe is unknown when anything it serves couldn't be read: never size it on the flows that could.
     const warned = new Set(findings.filter((f) => f.code === "walk" && f.elementId !== null).map((f) => f.elementId as string));
     const unknownBelow = new Set<string>();
@@ -863,7 +862,7 @@ function sizeHydronic(model: ModelState, system: MepSystem, mode: ReturnType<typ
       const r = at(chosen);
       const byFriction = sizes.find((s) => at(s).byFriction);
       const governs = byFriction && byFriction.nominalIn < chosen.nominalIn - 1e-9 ? `velocity ${r.vmax} ft/s` : `friction ${round(maxFt, 2)} ft/100 ft`;
-      proposals.push(proposalOf(seg, label, "hydronic", chosen.nominalIn, carries, governs, { frictionFtPer100Ft: round(r.ft, 2), frictionPsiPer100Ft: round(r.ft * (waterDensity(tempF) * LB_FT3_PER_KG_M3) / 144, 3), velocityFps: round(r.fps, 2), velocityLimitFps: r.vmax }));
+      proposals.push(proposalOf(seg, label, "hydronic", chosen.nominalIn, carries, governs, { frictionFtPer100Ft: round(r.ft, 2), frictionPsiPer100Ft: round(r.ft * hydronicPsiPerFt(method, tempF), 3), velocityFps: round(r.fps, 2), velocityLimitFps: r.vmax }));
     }
   }
   if (peak <= 0) findings.push({ code: "not_sized_here", severity: "warning", elementId: system.id, message: `Nothing on ${system.name} has a flow, so no pipe is sized. Give each coil its flow in gpm.` });
@@ -896,12 +895,12 @@ function sizeHydronic(model: ModelState, system: MepSystem, mode: ReturnType<typ
 }
 
 /** Size one heating or chilled water system from its flow. Needs no plumbing code: nothing here reads one. */
-export function sizeHydronicSystem(model: ModelState, systemId: string): SizingOutcome {
+export function sizeHydronicSystem(model: ModelState, systemId: string, reads?: Set<ElementId>): SizingOutcome {
   const system = model.elements[systemId];
   if (system?.kind !== "mep_system" || system.domain !== "pipe") return { ok: false, reason: `${systemId} isn't a pipe system in this model.` };
   if (!SIZED_HYDRONIC.has(system.systemKind)) return { ok: false, reason: `${system.name} isn't a heating or chilled water system.` };
   if (segmentsOf(model, system).length === 0) return { ok: false, reason: `${system.name} has no pipe yet; route it first.` };
-  return sizeHydronic(model, system, systemSizingMode(model, system));
+  return sizeHydronic(model, system, systemSizingMode(model, system), reads);
 }
 
 // ------------------------------------------------------------------ sanitary

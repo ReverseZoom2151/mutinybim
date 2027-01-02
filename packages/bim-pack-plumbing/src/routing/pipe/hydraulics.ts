@@ -4,6 +4,7 @@ import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFit
 import { ipcTables } from "@permitzip/bim-calc";
 import { fixtureLoad } from "../../load-points/fixture-load";
 import { isHeaterInlet } from "../../load-points/water-heater";
+import { hydronicPipeDesign, hydronicReads, SIZED_HYDRONIC } from "./hydronic-design";
 import { projectPlumbingSettings } from "./plumbing-catalog";
 import { DEFAULT_PLUMBING_CODE_RULES, resolvePlumbingCodeRulesFromEntry } from "./plumbing-settings";
 import { demandCurveLabelOf, demandCurvePointsOf, OWN_DEMAND_TABLE_LABEL } from "./demand-curves";
@@ -450,7 +451,10 @@ export class PipeHydraulicsEngine {
     // (kept even while a built-in group has no record yet, so making it a typical is seen).
     const memberIds = [...report.memberIds, ...(alsoRead ?? [])];
     const groupReads = new Set<string>(groupIds ?? []);
-    this.cache.set(systemId, { system, members: memberIds.map((id) => [id, elements[id]] as const).filter(([id, el]) => el !== undefined || groupReads.has(id)), report });
+    const monitored = SIZED_HYDRONIC.has(system.systemKind)
+      ? [...hydronicReads(elements, memberIds)]
+      : memberIds.filter((id) => elements[id] !== undefined || groupReads.has(id));
+    this.cache.set(systemId, { system, members: monitored.map((id) => [id, elements[id]] as const), report });
     if (report.memberIds[0]) this.anchors.set(systemId, report.memberIds[0]);
     return report;
   }
@@ -577,7 +581,7 @@ function labelOf(elements: Elements, n: RunGraphNode): string {
 function computePipeReport(elements: Elements, system: MepSystem, anchor: ElementId | null, options: PipeHydraulicsOptions): PipeAnalysis {
   const service = serviceOf(system.systemKind);
   const warnings: PipeWarning[] = [];
-  const design = mergePipeDesign(options.firm, system.design?.pipe);
+  const design = SIZED_HYDRONIC.has(system.systemKind) ? hydronicPipeDesign(elements, system, options.firm).design : mergePipeDesign(options.firm, system.design?.pipe);
   if (system.domain !== "pipe") return { report: { kind: "not_calculated", reason: `${system.name} is ${system.domain}; this report covers pipe systems`, ...base(system, null, "", [], warnings, []) } };
   if (service === null || service === "vent") {
     return { report: { kind: "not_calculated", reason: service === "vent" ? `${system.name} is vent piping; it carries no flow; Pipe sizing below sizes it on the fixture units it vents and its developed length` : `${system.name} isn't a water, drainage or gas system`, ...base(system, null, "", [], warnings, []) } };

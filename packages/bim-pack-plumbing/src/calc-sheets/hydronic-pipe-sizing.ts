@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { pipeSegmentOf, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
+import { pipeSegmentOf, type ElementId, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { DEFAULT_MAX_FRICTION_FT_PER_100FT, defaultMaxVelocityFps } from "@permitzip/bim-pack-mechanical";
 import { sizeHydronicSystem } from "../calc/plumbing/system-sizing";
@@ -27,7 +27,8 @@ export function hydronicPipeSizingSpec(model: Pick<ModelState, "elements">, requ
   if (!request.subjectId) return { refused: "Pick the heating or chilled water system this sheet sizes" };
   const system = systemOf(model, request.subjectId);
   if (!system) return { refused: "Heating and chilled water pipe sizing needs a pipe system" };
-  const outcome = sizeHydronicSystem(model as ModelState, system.id);
+  const reads = new Set<ElementId>();
+  const outcome = sizeHydronicSystem(model as ModelState, system.id, reads);
   if (!outcome.ok) return { refused: outcome.reason };
   const sizing = outcome.sizing;
   const basis = sizing.hydronic;
@@ -52,6 +53,7 @@ export function hydronicPipeSizingSpec(model: Pick<ModelState, "elements">, requ
     template: HYDRONIC_PIPE_SIZING_TEMPLATE_ID,
     title: `Heating and chilled water pipe sizing: ${system.name}`,
     inputs,
+    reads: [...reads],
     lookups: [],
     steps: [{ key: "passes", label: "Pipe sizing passes (1=yes, 0=no)", formula: "{undersized} + {not_checked} <= 0", unit: "1" }],
     checks: [],
@@ -71,4 +73,9 @@ export const HYDRONIC_PIPE_SIZING_TEMPLATE: CalcSheetTemplateRow = {
   discipline: "mechanical",
   subjectKinds: ["mep_system"],
   build: (model, request) => hydronicPipeSizingSpec(model, request),
+  // A new branch or the first run of a previously empty system isn't in the prior walk.
+  additionalReads: (model, request) => {
+    const systemId = request.subjectId && systemOf(model, request.subjectId)?.id;
+    return (el) => !!systemId && (el.kind === "run_segment" || el.kind === "run_fitting") && el.systemId === systemId;
+  },
 };

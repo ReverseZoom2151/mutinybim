@@ -85,4 +85,3 @@ export function loop(first: Unit | null, others: readonly Unit[], { service = "h
 export const PLANT: Unit = { id: "P-1", x: 0, y: 0, plant: true };
 // "C-" sorts before "P-", so an id can't put the plant first by luck.
 export const COILS: readonly Unit[] = [{ id: "C-1", x: 4000, y: 3000, gpm: 5 }, { id: "C-2", x: 8000, y: 3000, gpm: 15 }, { id: "C-3", x: 12000, y: 0, gpm: 30 }];
-

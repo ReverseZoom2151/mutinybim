@@ -16,9 +16,10 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, executeCommand, sheetDependsOn, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { hydronicPumpHeadInput, runHydronicPumpHead } from "@permitzip/bim-pack-mechanical";
-import { hydronicFrictionFtPer100Ft, pipeSizeCommandFrom, pipeSizingService, plumbingSettingsEntrySchema, sizeHydronicSystem, type PipeSystemSizing } from "../src";
+import { evaluateCalcSheet } from "@permitzip/bim-kernel/calc-sheets";
+import { HYDRONIC_PIPE_SIZING_TEMPLATE_ID, hydronicPipeSizingSpec, hydronicFrictionFtPer100Ft, PipeHydraulicsEngine, pipeSizeCommandFrom, pipeSizingService, plumbingSettingsEntrySchema, sizeHydronicSystem, type PipeSystemSizing } from "../src";
 import { COILS, loop, PLANT } from "./fixtures/hydronic-loop";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -127,6 +128,72 @@ describe("hydronic pipe sized from its flow (plumbing.size_system)", () => {
     const own = size(model, "supply");
     expect(own.hydronic).toMatchObject({ frictionMethod: "darcy", frictionMethodFrom: "system", velocityLimitFrom: "system" });
     expect(own.proposals.every((p) => p.velocityLimitFps === 3 && (p.velocityFps ?? 99) <= 3)).toBe(true);
+  });
+
+  it.each(["supply", "return"])("checks the resized %s with the same friction and temperature as sizing, even when the first project setting is saved", (systemId) => {
+    const engine = new PipeHydraulicsEngine();
+    const model = loop(PLANT, COILS);
+    const edit = pipeSizeCommandFrom(size(model, systemId), true, "apply-darcy");
+    if (!edit.ok) throw new Error(edit.message);
+    const installed = run(model, edit.command);
+    const first = engine.report(installed, systemId);
+    expect(first).toMatchObject({ kind: "water", method: { friction: "darcy", waterTempF: 180 } });
+    expect(engine.report(installed, systemId)).toBe(first);
+    const branch = systemId + "-C-2-s1";
+    if (first?.kind !== "water") throw new Error("Missing water report");
+    expect(first.segments.find((seg) => seg.elementId === branch)?.frictionPsiPer100Ft).toBeCloseTo(size(installed, systemId).proposals.find((seg) => seg.segmentId === branch)?.frictionPsiPer100Ft ?? NaN, 2);
+    const entry = plumbingSettingsEntrySchema.parse({ type: "plumbing_settings", name: "Project", sizingMode: "check", hydronicSizing: { frictionMethod: "hazen_williams" } });
+    const changed = run(installed, { type: "save_catalog_entry", entry });
+    const second = engine.report(changed, systemId);
+    expect(second).toMatchObject({ kind: "water", method: { friction: "hazen_williams", waterTempF: 180 } });
+    if (second?.kind !== "water") throw new Error("Missing water report");
+    expect(second.segments.find((seg) => seg.elementId === branch)?.frictionPsiPer100Ft).toBeCloseTo(4.62 * 0.433, 2);
+    expect(engine.report(method(changed, "darcy", 150), systemId)).toMatchObject({ method: { friction: "darcy", waterTempF: 150 } });
+    const firm = new PipeHydraulicsEngine({ firm: { frictionMethod: "darcy", waterTempF: 110 } });
+    expect(firm.report(changed, systemId)).toMatchObject({ method: { friction: "hazen_williams", waterTempF: 110 } });
+    expect(engine.report(loop(PLANT, COILS, { service: "chilled_water" }), systemId)).toMatchObject({ method: { friction: "darcy", waterTempF: 44 } });
+  });
+
+  it("refreshes a sizing-only sheet on edits to its runs, coil types, settings and new branches", () => {
+    const sheet = run(loop(PLANT, COILS), { type: "create_sheet", sheetId: "sizes", number: "M-1", name: "Sizing", discipline: "mechanical" });
+    const before = run(sheet, { type: "add_field_block", itemId: "block", sheetId: "sizes", at: { x: 20, y: 20 }, block: { template: "Sizing", subjectId: "supply", calc: { template: HYDRONIC_PIPE_SIZING_TEMPLATE_ID } } });
+    const depends = sheetDependsOn(before, "sizes");
+    const values = (model: ModelState) => {
+      const spec = hydronicPipeSizingSpec(model, { subjectId: asElementId("supply") });
+      if ("refused" in spec) throw new Error(spec.refused);
+      const calc = evaluateCalcSheet(model, spec, { tables: { table: () => null }, limits: {} });
+      if ("refused" in calc) throw new Error(calc.refused);
+      return calc.values;
+    };
+    const edit = pipeSizeCommandFrom(size(before, "supply"), true, "apply");
+    if (!edit.ok) throw new Error(edit.message);
+    const resized = run(before, edit.command);
+    expect(depends("supply-main-s1", resized.elements["supply-main-s1"])).toBe(true);
+    expect(values(before)).toMatchObject({ flow: 50, passes: 0 });
+    expect(values(resized)).toMatchObject({ flow: 50, passes: 1 });
+    const other = loop(PLANT, COILS.map((coil) => coil.id === "C-2" ? { ...coil, gpm: 45 } : coil));
+    const type = other.elements["type-C-2"];
+    if (!type) throw new Error("Missing coil type");
+    const changed = { ...resized, elements: { ...resized.elements, [type.id]: type } };
+    expect(depends(type.id, type)).toBe(true);
+    expect(depends("C-2", changed.elements["C-2"])).toBe(true);
+    expect(values(changed)).toMatchObject({ flow: 80, passes: 0 });
+    const engine = new PipeHydraulicsEngine();
+    expect(engine.report(changed, "supply")).toMatchObject({ segments: expect.arrayContaining([expect.objectContaining({ elementId: "supply-C-2-s1", gpm: 45 })]) });
+    expect(engine.report(resized, "supply")).toMatchObject({ segments: expect.arrayContaining([expect.objectContaining({ elementId: "supply-C-2-s1", gpm: 15 })]) });
+    const entry = plumbingSettingsEntrySchema.parse({ type: "plumbing_settings", name: "Project", sizingMode: "check", hydronicSizing: { maxFrictionFtPer100Ft: 2 } });
+    const project = run(before, { type: "save_catalog_entry", entry });
+    const settings = Object.values(project.elements).find((el) => el.kind === "service_catalog" && el.entry.type === "plumbing_settings");
+    if (!settings) throw new Error("Missing settings");
+    expect(depends(settings.id, settings)).toBe(true);
+    const joined = (system: string) => {
+      const run = before.elements[system + "-main-s1"];
+      if (run?.kind !== "run_segment") throw new Error("Missing main");
+      const id = asElementId("new-branch");
+      return depends(id, { ...run, id });
+    };
+    expect(joined("supply")).toBe(true);
+    expect(joined("return")).toBe(false);
   });
 
   it("refuses a malformed project setting where it comes in", () => {
