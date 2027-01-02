@@ -56,6 +56,8 @@ export interface RuleContext {
   readonly changedKinds?: ReadonlySet<string>;
   /** When set, clash pairs are measured only from these elements (see LintScope.pairsFrom). */
   readonly pairsFrom: ReadonlySet<string> | null;
+  /** Either participant may be in changed, including one that never starts a pair itself. */
+  readonly pairsTouchingIdsOnly?: boolean;
   /** True when an agent made the edit being linted. */
   readonly editedByAgent: boolean;
   /** Project name the title block should print, when the caller knows it. */
