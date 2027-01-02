@@ -746,6 +746,8 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     if (checkDeck && !isLinkedDeck(other)) continue;
     if (isMember && other.linkedKind !== "mep") continue;
     if (other.key === body.key) continue;
+    // Keep both directions. An untouched part may be the only one that reports a touched wall.
+    if (ctx.pairsTouchingIdsOnly && other.elementId !== null && !ctx.changed.has(el.id) && !ctx.changed.has(other.elementId)) continue;
     // Two elements whose heights are both assumed from different level names can't be compared in height.
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId) {

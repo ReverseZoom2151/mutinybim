@@ -1051,6 +1051,15 @@ test("hosted upload folders filter reads and approve each shared Files change ag
     for (const search of ["file folders", "document folders", "list uploaded files", "move file to folder", "create a folder", "rename folder", "remove empty folder", "organize files"]) {
       expect(await call("bim_script_reference", { search })).toMatchObject({ script, preview: { tool: "bim_run_script" } });
     }
+    for (const search of ["shared files", "list project PDFs", "list shared files", "find uploaded PDFs", "list project files", "existing PDF files", "uploaded drawings", "PDF assetRef", "find file ID", "list PDFs"]) {
+      expect(await call("bim_script_reference", { search })).toMatchObject({
+        script, list: { tool: "bim_run_script", args: { branch: "main", script } },
+        instructions: expect.stringContaining("assetRef"),
+      });
+    }
+    for (const search of ["pdf-markup", "upload PDF", "assetRef", "PDF takeoff", "project files"]) {
+      expect((await call("bim_script_reference", { search })).script?.key).not.toBe(script.key);
+    }
     const target = { model_id: model, branch: "main", script };
     const run = (values: object, who = client) => call("bim_run_script", { ...target, values }, who);
     const apply = (args: Record<string, unknown>, who = client) => call("bim_apply_output", args, who);

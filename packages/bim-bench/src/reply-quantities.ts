@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { parseToSI } from "@permitzip/bim-units";
 
 // Extract a complete measurement from prose. All conversions, fractions and
@@ -6,24 +7,29 @@ const measurement = /(?<![\w.,+-])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s
 
 function inSI(text: string, kind: "length" | "area" | "volume"): number | undefined {
   const input = text.toLowerCase().replace(/(sq|cu)\./, "$1")
-    .replace(/(square|cubic)\s+(metres?|meters?|feet|foot)/, (_, power, unit) =>
+    .replace(/(square|cubic)\s+(metres?|meters?|feet|foot)/, (_: string, power: string, unit: string) =>
       (unit.startsWith("m") ? "m" : "ft") + (power === "square" ? "2" : "3"));
   try { return parseToSI(input, kind); } catch { return undefined; }
 }
+
+const requirements = z.array(z.strictObject({
+  kind: z.enum(["length", "area", "volume"]),
+  si: z.number().finite(),
+  tolerance: z.number().nonnegative().finite(),
+  after: z.array(z.string().trim().min(1)).nonempty().optional(),
+})).nonempty();
 
 /** Optional named subjects own the first measurement of the requested kind
  * following their name, up to the next subject. Unlabelled facts can occur
  * anywhere, e.g. a net area alongside its gross area and deductions. */
 export function missingQuantities(spec: unknown, reply: string): string[] | null {
-  if (!Array.isArray(spec) || !spec.length) return null;
+  const parsed = requirements.safeParse(spec);
+  if (!parsed.success) return null;
   const subjects = new Map<string, number>();
-  for (const [index, item] of spec.entries()) {
-    if (!item || !["length", "area", "volume"].includes(item.kind) || !Number.isFinite(item.si)
-      || !Number.isFinite(item.tolerance) || item.tolerance < 0) return null;
-    if (item.after === undefined) continue;
-    if (!Array.isArray(item.after) || !item.after.length) return null;
+  for (const [index, item] of parsed.data.entries()) {
+    if (!item.after) continue;
     for (const name of item.after) {
-      if (typeof name !== "string" || !name.trim() || subjects.has(name.toLowerCase())) return null;
+      if (subjects.has(name.toLowerCase())) return null;
       subjects.set(name.toLowerCase(), index);
     }
   }
@@ -31,7 +37,7 @@ export function missingQuantities(spec: unknown, reply: string): string[] | null
   const escaped = [...subjects.keys()].sort((a, b) => b.length - a.length).map(s => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&"));
   const markers = escaped.length ? [...text.matchAll(new RegExp("\\b(?:" + escaped.join("|") + ")\\b", "gi"))] : [];
   const missing: string[] = [];
-  for (const [index, item] of spec.entries()) {
+  for (const [index, item] of parsed.data.entries()) {
     const parts = item.after === undefined ? [text] : markers.flatMap((m, i) =>
       subjects.get(m[0].toLowerCase()) === index ? [text.slice(m.index + m[0].length, markers[i + 1]?.index)] : []);
     const found = parts.some(part => {

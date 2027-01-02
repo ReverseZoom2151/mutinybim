@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { withUpgradePolicy, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { IndexState } from "../src/index-state";
 import { config, engineFor, Model } from "./fixtures";
 
 const box = (familyName: string, category: PartTypeDefinition["category"], center: [number, number, number], size: [number, number, number]): PartTypeDefinition => ({
@@ -37,5 +38,28 @@ describe("a part mounted on another part", () => {
         expect(unseated.map((f) => f.elementIds)).toEqual([["bol-1", "cr-2"]]);
       },
     );
+  });
+});
+
+it("measures just the pairs touching the requested part when the caller will discard the others", () => {
+  withUpgradePolicy(() => true, () => {
+    const m = new Model();
+    m.ok({ type: "save_part_types", types: [{ typeId: "case", definition: box("Cabinet", "generic", [0, 0, 300], [600, 600, 600]) }] });
+    for (let i = 0; i < 8; i++) {
+      m.ok({ type: "place_part", partId: "p" + i, typeId: "case", levelId: "lvl-1", position: { x: 1000 + i, y: 1000 }, mark: "C-" + i });
+    }
+    const opts = { config: config(), onlyRules: ["clash-hard"], ids: ["p7"] };
+    const original = engineFor(m.head).check(opts);
+    expect(original).toHaveLength(28);
+    const index = engineFor(m.head);
+    const measured = jest.spyOn(IndexState.prototype, "setPair");
+    try {
+      const touched = index.check({ ...opts, pairsTouchingIdsOnly: true });
+      expect(measured).toHaveBeenCalledTimes(7);
+      expect(touched).toEqual(original.filter(f => f.elementIds.includes("p7")));
+      expect(index.check(opts)).toEqual(original);
+    } finally {
+      measured.mockRestore();
+    }
   });
 });

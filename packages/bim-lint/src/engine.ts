@@ -43,6 +43,8 @@ export class LintDeadline extends Error {
 }
 
 export interface LintRunOptions {
+  /** Only for reports that discard native solid pairs unless at least one end is in the requested IDs. */
+  readonly pairsTouchingIdsOnly?: boolean;
   /** The model itself is incomplete, independently of the requested check scope. */
   readonly partial?: boolean;
   /** A limited check can confirm deletion of a target it read or edited. */
@@ -1045,6 +1047,7 @@ export class LintEngine {
       changed,
       ...(changedKinds ? { changedKinds } : {}),
       pairsFrom,
+      ...(opts.pairsTouchingIdsOnly && changed.size > 0 ? { pairsTouchingIdsOnly: true } : {}),
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
       ...(resolvedPolicy !== undefined ? { policy: resolvedPolicy } : {}),
