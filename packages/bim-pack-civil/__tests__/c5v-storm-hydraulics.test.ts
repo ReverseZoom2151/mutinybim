@@ -51,9 +51,12 @@ import {
   tr55SheetFlowMin,
 } from "../src/hydrology";
 import { CIVIL_CLASS, CIVIL_PARAM } from "../src/ids";
+import { chartSource, evaluateChart, type ChartDefinition } from "@permitzip/bim-kernel";
 import {
   INLET_CAPACITY_CALC,
   INLET_CAPACITY_CHART_KIND,
+  INLET_CAPACITY_CHART_SOURCE,
+  INLET_CAPACITY_CHART_SOURCE_ID,
   INLET_CAPACITY_EXAMPLE,
   STANDARD_INLET_CURVES,
   evaluateGrateInletSag,
@@ -443,6 +446,54 @@ describe("inlets: HEC-22 gutter spread, sag/on-grade capacity, standard curves, 
       expect(m.at.y).toBeGreaterThan(0);
       expect(m.at.y).toBeLessThanOrEqual(chart.y.max);
     }
+
+    // Live ChartSource (kernel.chart_source, #2505 PR 6) curves, operating points & metric conversion.
+    expect(chartSource(INLET_CAPACITY_CHART_SOURCE_ID)?.label).toBe(INLET_CAPACITY_CHART_SOURCE.label);
+    const curvesDef: ChartDefinition = {
+      v: 1,
+      space: "xy",
+      sources: [{ id: "inlets", source: INLET_CAPACITY_CHART_SOURCE_ID, params: { mode: "curves" } }],
+      layers: [{ id: "l1", source: "inlets", mark: "line", fields: { x: "head", y: "flow", series: "curve" } }],
+    };
+    const usSourceEval = evaluateChart(model, curvesDef);
+    expect("refused" in usSourceEval).toBe(false);
+    if (!("refused" in usSourceEval)) {
+      expect(usSourceEval.drawing.series).toHaveLength(4);
+      expect(usSourceEval.drawing.x.unit).toBe("ft");
+      // Default imperial liquid flow uses gpm; explicit axis unit overrides to cfs.
+      expect(usSourceEval.drawing.y.unit).toBe("gpm");
+    }
+    const cfsSourceEval = evaluateChart(model, { ...curvesDef, axes: { y: { unit: "cfs" } } });
+    expect("refused" in cfsSourceEval).toBe(false);
+    if (!("refused" in cfsSourceEval)) {
+      expect(cfsSourceEval.drawing.y.unit).toBe("cfs");
+    }
+    const siSourceEval = evaluateChart({ ...model, settings: { ...model.settings, unitSystem: "metric" } }, curvesDef);
+    expect("refused" in siSourceEval).toBe(false);
+    if (!("refused" in siSourceEval)) {
+      expect(siSourceEval.drawing.x.unit).toBe("mm");
+      expect(siSourceEval.drawing.y.unit).toBe("L/s");
+    }
+    const ptsRead = INLET_CAPACITY_CHART_SOURCE.read(model, { mode: "points", curve: "grate_24x24" });
+    expect("refused" in ptsRead).toBe(false);
+    if (!("refused" in ptsRead)) {
+      expect(ptsRead.rowCount).toBe(2);
+      expect(ptsRead.reads.kinds).toEqual(expect.arrayContaining(["part", "zone", "mep_system"]));
+      expect(ptsRead.columns.find(c => c.id === "basis")?.values.values).toEqual(["Runoff", "Runoff"]);
+    }
+    const noZones = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, el]) => el.kind !== "zone")) };
+    const rated = INLET_CAPACITY_CHART_SOURCE.read(noZones, { mode: "points" });
+    expect("refused" in rated).toBe(false);
+    if (!("refused" in rated)) {
+      expect(rated.notes?.join(" ")).toContain("runoff is unknown");
+      expect(rated.columns.find(c => c.id === "basis")?.values.values).toEqual(["Rated capacity", "Rated capacity"]);
+      const sheet = INLET_CAPACITY_CHART_KIND.evaluate(noZones, { curve: "grate_24x24" });
+      if ("reason" in sheet) throw new Error(sheet.reason);
+      expect(sheet.markers).toHaveLength(2);
+      for (const marker of sheet.markers) expect(marker.label).toContain("rated capacity");
+    }
+    const emptyPts = INLET_CAPACITY_CHART_SOURCE.read({ ...model, elements: {} }, { mode: "points" });
+    expect("refused" in emptyPts).toBe(true);
   });
 });
 
