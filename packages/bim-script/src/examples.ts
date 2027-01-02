@@ -1584,6 +1584,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["busway", "cable tray", "data hall", "profile route", "route options", "compare routes", "detour", "wall", "clearance", "blocked", "too close", "refused", "routes.comparePreview", "M-155"],
   },
   {
+    name: "terminal-feeds",
+    title: "Which VAV box run each diffuser branches from, at least total distance",
+    builds: "Draws the supply runs leaving two VAV boxes and four supply diffusers (apart along the runs, one branch point each), then asks mechanical.proposeTerminalFeeds for the pairing of least total square-run distance with two diffusers per box. Reports each pair, the 43 ft total against nearest-first's 97 ft, and the summed cfm per box. Set apply to also connect the diffusers as proposed through mechanical.connectDiffusers.",
+    topics: ["terminal feeds", "diffuser", "air terminal", "vav box", "trunk", "optimal assignment", "hungarian", "nearest first", "capacity", "connect diffusers", "mechanical.proposeTerminalFeeds", "routes.proposeAssignment", "M-159"],
+  },
+  {
     name: "route-basis-and-compare",
     title: "Compare wrapped pipe and round duct routes, then review catalogue basis",
     builds: "Draws a wall across a straight line and compares routes for a wrapped 2 in. copper water pipe and a 12 in. round supply duct with routes.comparePreview (accounting for real pipe OD plus insulation wrap and 12-sided round clearance). Draws the winning runs alongside an open data tray and an enclosed busway, then runs routes.reviewBasis to report the resolved catalogue row (material, schedule, OD, ID, wall thickness, standard, end types) for the pipe and explicit no_stock_product statements for the duct, tray and busway.",

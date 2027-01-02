@@ -80,6 +80,7 @@ import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits, withWorkingPreview } from "./working";
+import { proposeTerminalFeeds } from "./kit-assignment";
 import { coolingTowerBlock, coolingTowerSizing, type CoolingTowerBlockOptions, type CoolingTowerBlockSpec, type CoolingTowerSizingResult, type CoolingTowerSizingSpec } from "./kit-cooling-tower";
 import { chillerPlantKit } from "./kit-chiller-plant";
 import {
@@ -2454,6 +2455,9 @@ export const mechanical = {
     };
     return planned.some(({ edit }) => edit) ? withWorkingEdits(ctx, helper, connect) : connect();
   },
+
+  /** Which duct segment each air terminal should branch from, at least total distance, each feed up to its capacity. Proposes only: pass each `apply` entry to `connectDiffusers`. */
+  proposeTerminalFeeds,
 
   /** One trial of a terminal batch. Keep the surrounding script's edits and undo state intact. */
   previewAirflowChange(ctx: ScriptContext, spec: AirflowChangeSpec): AirflowChangeImpact {

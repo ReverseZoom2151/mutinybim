@@ -16,6 +16,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), matched to the duct size and air service (see mixed-system-dampers) and tagged with `damper_kind` for rated-wall checks.
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects library air terminal parts (supply diffusers and return/exhaust grilles) into a duct trunk (`connect_into`), optionally setting design `cfm` only on new connections.
+- [`mechanical.proposeTerminalFeeds`](#mechanicalproposeterminalfeeds): Which duct segment each air terminal should branch from, at least total distance, each feed taking up to its `capacity` terminals (absent: no limit).
 - [`mechanical.previewAirflowChange`](#mechanicalpreviewairflowchange): Try new terminal flows on one routed system.
 - [`mechanical.setTerminalAirflow`](#mechanicalsetterminalairflow): Set or change design airflow on already connected air terminals without reconnecting.
 - [`mechanical.unitFlows`](#mechanicalunitflows): Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums design flows from terminals and load points (counting an attached point only once) and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value.
@@ -553,6 +554,82 @@ export default defineScript({
       notCovered: sized.notCovered,
     });
     ctx.label(`${grilles.length} bath exhaust grilles at ${BATH_CFM} CFM each on the ERV exhaust run`);
+  },
+});
+```
+
+</details>
+
+## mechanical.proposeTerminalFeeds
+
+Which duct segment each air terminal should branch from, at least total distance, each feed taking up to its `capacity` terminals (absent: no limit). Proposes only: nothing is staged. `terminals` are part ids or `{ id, cfm?, port? }`; `feeds` are duct `run_segment` ids (the run leaving each VAV box, or a trunk's end segment) or `{ segment, capacity? }`. The cost is the plan distance from the terminal's insertion point to the segment's nearest point, `"rectilinear"` (|dx| + |dy|, the default) or `"euclidean"`; a feed on another level is never proposed, nor one past `maxDistance`. Solved as in `routes.proposeAssignment`: as many terminals served as can be, then the least total. Returns `pairs` (terminal, feed, distance, and `connected` when the terminal's connector is joined already, which connectDiffusers skips), `feeds` (each with its terminals and summed cfm), `unassigned` with a reason (`other_level`, `over_max_distance`, `capacity`) and words, `total`, `nearestFirst` (pairs and total when each terminal in turn takes its nearest feed with room) and `apply`: one `mechanical.connectDiffusers` spec per feed. Pass each to connectDiffusers to apply, after a person agrees. Capacity is a count of terminals: airflow capacity needs a min-cost flow and isn't handled. It doesn't check duct sizes, pressure or clearances. Reads part and run_segment.
+
+```ts
+proposeTerminalFeeds(ctx: ScriptContext, spec: TerminalFeedsSpec): TerminalFeedsProposal
+```
+
+Topics: mechanical, hvac, proposeTerminalFeeds, mechanical.proposeTerminalFeeds, terminal feeds, diffuser, air terminal, vav box, trunk, which trunk, assign diffusers, optimal assignment, hungarian, nearest first, capacity, max distance, connect diffusers, M-159
+
+Search phrases: which VAV box should each diffuser connect to, assign diffusers to trunks at least total length, propose terminal feeds
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Which supply run should each diffuser branch from?
+ *
+ * Draws the runs leaving two VAV boxes and four supply diffusers, then asks
+ * mechanical.proposeTerminalFeeds for the pairing of least total distance
+ * with two diffusers per box. Nearest-first puts SD-1 and SD-2 on VAV-1,
+ * which then has no room for SD-3 and SD-4 and sends them the long way to
+ * VAV-2. The proposal sends SD-1 and SD-2 to VAV-2 instead. Both totals are
+ * reported. The runs and diffusers are staged in either mode. Set apply to
+ * also connect the diffusers as proposed, through mechanical.connectDiffusers.
+ */
+import { building, defineScript, equipment, mechanical, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Propose which VAV box run each of four diffusers branches from, at least total distance." },
+  reads: { all: true },
+  parameters: {
+    apply: { type: "boolean", label: "Connect the diffusers as proposed", default: false },
+  },
+  run(ctx, { apply }) {
+    if (ctx.model.find("example-feeds-vav-1-s1")) throw new Error("This model already has the example's runs. Use a fresh model.");
+    const at = (x: number, y: number) => ({ x: units.ft(-300 + x), y: units.ft(-300 + y) });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const run = (n: number, x: number) => routes.along(ctx, {
+      id: `example-feeds-vav-${n}`, level, domain: "duct", size: routes.rect(units.in(12), units.in(10)), height: units.ft(10.5),
+      system: { id: `example-feeds-sa-${n}`, kind: "supply_air", name: `VAV-${n} supply` },
+      points: [at(x, 0), at(x, 20)],
+    });
+    const feeds = [run(1, 0).segment(1), run(2, 30).segment(1)];
+    // Apart along the runs, so each diffuser has its own branch point.
+    const terminals = [14, 13, -4, -6].map((x, i) => equipment.place(ctx, {
+      level, type: "builtin:supply-diffuser-24@1", at: at(x, i % 2 ? 14 : 6), height: units.ft(9), mark: `SD-${i + 1}`,
+    }));
+
+    const proposal = mechanical.proposeTerminalFeeds(ctx, {
+      terminals: terminals.map((t) => ({ id: t.id, cfm: 150 })),
+      feeds,
+      capacity: 2, // Two diffusers per box here: the project's own limit goes here.
+      cost: "rectilinear",
+      maxDistance: units.ft(40),
+    });
+    const ft = (m: Parameters<typeof units.in_>[0]) => Math.round(units.in_(m, "ft") * 10) / 10;
+    ctx.report("Terminal feeds", {
+      message: proposal.message,
+      pairs: proposal.pairs.map((p) => ({ terminal: p.terminal, feed: p.feed, distanceFt: ft(p.distance) })),
+      totalFt: ft(proposal.total),
+      nearestFirstFt: ft(proposal.nearestFirst.total),
+      feeds: proposal.feeds,
+      unassigned: proposal.unassigned,
+    });
+
+    if (!apply) return;
+    for (const spec of proposal.apply) mechanical.connectDiffusers(ctx, spec);
   },
 });
 ```

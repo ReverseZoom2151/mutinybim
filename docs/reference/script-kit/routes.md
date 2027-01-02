@@ -39,6 +39,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.useProposal`](#routesuseproposal): Draws the way a person picked from `routes.reviewProposals`.
 - [`routes.suggestConduit`](#routessuggestconduit): Level, square routes for one conduit between two known ends, for a person to choose from.
 - [`routes.comparePreview`](#routescomparepreview): Compare a few routes a person has in mind for one pipe (`routes.pipe`), duct (`routes.round`, `routes.rect`, `routes.oval`) or rectangular profile run (open cable tray `electrical.data_tray` via `routes.openRect`, or busway envelope `electrical.busway_path` via `routes.rect`).
+- [`routes.proposeAssignment`](#routesproposeassignment): Which source serves which target, at least total cost, with each target served by at most one source and each source serving up to its `capacity` (default 1: one-to-one).
 - [`routes.along`](#routesalong): Heights are above `level` and may be any number inside the building's reach: from 30 m below its lowest level to 30 m above its highest (example `high-pipe-branch`).
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
 - [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
@@ -2184,6 +2185,42 @@ export default defineScript({
     const best = compared.choices.find((c) => c.id === compared.best);
     if (!best) throw new Error("No single choice is ranked first, so nothing is drawn. Pick one and pass its route to routes.along.");
     routes.along(ctx, { ...best.route, id: "example-compare-busway-run" });
+  },
+});
+```
+
+</details>
+
+## routes.proposeAssignment
+
+Which source serves which target, at least total cost, with each target served by at most one source and each source serving up to its `capacity` (default 1: one-to-one). Pure: no ctx, nothing read or drawn. Sources and targets are `{ id, at?, capacity? }`. `cost` is `"euclidean"` (straight plan distance, the default), `"rectilinear"` (|dx| + |dy|, for square runs) or `{ matrix }` with `matrix[source][target]` a number of 0 or more and null for a pair that may not be made. `maxDistance` (distance costs only) and `forbid: [{ source, target }]` rule pairs out. It serves as many targets as it can, then finds the least total among those answers: the Hungarian method (Kuhn-Munkres) run by the kernel's `solveAssignment`, with a source of capacity k as k slots. Deterministic. Up to 250,000 slot-by-target pairs. Returns `pairs` (source, target, cost, `length` for a distance cost), `bySource` (every source with its targets), `unassigned` (each with a reason: `over_max_distance`, `forbidden` or `capacity`, and words), `totalCost`, `totalLength`, and `nearestFirst` (its `pairs`, `assigned` and totals), what taking each target in turn to its nearest source with room would give, for comparison. Capacity is a count: capacity by airflow or load needs a min-cost flow and isn't handled. To apply, pass each source's targets to the kit call that makes the connection, such as `electrical.moveToCircuit(ctx, circuitLinkId, deviceIds)` or `mechanical.connectDiffusers` (or use `mechanical.proposeTerminalFeeds`).
+
+```ts
+proposeAssignment(sources: readonly AssignmentSite[], targets: readonly AssignmentSite[], options?: ProposeAssignmentOptions): AssignmentProposal
+```
+
+Topics: routes, proposeAssignment, routes.proposeAssignment, assignment, optimal assignment, one-to-one, matching, hungarian, kuhn-munkres, least total length, nearest first, greedy, capacity, forbidden pairs, max distance, which source serves which target, devices to circuits, terminals to VAV boxes, M-159
+
+Search phrases: best one-to-one assignment, which circuit should each device go on, assign targets to sources at least total distance, beat nearest-first assignment
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    // Two circuits whose home runs start at these points, two devices each; four devices.
+    const proposal = routes.proposeAssignment(
+      [{ id: "circuit-1", at: p(0, 0) }, { id: "circuit-2", at: p(30, 0) }],
+      [{ id: "dev-a", at: p(14, 0) }, { id: "dev-b", at: p(13, 0) }, { id: "dev-c", at: p(-4, 0) }, { id: "dev-d", at: p(-6, 0) }],
+      { cost: "rectilinear", capacity: 2, maxDistance: units.ft(40) },
+    );
+    ctx.report("Assignment", { message: proposal.message, bySource: proposal.bySource, unassigned: proposal.unassigned });
+    // To apply: electrical.moveToCircuit(ctx, circuitLinkId, row.targets) for each row of proposal.bySource.
   },
 });
 ```

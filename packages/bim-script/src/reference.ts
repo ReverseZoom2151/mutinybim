@@ -11686,6 +11686,62 @@ export interface RouteComparison {
   /** What this didn't look at. */
   readonly notChecked: readonly string[];
 }
+/** A source or target for routes.proposeAssignment. \`at\` is needed for a distance cost. \`capacity\` is for sources only. */
+export interface AssignmentSite { readonly id: string; readonly at?: PlanPoint; readonly capacity?: number }
+/** "euclidean" (straight plan distance), "rectilinear" (|dx| + |dy|) or matrix[s][t], 0 or more; null or Infinity forbids the pair. */
+export type AssignmentCost = "euclidean" | "rectilinear" | { readonly matrix: readonly (readonly (number | null)[])[] };
+export interface ProposeAssignmentOptions {
+  /** Default "euclidean". */
+  readonly cost?: AssignmentCost;
+  /** Distance costs only: a pair farther apart is not made. */
+  readonly maxDistance?: Measure;
+  /** Targets each source may serve unless the source says otherwise. Default 1. */
+  readonly capacity?: number;
+  readonly forbid?: readonly { readonly source: string; readonly target: string }[];
+}
+export type UnassignedReason = "over_max_distance" | "forbidden" | "other_level" | "capacity";
+export interface AssignmentPair {
+  readonly source: string; readonly target: string;
+  /** Millimetres for a distance cost, your units for a matrix. */
+  readonly cost: number;
+  /** Null for a matrix. */
+  readonly length: Measure | null;
+}
+export interface UnassignedTarget { readonly target: string; readonly reason: UnassignedReason; readonly message: string }
+export interface AssignmentProposal {
+  /** One per target served, in target order. */
+  readonly pairs: readonly AssignmentPair[];
+  /** Every source in the order given, with its targets in target order. */
+  readonly bySource: readonly { readonly source: string; readonly targets: readonly string[] }[];
+  readonly unassigned: readonly UnassignedTarget[];
+  readonly totalCost: number;
+  readonly totalLength: Measure | null;
+  /** Each target in turn taking the nearest source with room, for comparison. */
+  readonly nearestFirst: { readonly assigned: number; readonly totalCost: number; readonly totalLength: Measure | null; readonly pairs: readonly AssignmentPair[] };
+  readonly message: string;
+}
+export interface TerminalFeedsSpec {
+  /** Air terminal parts: ids, or { id, cfm?, port? }. cfm and port pass through to apply. */
+  readonly terminals: readonly (string | { readonly id: string; readonly cfm?: number; readonly port?: string })[];
+  /** Duct segments a terminal may branch from (the run leaving each VAV box, or a trunk end segment): ids, or { segment, capacity? }. */
+  readonly feeds: readonly (string | { readonly segment: string; readonly capacity?: number })[];
+  /** Terminals each feed may take unless it says otherwise. Absent: no limit. */
+  readonly capacity?: number;
+  /** Plan distance to the segment's nearest point. Default "rectilinear". */
+  readonly cost?: "euclidean" | "rectilinear";
+  readonly maxDistance?: Measure;
+}
+export interface TerminalFeedPair { readonly terminal: string; readonly feed: string; readonly distance: Measure; readonly connected: boolean }
+export interface TerminalFeedsProposal {
+  readonly pairs: readonly TerminalFeedPair[];
+  readonly feeds: readonly { readonly feed: string; readonly terminals: readonly string[]; readonly cfm: number | null }[];
+  readonly unassigned: readonly { readonly terminal: string; readonly reason: UnassignedReason; readonly message: string }[];
+  readonly total: Measure;
+  readonly nearestFirst: { readonly assigned: number; readonly total: Measure; readonly pairs: readonly { readonly terminal: string; readonly feed: string; readonly distance: Measure }[] };
+  /** One mechanical.connectDiffusers spec per feed with terminals. */
+  readonly apply: readonly { readonly from: readonly { readonly elementId: string; readonly port?: string; readonly cfm?: number }[]; readonly into: string }[];
+  readonly message: string;
+}
 export type RouteBasisStatus = "catalogue_row" | "envelope_only" | "size_not_in_catalogue" | "no_stock_product";
 export interface RouteBasisEndType { readonly id: string; readonly label: string }
 export interface RouteBasisInsulation {

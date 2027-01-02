@@ -78,6 +78,7 @@ export * from "./kit-routes";
 export type { DrawnProposal, RouteCheckAnswer, RouteCheckOutcome, RouteProposal, RouteProposalFinding, RouteProposalResult, RouteProposalReview, RouteProposalStatus, RouteReviewSpec, RouteSubject, RouteSubjectResult } from "./kit-route-proposals";
 export type { ConduitRouteCandidate, ConduitRouteEnd, ConduitRouteNeighbour, ConduitRouteStatus, ConduitRouteSuggestions, ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 export type { RouteChoice, RouteChoiceResult, RouteChoiceStatus, RouteCompareSpec, RouteComparison } from "./kit-route-compare";
+export type { AssignmentCost, AssignmentPair, AssignmentProposal, AssignmentSite, ProposeAssignmentOptions, TerminalFeedPair, TerminalFeedsProposal, TerminalFeedsSpec, UnassignedReason, UnassignedTarget } from "./kit-assignment";
 export type {
   RouteBasisAuthoredSize,
   RouteBasisEndType,

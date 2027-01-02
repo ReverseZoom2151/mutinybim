@@ -548,6 +548,8 @@ export { intervalsAtMost } from "./math/equal-intervals";
 export * from "./math/table-lookup";
 export { geometryAt } from "./math/geometry-index";
 export * from "./math/complete-sum";
+// Best one-to-one assignment with forbidden pairs and capacity by slots (#5289).
+export * from "./math/assignment";
 export * from "./performance";
 export * from "./part-model/sections";
 export * from "./part-model/schematic";

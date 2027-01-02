@@ -85,6 +85,7 @@ import { runReachability, type ReachableFromOptions, type RunReachability } from
 import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type RouteProposalReview, type RouteReviewSpec } from "./kit-route-proposals";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
+import { proposeAssignment } from "./kit-assignment";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
@@ -1195,6 +1196,9 @@ export const routes = {
   comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison {
     return compareRoutePreview(ctx, spec, (route) => command(ctx, route));
   },
+
+  /** Which source serves which target at least total distance (or your own cost), each source up to its capacity. Proposes only. */
+  proposeAssignment,
 
   /**
    * The kernel places a tap, tee or wye where the branch leaves the trunk.
