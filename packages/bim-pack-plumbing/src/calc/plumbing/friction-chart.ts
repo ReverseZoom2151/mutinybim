@@ -1,7 +1,10 @@
 import {
+  defineChartSource,
+  defaultPipeSpec,
   elementsOfKind,
   pipeDims,
   pipeFamilyOf,
+  type ChartColumn,
   type ChartData,
   type ChartKind,
   type ChartMarker,
@@ -9,6 +12,8 @@ import {
   type ModelState,
   type PipeMaterial,
 } from "@permitzip/bim-kernel";
+import { toSI } from "@permitzip/bim-units";
+import { z } from "zod";
 import { waterReportOf } from "../../fields/water";
 import { hazenWilliamsPsiPer100Ft, type WaterSegmentResult } from "../../routing/pipe/hydraulics";
 
@@ -264,3 +269,101 @@ export const FRICTION_LOSS_CHART_KIND: ChartKind = {
     return frictionLossChartData(frictionLossChart(model, { material, cFactor, maxVelocityFps }));
   },
 };
+
+export const FRICTION_LOSS_CHART_SOURCE_ID = "plumbing.friction_loss";
+
+const FRICTION_SOURCE_PARAMS = z
+  .strictObject({
+    mode: z.enum(["curves", "points"]).optional(),
+    material: z.string().trim().min(1).max(40).optional(),
+    cFactor: z.number().finite().positive().max(300).optional(),
+    maxVelocityFps: z.number().finite().positive().max(50).optional(),
+  });
+
+const FRICTION_READS = { kinds: ["mep_system", "run_segment", "part", "load_point"], connections: true } as const;
+
+/**
+ * Live chart-view source (`kernel.chart_source`): Hazen-Williams pipe friction
+ * loss curves across standard diameters, or live modeled domestic water run
+ * operating points. Automatically converts to SI / metric on metric models.
+ */
+export const FRICTION_LOSS_CHART_SOURCE = defineChartSource({
+  id: FRICTION_LOSS_CHART_SOURCE_ID,
+  label: "Pipe friction loss (Hazen-Williams)",
+  params: FRICTION_SOURCE_PARAMS,
+  choices: () => [
+    { label: "Type L Copper friction curves", params: { mode: "curves" as const, material: "copper" } },
+    { label: "PEX friction curves", params: { mode: "curves" as const, material: "pex" } },
+    { label: "PVC friction curves", params: { mode: "curves" as const, material: "pvc" } },
+    { label: "Modeled pipe operating points", params: { mode: "points" as const } },
+  ],
+  read: (model, params) => {
+    if (params.mode === "points") {
+      // The illustration selects and rounds a few labels. A live table must preserve
+      // every run, even when two have identical flow and friction.
+      const rows = [];
+      for (const sys of elementsOfKind(model.elements, "mep_system")) {
+        if (sys.domain !== "pipe" || pipeFamilyOf(sys.systemKind) !== "water") continue;
+        for (const seg of waterReportOf(model.elements, sys.id)?.segments ?? []) {
+          const run = model.elements[seg.elementId];
+          if (run?.kind !== "run_segment" || run.size.shape !== "pipe" || !(seg.gpm > 0)) continue;
+          rows.push({
+            systemName: sys.name, segmentId: seg.elementId, label: seg.elementId,
+            gpm: seg.gpm, psiPer100Ft: seg.frictionPsiPer100Ft, velocityFps: seg.velocityFps,
+          });
+        }
+      }
+      if (!rows.length) return {
+        refused: "No modeled domestic water runs with flow yet. Route a water system or pick the reference curves instead.",
+        reads: FRICTION_READS,
+      };
+      const columns: ChartColumn[] = [
+        { id: "flow", label: "Flow rate", unit: "gpm", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(rows, (r) => toSI(r.gpm, "gpm")) } },
+        { id: "loss", label: "Friction loss", unit: "psi/100ft", values: { type: "quantity", kind: "pressure_gradient", values: Float64Array.from(rows, (r) => toSI(r.psiPer100Ft, "psi/100ft")) } },
+        { id: "system", label: "System", values: { type: "text", values: rows.map((r) => r.systemName) } },
+        { id: "label", label: "Run", values: { type: "text", values: rows.map((r) => r.label) } },
+        { id: "velocity", label: "Velocity", unit: "ft/s", values: { type: "quantity", kind: "velocity", values: Float64Array.from(rows, (r) => toSI(r.velocityFps, "ft/s")) } },
+      ];
+      return {
+        rowCount: rows.length,
+        rowsAre: "pipe operating points",
+        elementIds: rows.map((r) => r.segmentId),
+        columns,
+        notes: ["Operating points from the modeled water systems. Each point represents one pipe run with flow."],
+        status: { kind: "live" },
+        reads: FRICTION_READS,
+      };
+    }
+
+    if (params.material && !defaultPipeSpec(params.material)) {
+      return { refused: "Choose a pipe material with a registered product.", reads: FRICTION_READS };
+    }
+    const chart = frictionLossChart(model, {
+      ...(params.material ? { material: params.material as PipeMaterial } : {}),
+      ...(params.cFactor !== undefined ? { cFactor: params.cFactor } : {}),
+      ...(params.maxVelocityFps !== undefined ? { maxVelocityFps: params.maxVelocityFps } : {}),
+    });
+
+    const rows: Array<{ readonly flowGpm: number; readonly lossPsiPer100Ft: number; readonly series: string }> = [];
+    for (const c of chart.curves) {
+      for (const p of c.points) rows.push({ flowGpm: p.gpm, lossPsiPer100Ft: p.psiPer100Ft, series: c.label });
+    }
+    if (chart.velocityBoundary.length >= 2) {
+      const label = `Max velocity (${chart.maxVelocityFps} ft/s)`;
+      for (const p of chart.velocityBoundary) rows.push({ flowGpm: p.gpm, lossPsiPer100Ft: p.psiPer100Ft, series: label });
+    }
+    const columns: ChartColumn[] = [
+      { id: "flow", label: "Flow rate", unit: "gpm", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(rows, (r) => toSI(r.flowGpm, "gpm")) } },
+      { id: "loss", label: "Friction loss", unit: "psi/100ft", values: { type: "quantity", kind: "pressure_gradient", values: Float64Array.from(rows, (r) => toSI(r.lossPsiPer100Ft, "psi/100ft")) } },
+      { id: "series", label: "Pipe size", values: { type: "text", values: rows.map((r) => r.series) } },
+    ];
+    return {
+      rowCount: rows.length,
+      rowsAre: "curve points",
+      columns,
+      notes: [chart.source],
+      status: { kind: "live" },
+      reads: FRICTION_READS,
+    };
+  },
+});

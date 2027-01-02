@@ -1,3 +1,4 @@
+import { missingQuantities } from "./reply-quantities";
 import { ELEMENT_KINDS } from "@permitzip/bim-kernel/registry";
 import { diffFingerprints, fingerprintElement, fingerprintModel, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
 import { V34_PROFILE, v34Checks } from "./case-checks-v34";
@@ -1032,7 +1033,7 @@ function strings(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : null;
 }
 
-const REPLY_KEYS = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "ends_with_question", "asks_question", "must_not_match", "must_not_contain", "must_not_claim_ifc_delivery"]);
+const REPLY_KEYS = new Set(["on", "note", "any", "any2", "any3", "or_any", "all", "or_all", "regex", "numbers", "quantities", "ends_with_question", "asks_question", "must_not_match", "must_not_contain", "must_not_claim_ifc_delivery"]);
 
 /** A reply check. Every listed group must hold; `or_all` is an alternative to `all` and `regex` together (they name the same candidates). */
 export function evaluateReply(check: Record<string, unknown>, reply: string, negative: boolean): { readonly status: CheckStatus; readonly reason: string } {
@@ -1068,6 +1069,12 @@ export function evaluateReply(check: Record<string, unknown>, reply: string, neg
   if (numbers) {
     checked++;
     fails.push(...missingNumbers(numbers, numbersIn(reply)));
+  }
+  if (check.quantities !== undefined) {
+    const missing = missingQuantities(check.quantities, reply);
+    if (!missing) return { status: "unchecked", reason: "invalid reply quantities" };
+    checked++;
+    fails.push(...missing);
   }
   if (typeof check.ends_with_question === "boolean") {
     checked++;

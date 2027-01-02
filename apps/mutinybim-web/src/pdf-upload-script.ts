@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Hosted only. PDF bytes never enter the model, sandbox, approval record or tool result. */
+/** Hosted only. Original drawing bytes never enter the model, sandbox, approval record or tool result. */
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalJson } from "@permitzip/bim-kernel";
@@ -10,8 +10,9 @@ import { pdfLimit, pdfParts } from "./pdf-upload-parts";
 
 export interface PdfHost {
   save: HostedUploads["savePdf"];
+  saveCad?: HostedUploads["saveCad"];
   allow(user: string): boolean;
-  standing?(user: string, grant: string, model: string): string | undefined;
+  standing?(user: string, grant: string, model: string, project: boolean, cad: boolean): string | undefined;
 }
 interface Session {
   projectId: string;
@@ -20,29 +21,41 @@ interface Session {
   runId: string;
   approvals: ApprovalGate;
   access(model: string): Promise<ModelAccess | null>;
+  projectUploads?(model: string, revision: number): Promise<boolean>;
   revision(model: string): Promise<number | undefined>;
 }
 
 const script = { key: "host.pdf-upload", version: "1" };
+const cadScript = { key: "host.cad-upload", version: "1" };
+export const cadHelp = 'For original DWG and DXF files use bim_script_reference({topic:"cad-upload"}).';
 export const pdfHelp = 'For shared PDF cutsheet uploads see bim_script_reference({topic:"pdf-upload"}).';
 const target = { model_id: "<native web model id>", branch: "main", script };
 const help = {
   script, check: { tool: "bim_check_output", args: target },
   preview: { tool: "bim_run_script", args: { ...target, values: { name: "drawing.pdf", part0: "<base64>", part1: "<continuation>" } } },
   example: 'const values = { name: "drawing.pdf" }; bytes.toString("base64").match(/.{1,400}/g).forEach((s,i) => { values["part"+i] = s });',
-  instructions: "Use a Node Buffer of PDF bytes up to 32 MiB. No URLs or paths. For multiple requests, send up to 2 MiB of raw bytes per request, restarting part0 each time. Set values.totalBytes to the full decimal byte count as a string on every call. Include the returned upload and offset strings in subsequent values. Finish within ten minutes. For clients that reconnect between chunks, include values.expectedDigest on every request from the first chunk onward. Use sha384: or sha512: followed by the lowercase hex digest of the entire original file. Keep the same account, grant, model, upload ID and file name. Without this pin keep the same session. A complete preview can be approved after reconnecting under the same grant. Uploads are shared across all branches. Owners may allow new PDF uploads for one model and connection under Connect > Assistants signed in > Shared PDF uploads. Show the name, size and digest. Send apply_with.args unchanged to bim_apply_output. When standingApproval is true, apply without asking again. Otherwise the host asks for approval. Preview again after 30 minutes or a host restart. Use the returned assetRef and digest in a separate branch script for PDF page evidence. Use Files in the browser for larger PDFs.",
+  instructions: "Use a Node Buffer of PDF bytes up to 32 MiB. No URLs or paths. For multiple requests, send up to 2 MiB of raw bytes per request, restarting part0 each time. Set values.totalBytes to the full decimal byte count as a string on every call. Include the returned upload and offset strings in subsequent values. Finish within ten minutes. For clients that reconnect between chunks, include values.expectedDigest on every request from the first chunk onward. Use sha384: or sha512: followed by the lowercase hex digest of the entire original file. Keep the same account, grant, model, upload ID and file name. Without this pin keep the same session. A complete preview can be approved after reconnecting under the same grant. Uploads are shared across all branches. For one Project YOLO approval on Main use branches.setApprovals(ctx, { approvals: \"project\" }). This covers branch work, authorized Main merges and new shared PDF, DWG and DXF files from all current and future owner assistants using owner storage. Explicit connection restrictions take precedence. Owners may allow new PDF uploads for one model and connection under Connect > Assistants signed in > Shared PDF uploads. Show the name, size and digest. Send apply_with.args unchanged to bim_apply_output. When standingApproval is true, apply without asking again. Otherwise the host asks for approval. Preview again after 30 minutes or a host restart. Use the returned assetRef and digest in a separate branch script for PDF page evidence. Use Files in the browser for larger PDFs.",
+};
+const cadTarget = { ...target, script: cadScript };
+const cadGuide = {
+  script: cadScript, check: { tool: "bim_check_output", args: cadTarget },
+  preview: { tool: "bim_run_script", args: { ...cadTarget, values: {
+    name: "plan.dwg", audience: "editors", expectedDigest: "sha384:<lowercase hex>", totalBytes: "<decimal byte count>", part0: "<base64>",
+  } } },
+  example: 'const values = { name, audience: "editors", totalBytes: String(bytes.length), expectedDigest }; chunk.toString("base64").match(/.{1,400}/g).forEach((s,i) => { values["part"+i] = s });',
+  instructions: "Share original DWG or DXF bytes, up to 32 MiB, in Files on native Main. No conversion, model placement, URLs or paths. Use audience editors for editors and owners, or all to include viewers. Files span every branch. On every call give the same name, audience, totalBytes and expectedDigest (sha384: or sha512: with the full original file digest in lowercase hex). Send at most 2 MiB of bytes at a time as base64 parts, restarting part0 each time. Continue with the returned upload and offset on the same account, grant and model within ten minutes. Show name, size, audience and digest. Project YOLO on Main allows new shared PDFs, DWGs and DXFs from owner assistants unless restricted in Connect. When standingApproval is true, apply without asking again. Otherwise the host asks for approval. Send apply_with.args unchanged to bim_apply_output within 30 minutes. A PDF-only permission never authorizes a CAD file.",
 };
 const key = z.object({ script: z.object({ key: z.string() }) });
 const request = z.object({
   project_id: z.string().optional(), model_id: z.string().regex(/^[a-z0-9-]+$/), branch: z.literal("main"),
-  script: z.object({ key: z.literal(script.key), version: z.literal(script.version) }),
+  script: z.object({ key: z.enum([script.key, cadScript.key]), version: z.literal(script.version) }),
   values: z.record(z.string(), z.string().max(400)).optional(),
 }).strict();
 const reply = (body: object, isError = false) => ({ isError, content: [{ type: "text", text: JSON.stringify(body) }] });
 const refuse = (message: string) => reply({ status: "refused", message, nothing_changed: true }, true);
-const stale = "The upload preview changed or expired. Preview the PDF again.";
+const stale = "The upload preview changed or expired. Preview the file again.";
 const unavailable = "Choose Main on a native model where you can edit shared files.";
-type Pending = { reviewing?: boolean; user: string; runId: string; grantId: string; bytes: Buffer; expires: number; hash: string; timer: NodeJS.Timeout };
+type Pending = { revision: number; permission: string | undefined; reviewing?: boolean; user: string; runId: string; grantId: string; bytes: Buffer; expires: number; hash: string; timer: NodeJS.Timeout };
 /** All sessions on this host share one small preview budget. Lost previews fail closed. */
 export function pdfUploads(host: PdfHost) {
   const previews = new Map<string, Pending>();
@@ -54,22 +67,29 @@ export function pdfUploads(host: PdfHost) {
       const apply = tool === "bim_apply_output";
       const parsed = (apply ? request.strip() : request).safeParse(args);
       if (!parsed.success || (parsed.data.project_id && !["local", projectId].includes(parsed.data.project_id))) return refuse(unavailable);
-      const { model_id: model, values } = parsed.data;
+      const { model_id: model, values, script: selected } = parsed.data;
+      const cad = selected.key === cadScript.key;
+      const save = cad ? host.saveCad : host.save;
+      if (!save) return refuse(unavailable);
+      const format = cad ? "CAD drawing" : "PDF";
+      const hint = cad ? cadHelp : pdfHelp;
       const access = await ctx.access(model);
       if (!access || access === "view") return refuse(unavailable);
-      if (tool === "bim_check_output") return reply({ ok: true, ...help });
-      if (!values) return refuse(pdfHelp);
-      const proposed = apply ? undefined : read(ctx, model, values);
+      if (tool === "bim_check_output") return reply({ ok: true, ...(cad ? cadGuide : help) });
+      if (!values) return refuse(hint);
+      const audience = cad ? values.audience : "all";
+      if (audience !== "all" && audience !== "editors") return refuse(hint);
+      const proposed = apply ? undefined : read(ctx, model, values, cad);
       if (proposed && "upload" in proposed) return reply({ status: "receiving", nothing_changed: true, ...proposed });
-      if (!apply && !proposed) return refuse("Check the file, expected digest, upload ID, offset and 400-character base64 parts. To reconnect between chunks, set expectedDigest from the first chunk. Allow incomplete transfers ten minutes to expire. " + pdfHelp);
+      if (!apply && !proposed) return refuse("Check the file, expected digest, upload ID, offset and 400-character base64 parts. To reconnect between chunks, set expectedDigest from the first chunk. Allow incomplete transfers ten minutes to expire. " + hint);
       const revision = await ctx.revision(model);
       if (revision === undefined || await ctx.access(model) !== access) return refuse(unavailable);
       const token = proposed ? randomUUID() : values.preview;
       if (!token) return refuse(stale);
-      const details = proposed ? { preview: token, name: proposed.name, digest: "sha384:" + createHash("sha384").update(proposed.bytes).digest("hex"), bytes: String(proposed.bytes.length) } : values;
+      const details = proposed ? { preview: token, name: proposed.name, ...(cad && { audience }), digest: "sha384:" + createHash("sha384").update(proposed.bytes).digest("hex"), bytes: String(proposed.bytes.length) } : values;
       const envelope = {
-        project_id: projectId, model_id: model, branch: "main", script, values: details,
-        base_revision: revision, label: "Upload shared PDF", steps: 1,
+        project_id: projectId, model_id: model, branch: "main", script: selected, values: details,
+        base_revision: revision, label: "Upload shared " + format, steps: 1,
         changes: { creates: 1, edits: 0, deletes: 0 }, approval: "ask_every_time",
       };
       // A complete preview survives a transport reconnect under the same grant.
@@ -78,28 +98,42 @@ export function pdfUploads(host: PdfHost) {
       if (apply && (!row || row.user !== user || row.grantId !== grantId || row.expires <= Date.now())) return refuse(stale);
       // Bind the server-only version to this exact preview. Enabling, revoking
       // or re-granting permission cannot turn an older preview into consent.
-      const standing = () => access === "owner" ? host.standing?.(user, grantId, model) : undefined;
-      const version = standing();
+      const standing = async () => {
+        if (access !== "owner") return undefined;
+        const project = await ctx.projectUploads?.(model, revision) === true;
+        if (cad && !project) return undefined;
+        const grant = host.standing?.(user, grantId, model, project, cad);
+        // A PDF-only grant must never authorize an original drawing.
+        return cad && grant !== "project" ? undefined : grant;
+      };
+      const version = await standing();
+      const permission = version ? { standingApproval: true, approvalSource: version === "project" ? "project" : "connection" } : {};
+      // A stale grant or head can never authorize this preview again. Free its
+      // slot on retry, without evicting a valid preview for malformed arguments.
+      if (row && !row.reviewing && (row.revision !== revision || row.permission !== version)) {
+        if (previews.delete(token)) clearTimeout(row.timer);
+        return refuse(stale);
+      }
       const hash = "sha256:" + createHash("sha256").update(canonicalJson({
         user, grantId, runId: row?.runId ?? runId, envelope, ...(version && { pdfPermission: version }),
       })).digest("hex");
       const expected = { ...envelope, output_hash: hash };
-      const summary = "Add PDF to shared model files: " + details.name;
-      const reasons = ["Everyone with model access can read this file on all branches.", details.bytes + " bytes. " + details.digest];
+      const summary = "Add " + format + " to shared model files: " + details.name;
+      const reasons = [audience === "editors" ? "Only the owner and editors can read this file on all branches." : "Everyone with model access can read this file on all branches.", details.bytes + " bytes. " + details.digest];
       if (proposed) {
         const rows = [...previews.values()];
         if (previews.size >= 16 || rows.filter(p => p.user === user).length >= 3 ||
             rows.reduce((n, p) => n + p.bytes.length, proposed.bytes.length) > 2 * pdfLimit)
           return refuse("Finish an upload or wait for a preview to expire.");
         const timer = setTimeout(() => previews.delete(token), lifetime).unref();
-        previews.set(token, { user, runId, grantId, bytes: proposed.bytes, expires: Date.now() + lifetime, hash, timer });
-        return reply({ status: "preview", summary, reasons, nothing_changed: true, ...(version && { standingApproval: true }), apply_with: { tool: "bim_apply_output", args: expected } });
+        previews.set(token, { user, runId, grantId, revision, permission: version, bytes: proposed.bytes, expires: Date.now() + lifetime, hash, timer });
+        return reply({ status: "preview", summary, reasons, nothing_changed: true, ...permission, apply_with: { tool: "bim_apply_output", args: expected } });
       }
       if (!details.name || !row || row.hash !== hash || canonicalJson(args) !== canonicalJson(expected)) return refuse(stale);
       // Reconnected clients can submit the same preview while the first prompt is open.
-      if (row.reviewing) return refuse("This PDF preview is already awaiting approval. Wait for that request to finish and check Files.");
+      if (row.reviewing) return refuse("This " + format + " preview is already awaiting approval. Wait for that request to finish and check Files.");
       const allowed = async () => await ctx.access(model) === access && await ctx.revision(model) === revision &&
-        await ctx.access(model) === access && (!version || version === standing());
+        (!version || version === await standing()) && await ctx.access(model) === access;
       row.reviewing = true;
       try {
         if (!version) {
@@ -109,6 +143,15 @@ export function pdfUploads(host: PdfHost) {
           }, approvalIoFromRequest(extra));
           if (!decision.approved) {
             if (decision.declined && previews.delete(token)) clearTimeout(row.timer);
+            if (decision.pendingApprovalUrl && !decision.declined && !decision.outdated) {
+              // Unlike a background apply, this upload stops here. Only an exact replay can save it.
+              if (!await allowed() || row.expires <= Date.now()) return refuse(stale);
+              const pending = {
+                status: "pending", waiting_for: "approval", approval_url: decision.pendingApprovalUrl, nothing_changed: true,
+                next: "Show the person the approval link. After they approve, call bim_apply_output again with the original apply_with.args unchanged.",
+              };
+              return { ...reply(pending), structuredContent: pending };
+            }
             return refuse(decision.message);
           }
         }
@@ -121,20 +164,24 @@ export function pdfUploads(host: PdfHost) {
       if (!host.allow(user)) return refuse("Wait a minute before uploading more files.");
       const unconfirmed = () => reply({ status: "not_saved_yet", message: "Could not confirm the upload. Check Files before retrying." }, true);
       try {
-        const saved = await host.save(user, model, details.name, row.bytes, allowed);
-        if (saved === "full") return refuse("There is not enough upload space for this PDF.");
+        const saved = await save(user, model, details.name, row.bytes, allowed, audience);
+        if (saved === "full") return refuse("There is not enough upload space for this file.");
         if (!saved || await ctx.access(model) !== access) return unconfirmed();
-        return reply({ status: "saved", ...(version && { standingApproval: true }), assetRef: saved.id, digest: details.digest, name: details.name,
-          message: "The PDF is shared. Attach page evidence to elements in your branch in a separate script." });
+        return reply({ status: "saved", ...permission, assetRef: saved.id, digest: details.digest, name: details.name,
+          ...(cad && { audience }),
+          message: cad ? "The original CAD file is in Files. No geometry was imported." : "The PDF is shared. Attach page evidence to elements in your branch in a separate script." });
       } catch { return unconfirmed(); }
     }
     return (tool: string, args: unknown, extra: unknown) => {
       if (tool === "bim_script_reference") {
         const query = z.object({ topic: z.string().optional(), search: z.string().optional() }).strict().safeParse(args);
+        if (host.saveCad && query.success && /^(?:host\.)?(?:(?:cad|dwg|dxf)[- ]upload|(?:upload|attach|share) (?:an? |the )?(?:cad|dwg|dxf)(?: (?:drawing|file)s?)?)$/i.test(query.data.topic ?? query.data.search ?? "")) return reply(cadGuide);
         if (query.success && /^(?:host\.)?(?:pdf[- ]upload|(?:upload|attach) (?:a |the |shared )?(?:drawing )?pdfs?|upload (?:cutsheet|drawings?)|upload)$/i.test(query.data.topic ?? query.data.search ?? "")) return reply(help);
       }
-      if (["bim_check_output", "bim_run_script", "bim_apply_output"].includes(tool) && key.safeParse(args).data?.script.key === script.key)
-        return run(tool, args, extra);
+      if (["bim_check_output", "bim_run_script", "bim_apply_output"].includes(tool)) {
+        const name = key.safeParse(args).data?.script.key;
+        if (name === script.key || name === cadScript.key) return run(tool, args, extra);
+      }
       return undefined;
     };
   };

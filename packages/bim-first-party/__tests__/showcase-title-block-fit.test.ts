@@ -32,6 +32,16 @@ describe("Showcase title blocks fit their slots", () => {
     expect(proof.findings.filter((f) => ["title_block_overflow", "viewport_overhang", "viewport_overlap"].includes(f.kind))).toEqual([]);
   });
 
+  it("flags S-301's missing beam schedule on an older copy and keeps the intact sheet clear", () => {
+    const elements = { ...model.elements };
+    delete elements["view-sched-beams"];
+    const proof = sheetProof({ ...model, elements }, "sheet-s301");
+    expect(proof.findings.filter(f => f.kind === "missing_view")).toEqual([expect.objectContaining({
+      ids: ["sheet-s301", "view-sched-beams", "vp-sched-beams"], at: { x: 590, y: 150 },
+    })]);
+    expect(sheetProof(model, "sheet-s301").counts.missing_view).toBe(0);
+  });
+
   it("keeps the full G-935 quantity change title inside the ANSI B strip at nominal size", () => {
     const scene = buildSheetSceneFor(model, "sheet-g935-version-change", { projectName: PROJECT });
     const fit = scene.titleBlockFits?.find((f) => f.field === "sheet_title");

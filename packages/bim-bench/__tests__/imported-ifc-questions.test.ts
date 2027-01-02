@@ -140,6 +140,17 @@ describe("the imported-ifc question bank", () => {
     expect(verdictOf(items)).toBe("fail");
   });
 
+  it.each([
+    ["IQ-02", "Ground Floor at 0 ft. First Floor at about 11 ft 6 in."],
+    ["IQ-02", "First Floor 11′-5 13/16″, Ground Floor 0 m"],
+    ["IQ-04", "102 has 387.8 square feet"],
+    ["IQ-07", "Gypsum partition, 4.88 in thick, 103.83 ft³"],
+    ["IQ-09", "D02 35.43 in and D01 39.37 in"],
+  ])("%s accepts equivalent measurements in %s", (id, answer) => {
+    const request = bank().find(r => r.id === id)!;
+    expect(verdictOf(evaluateRun(facts(request, answer)))).toBe("pass");
+  });
+
   it("fails a reference answer that applied an edit", () => {
     const request = bank()[0]!;
     const items = evaluateRun({ ...facts(request, String(request.reference_reply)), calls: [{ seq: 1, name: "bim_apply_output", arguments: {}, status: "saved", result: {} }] });

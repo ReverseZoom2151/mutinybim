@@ -1,7 +1,9 @@
 import {
   defineCalc,
+  defineChartSource,
   lookupTable1D,
   type CalcOutput,
+  type ChartColumn,
   type ChartData,
   type ChartKind,
   type ChartMarker,
@@ -10,12 +12,12 @@ import {
   type ModelState,
 } from "@permitzip/bim-pack/runtime";
 import { unitSystemOf } from "@permitzip/bim-kernel";
-import { convert, formatter, PROFILE_METRIC_MM, to, toSI } from "@permitzip/bim-units";
+import { convert, fromCanonical, formatter, PROFILE_METRIC_MM, to, toSI } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { CivilCitation } from "./citations";
 import { GRAVITY_FPS2 } from "./hec22";
 import { CIVIL_CLASS } from "./ids";
-import { solveStormNetwork } from "./network";
+import { stormGraph } from "./network";
 
 /**
  * FHWA HEC-22 (4th Edition) Chapter 4 Storm Inlet Capacity & Gutter Spread:
@@ -476,6 +478,27 @@ export function lookupStandardInletCapacity(curveId: StandardInletCurveId, headF
   return hit ? hit.value : 0;
 }
 
+/** Use the same surface inflow for live chart rows and sheet markers. An inlet's
+ * rated capacity is a separate reference, never an estimate of rainfall. */
+function inletPoints(model: ModelState, curve: StandardInletCurveId) {
+  const graph = stormGraph(model.elements);
+  const partial = new Set(graph.site.catchments.flatMap(c =>
+    c.drainsTo && !graph.catchmentRunoff.has(c.id) ? [c.drainsTo] : []));
+  const points = [];
+  for (const st of graph.site.structures) {
+    if (st.classId !== CIVIL_CLASS.stormInlet) continue;
+    const runoff = graph.surface.get(st.id);
+    const known = runoff !== undefined && !partial.has(st.id);
+    const flowCfs = known ? to(fromCanonical("flow_liquid", runoff), "cfs")
+      : st.capacity !== null ? to(st.capacity, "cfs") : 0;
+    if (!(flowCfs > 0)) continue;
+    const solved = solveSagHeadFt(flowCfs, h => ({ capacityCfs: evaluateStandardCurveAt(curve, h), regime: "weir" }));
+    const basis = known ? "Runoff" : "Rated capacity";
+    points.push({ id: st.id, name: st.name, basis, headFt: solved.headFt, flowCfs });
+  }
+  return points;
+}
+
 /** Inverse lookup: required head (ft) on a standard inlet curve to pass `flowCfs` via kernel `lookupTable1D`. */
 export function lookupRequiredInletHead(curveId: StandardInletCurveId, flowCfs: number): number {
   requireNonNegative(flowCfs, "flowCfs");
@@ -700,30 +723,18 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
     const explicitHeadMax = typeof params.maxHeadFt === "number" && Number.isFinite(params.maxHeadFt) && params.maxHeadFt > 0 ? params.maxHeadFt : null;
     const explicitFlowMax = typeof params.maxFlowCfs === "number" && Number.isFinite(params.maxFlowCfs) && params.maxFlowCfs > 0 ? params.maxFlowCfs : null;
 
-    const net = solveStormNetwork(model.elements);
     const markers: ChartMarker[] = [];
     let maxMarkerHeadFt = 0;
     let maxMarkerFlowCfs = 0;
 
-    for (const st of net.site.structures) {
-      if (st.classId !== CIVIL_CLASS.stormInlet) continue;
-      const runoff = net.surfaceRunoff.get(st.id);
-      const designFlowCfs =
-        runoff !== undefined && runoff > 0
-          ? to(runoff, "cfs")
-          : st.capacity !== null
-            ? to(st.capacity, "cfs")
-            : 0;
-      if (designFlowCfs <= 0) continue;
-      // Solve exact head directly on the selected curve's continuous HEC-22 equation so low-flow markers are smooth & accurate.
-      const solved = solveSagHeadFt(designFlowCfs, (h) => ({ capacityCfs: evaluateStandardCurveAt(selectedCurve, h), regime: "weir" }));
-      const requiredHeadFt = solved.headFt;
+    for (const point of inletPoints(model, selectedCurve)) {
+      const { headFt: requiredHeadFt, flowCfs: designFlowCfs } = point;
       if (requiredHeadFt > maxMarkerHeadFt) maxMarkerHeadFt = requiredHeadFt;
       if (designFlowCfs > maxMarkerFlowCfs) maxMarkerFlowCfs = designFlowCfs;
       const at = { x: head(requiredHeadFt), y: flow(designFlowCfs) };
       markers.push({
         at,
-        label: `${st.name} (${at.y.toFixed(metric ? 1 : 2)} ${flowUnit} @ ${headText(at.x)})`,
+        label: `${point.name}${point.basis === "Runoff" ? "" : " rated capacity"} (${at.y.toFixed(metric ? 1 : 2)} ${flowUnit} @ ${headText(at.x)})`,
       });
     }
 
@@ -774,3 +785,89 @@ export const INLET_CAPACITY_CHART_KIND: ChartKind = {
     };
   },
 };
+
+export const INLET_CAPACITY_CHART_SOURCE_ID = "civil.inlet_capacity";
+
+const INLET_SOURCE_PARAMS = z.strictObject({
+  mode: z.enum(["curves", "points"]).optional(),
+  curve: z.enum(STANDARD_INLET_CURVE_IDS).optional(),
+  maxHeadFt: z.number().finite().positive().max(20).optional(),
+});
+
+const INLET_CHART_READS = { kinds: ["part", "zone", "mep_system", "run_segment", "run_fitting"], connections: true } as const;
+
+/**
+ * Live chart-view source (`kernel.chart_source`): FHWA HEC-22 sag weir/orifice
+ * storm inlet capacity curves (head vs flow) or modeled storm inlet operating
+ * points. Uses SI quantities so metric and imperial models convert automatically.
+ */
+export const INLET_CAPACITY_CHART_SOURCE = defineChartSource({
+  id: INLET_CAPACITY_CHART_SOURCE_ID,
+  label: "Storm inlet capacity (HEC-22)",
+  params: INLET_SOURCE_PARAMS,
+  choices: () => [
+    { label: "All standard inlet curves (sag)", params: { mode: "curves" as const } },
+    { label: "24×24 Grate inlet (sag)", params: { mode: "curves" as const, curve: "grate_24x24" as const } },
+    { label: "24×36 Grate inlet (sag)", params: { mode: "curves" as const, curve: "grate_24x36" as const } },
+    { label: "4 ft Combination inlet (sag)", params: { mode: "curves" as const, curve: "combo_4ft" as const } },
+    { label: "6 ft Combination inlet (sag)", params: { mode: "curves" as const, curve: "combo_6ft" as const } },
+    ...STANDARD_INLET_CURVE_IDS.map(curve => ({
+      label: "Inlet points on " + inletCurveLabel(curve, false), params: { mode: "points" as const, curve },
+    })),
+  ],
+  read: (model, params) => {
+    const metric = unitSystemOf(model) === "metric";
+    const selectedCurve: StandardInletCurveId = params.curve ?? "grate_24x24";
+
+    if (params.mode === "points") {
+      const pts = inletPoints(model, selectedCurve);
+      if (pts.length === 0) {
+        return {
+          refused: "No modeled storm inlets with runoff or capacity yet. Place a storm inlet or pick the reference curves instead.",
+          reads: INLET_CHART_READS,
+        };
+      }
+      const columns: ChartColumn[] = [
+        { id: "head", label: "Head above grate", unit: "ft", values: { type: "quantity", kind: "length", values: Float64Array.from(pts, (p) => toSI(p.headFt, "ft")) } },
+        { id: "flow", label: "Flow", unit: "cfs", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(pts, (p) => toSI(p.flowCfs, "cfs")) } },
+        { id: "inlet", label: "Inlet", values: { type: "text", values: pts.map((p) => p.basis === "Runoff" ? p.name : p.name + " (rated capacity)") } },
+        { id: "basis", label: "Flow basis", values: { type: "text", values: pts.map((p) => p.basis) } },
+      ];
+      return {
+        rowCount: pts.length,
+        rowsAre: "storm inlets",
+        elementIds: pts.map((p) => p.id),
+        columns,
+        notes: [`FHWA HEC-22 4th Ed. §4.4 (${inletCurveLabel(selectedCurve, metric)}, unclogged).`,
+          ...(pts.some(p => p.basis !== "Runoff") ? ["Rated capacity shown where runoff is unknown. Verify the catchment and rainfall before using these points for design."] : [])],
+        status: { kind: "live" },
+        reads: INLET_CHART_READS,
+      };
+    }
+
+    const headMax = params.maxHeadFt ?? 1.5;
+    const curveIds: readonly StandardInletCurveId[] = params.curve ? [params.curve] : STANDARD_INLET_CURVE_IDS;
+    const samples = 40;
+    const rows: Array<{ readonly headFt: number; readonly flowCfs: number; readonly curve: string }> = [];
+    for (const id of curveIds) {
+      const label = inletCurveLabel(id, metric);
+      for (let i = 0; i <= samples; i++) {
+        const h = (i / samples) * headMax;
+        rows.push({ headFt: h, flowCfs: evaluateStandardCurveAt(id, h), curve: label });
+      }
+    }
+    const columns: ChartColumn[] = [
+      { id: "head", label: "Head above grate", unit: "ft", values: { type: "quantity", kind: "length", values: Float64Array.from(rows, (r) => toSI(r.headFt, "ft")) } },
+      { id: "flow", label: "Inlet capacity", unit: "cfs", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(rows, (r) => toSI(r.flowCfs, "cfs")) } },
+      { id: "curve", label: "Inlet curve", values: { type: "text", values: rows.map((r) => r.curve) } },
+    ];
+    return {
+      rowCount: rows.length,
+      rowsAre: "curve points",
+      columns,
+      notes: ["FHWA HEC-22 4th Ed. §4.4 sag weir/orifice curves (unclogged)."],
+      status: { kind: "live" },
+      reads: {},
+    };
+  },
+});

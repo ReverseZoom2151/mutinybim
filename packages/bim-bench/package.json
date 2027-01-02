@@ -41,6 +41,7 @@
     "@permitzip/bim-pack-plumbing": "*",
     "@permitzip/bim-script": "*",
     "@permitzip/bim-ui": "*",
+    "@permitzip/bim-units": "*",
     "pdf-lib": "^1.17.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

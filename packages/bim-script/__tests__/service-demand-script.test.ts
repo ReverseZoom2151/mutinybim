@@ -32,6 +32,30 @@ const box = (x: number, y: number, w: number, h: number) => [
 ];
 
 describe("plumbing.serviceDemand in a script", () => {
+  it("distinguishes a missing Appendix E curve from a supplied one", async () => {
+    const model: ModelState = { modelId: "svc-curves", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const reads = { calc: ["plumbing.service_demand"] };
+    const script = defineScript({
+      kind: "layout",
+      reads,
+      run(ctx) {
+        const spec = { unitMix: { "1BR": 1 }, unitTypes: { "1BR": { wsfu: 10 } }, curve: "ipc_e_tank" as const };
+        const missing = plumbing.serviceDemand(ctx, spec);
+        const given = plumbing.serviceDemand(ctx, { ...spec, curvePoints: [{ wsfu: 5, gpm: 6 }, { wsfu: 15, gpm: 20 }], curveNote: "Synthetic interpolation" });
+        ctx.report("Peak water demand", [missing, given].map(({ ok, water }) => ({
+          ok, water: { peakGpm: water.peakGpm, meter: water.meter, service: water.service },
+        })));
+      },
+    });
+    const result = await runScript(script, { slice: sliceModel(model, reads), values: {}, scriptHash: "sha256:svc-curves" });
+    expect(result).toMatchObject({ kind: "edits", batches: [] });
+    if (result.kind !== "edits") throw new Error("Expected script report");
+    expect(result.report?.[0]?.value).toMatchObject([
+      { ok: false, water: { peakGpm: null, meter: null, service: null } },
+      { ok: true, water: { peakGpm: 13 } },
+    ]);
+  });
+
   it("reads the unit mix from spaces, fixture units from load templates, and places the summary table", async () => {
     let model: ModelState = { modelId: "svc-demand", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     model = commit(model, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });

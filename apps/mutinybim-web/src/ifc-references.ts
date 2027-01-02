@@ -195,7 +195,7 @@ export function createIfcReferences(backend: IfcReferenceBackend) {
     const id = input.referenceId ?? randomUUID();
     // The normal save compares p_revision atomically. Also pin what a person
     // saw before approval, including changes made while the prompt was open.
-    if (expected && (input.action !== "update" || !previous || id !== expected.id || previous.data.id !== id ||
+    if (expected && (input.action === "link" || !previous || id !== expected.id || previous.data.id !== id ||
       previous.revision !== expected.referenceRevision || previous.data.currentVersionId !== expected.currentVersionId ||
       JSON.stringify(previous.data.adjustment) !== JSON.stringify(expected.adjustment))) return { ok: false, reason: "stale" };
     let data: IfcReference | null = null;

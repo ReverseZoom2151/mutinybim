@@ -5,8 +5,8 @@
  * records. It must read, edit and be refused exactly as over a socket.
  */
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
-import { onTimedWork, type BimElement } from "@permitzip/bim-kernel";
-import { AgentSession, agentActor, InMemoryCommitStore, Sequencer, SyncHub, type AgentSocketFactory, type HubConnection } from "../src";
+import { asElementId, asRevision, onTimedWork, type BimElement } from "@permitzip/bim-kernel";
+import { AgentSession, agentActor, InMemoryCommitStore, Sequencer, SyncHub, type AgentSocketFactory, type HubConnection, type WelcomeMessage } from "../src";
 
 const NOTE = "Hold pricing until the review";
 const determination = { id: "note-1", kind: "determination", name: "Note", determination: { publicNote: "Agreed", privateNote: NOTE } } as unknown as BimElement;
@@ -83,4 +83,40 @@ test("a session edits from the records it holds, sees others' edits, and the nex
   for (let i = 0; i < 200 && one.revision() < 2; i++) await new Promise((r) => setTimeout(r, 5));
   expect(JSON.stringify(one.model())).toBe(JSON.stringify(records.model()));
   for (const s of [one, other, records, parsed]) s.close();
+});
+
+test.each([false, true])("a large first handover checks the latest head and reader after yielding (disconnect %s)", async (disconnect) => {
+  const demo = createDemoModel();
+  const source = demo.elements["sd-1"];
+  if (!source) throw new Error("Expected a demo terminal");
+  const extra = Object.fromEntries(Array.from({ length: 2200 }, (_, i) => {
+    const id = asElementId(`extra-${i}`);
+    return [id, { ...source, id }];
+  }));
+  const sequencer = await Sequencer.start(new InMemoryCommitStore({ ...demo, elements: { ...demo.elements, ...extra, [determination.id]: determination } }));
+  const hub = new SyncHub(sequencer);
+  let notes = true;
+  const receive = jest.fn<void, [WelcomeMessage]>();
+  const conn: HubConnection = { id: "opening", send: () => {}, inProcess: { privateNotes: () => notes, receive } };
+  hub.join(conn);
+  const first = await sequencer.headSnapshot();
+  const latest = { ...first, model: { ...first.model, revision: asRevision(first.model.revision + 1) } };
+  jest.spyOn(sequencer, "headSnapshot").mockResolvedValue(latest).mockImplementationOnce(async () => {
+    setImmediate(() => {
+      notes = false;
+      if (disconnect) hub.leave(conn);
+    });
+    return first;
+  });
+  await hub.handle(conn, JSON.stringify({ type: "hello", actor: agentActor("avery", "run", "Agent"), lastRevision: -1, token: "t", modelId: demo.modelId }));
+  if (disconnect) expect(receive).not.toHaveBeenCalled();
+  else {
+    expect(receive).toHaveBeenCalledTimes(1);
+    const welcome = receive.mock.calls[0]?.[0];
+    if (!welcome) throw new Error("Missing welcome");
+    expect(welcome.model.revision).toBe(latest.model.revision);
+    expect(JSON.stringify(welcome.model)).not.toContain(NOTE);
+    expect(Object.isFrozen(welcome.model.elements["extra-0"])).toBe(true);
+  }
+  hub.leave(conn);
 });

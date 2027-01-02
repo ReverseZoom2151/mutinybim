@@ -193,7 +193,7 @@ function OnFoot({ viewer, edit, hint, liveEditActive, walk: { me, view } }: Pick
       <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
         <div className="relative size-1.5">
           {said && (
-            <div role="status" data-testid="walk-use-hint" className={cn("absolute left-1/2 flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-medium text-white shadow", hint.text ? "top-20" : "bottom-16 max-w-md", hint.driving && "pointer-coarse:hidden")}>
+            <div role="status" data-testid="walk-use-hint" className={cn("absolute left-1/2 flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm font-medium text-white shadow", hint.driving?.cycle ? "bottom-20" : hint.text ? "top-20" : "bottom-16 max-w-md", hint.driving && "pointer-coarse:hidden")}>
               {hint.usable && <kbd className="rounded bg-white px-1.5 font-bold text-black">E</kbd>}<span>{said}</span>
             </div>
           )}
@@ -238,7 +238,18 @@ function Keys({ deck, edit, viewer, hint, album, units, walk: { me, view, meet }
         className="pointer-coarse:hidden flex w-max max-w-[62%] shrink-0 flex-wrap justify-center gap-x-3 gap-y-1 self-center text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
         data-testid="walk-controls-hud"
       >
-        <WalkControls flying={flying} onPoint={point} abilities={view?.props?.walkProfile?.abilities} light={light} behind={behind} />
+        {hint.driving?.cycle ? (
+          <>
+            <span><strong>W</strong> Pedal</span>
+            <span><strong>A / D</strong> Steer</span>
+            <span><strong>Shift</strong> Sprint</span>
+            <span><strong>X</strong> Wheelie</span>
+            <span><strong>F</strong> Hop</span>
+            <span><strong>Space</strong> Brake</span>
+            <span><strong>2</strong> {behind ? 'See from your eyes' : 'See yourself'}</span>
+            <span><strong>Esc</strong> Exit</span>
+          </>
+        ) : <WalkControls flying={flying} onPoint={point} abilities={view?.props?.walkProfile?.abilities} light={light} behind={behind} />}
       </div>
     </>
   )

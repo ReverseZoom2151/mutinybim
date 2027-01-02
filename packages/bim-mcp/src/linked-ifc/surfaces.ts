@@ -294,7 +294,7 @@ export function hostedSurfaces(list: (model: string) => Promise<readonly IfcRefe
       if (!await verify()) return unavailable;
       const serviceNote = "Clash checks can use fitted axes and outside sizes for straight service runs. Verify precise clearances separately.";
       if (faceCount) return { sources, ...guard, ...(samples ? { samples } : {}), note: say(
-        `Linked IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for straight-run hard clashes, static clearance zones and stated host elevations. ${fitted ? serviceNote : "Other clash checks use bounds."} Verify openings and partial samples.`) };
+        `Linked IFC: ${count} indexed, ${skipped} skipped. ${faceCount} roof/slab faces available for hard clashes with straight runs and fittings, static clearance zones and stated host elevations. ${fitted ? serviceNote : "Other clash checks use bounds."} Verify openings and partial samples.`) };
       if (samples) return { sources, ...guard, samples, note: say(
         `Only linkedPointSamples reads mesh elevations. ${fitted ? serviceNote : "Linked clash checks and surfacesAt use bounds."} Verify partial or ambiguous samples.`) };
       if (fitted) return { sources, ...guard, note: say(`Linked IFC: ${count} indexed, ${skipped} skipped. ${serviceNote}`) };

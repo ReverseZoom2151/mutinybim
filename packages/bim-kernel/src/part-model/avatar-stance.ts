@@ -30,6 +30,8 @@ export interface StanceStep {
   readonly facing: number;
   /** Upright on their feet. Anyone else's legs go where their movement puts them. */
   readonly stands: boolean;
+  /** Seated, feet on moving supports: hip height and ankle targets in the ground frame, millimetres. */
+  readonly seatedAt?: { readonly hips: number; readonly left: Vec3Tuple; readonly right: Vec3Tuple } | undefined;
 }
 
 /** The legs as they are to be drawn, and how far whatever they hang from comes down for them to reach. */
@@ -102,8 +104,13 @@ export class AvatarStance {
     return this.feet !== null;
   }
 
-  /** `legs`: where the movement of the moment has them, or null where it can't say, asked only while they slow down and stop. Null: they stay so. */
-  step(legs: () => readonly LegPlaces[] | null, { seconds, ahead, left, turned, facing, stands }: StanceStep): Stance | null {
+  /** `legs`: where the movement of the moment has them, or null where it can't say, asked only when placing their feet. Null: they stay so. */
+  step(legs: () => readonly LegPlaces[] | null, { seconds, ahead, left, turned, facing, stands, seatedAt }: StanceStep): Stance | null {
+    if (seatedAt) {
+      this.rest();
+      const places = legs();
+      return places ? this.seated(places, seatedAt) : null;
+    }
     const speed = seconds > 0 ? Math.hypot(ahead, left) / seconds : 0;
     this.went = Math.max(speed, this.went * Math.exp(-FORGET_RATE * seconds));
     const back = (foot: Foot): Foot => carried(foot, ahead, left, turned);
@@ -186,6 +193,28 @@ export class AvatarStance {
     return feet;
   }
 
+  /** The seat carries them, both feet stay level and their knees bend forward. */
+  private seated(places: readonly LegPlaces[], at: NonNullable<StanceStep["seatedAt"]>): Stance | null {
+    const legs = places.flatMap((place, i) => {
+      const shape = this.legs[i], level = this.standing[i];
+      if (!shape || !level) return [];
+      const hip = applyMat4(place.thigh, shape.thigh.hip), knee = applyMat4(place.shin, shape.shin.knee);
+      return [{ hip, knee, own: footOf(place.foot, shape), turn: turnOf(level), thighMm: far(shape.thigh.hip, shape.thigh.knee), shinMm: far(shape.shin.knee, shape.shin.ankle) }];
+    });
+    const [a, b] = legs;
+    if (legs.length !== 2 || !a || !b) return null;
+    const dropMm = (a.hip[2] + b.hip[2]) / 2 - at.hips;
+    const left = a.hip[1] > b.hip[1] ? a : b;
+    const moves = legs.map((leg) => {
+      const top: Vec3Tuple = [leg.hip[0], leg.hip[1], leg.hip[2] - dropMm];
+      const way = less(leg === left ? at.left : at.right, top);
+      // A rider too small for the crank reaches only as far as their leg allows.
+      const long = Math.min(Math.hypot(...way), (leg.thighMm + leg.shinMm) * STRAIGHT);
+      return reachLeg(leg, top, plus(top, times(unit(way), long)), [1, 0, 0]);
+    });
+    return { dropMm, moves };
+  }
+
   private drawn(places: readonly LegPlaces[], facing: number, seconds: number): Stance {
     const legs = places.flatMap((place, i) => {
       const shape = this.legs[i], foot = this.feet?.[i];
@@ -205,18 +234,23 @@ export class AvatarStance {
     const ahead: Vec3Tuple = [Math.cos(facing) * KNEE_AHEAD, Math.sin(facing) * KNEE_AHEAD, 0];
     return {
       dropMm: this.drop,
-      moves: legs.map(({ own, hip, knee, ankle, turn, thighMm, shinMm }) => {
-        const top: Vec3Tuple = [hip[0], hip[1], hip[2] - this.drop];
-        const way = less(ankle, top), long = Math.max(Math.abs(thighMm - shinMm) + 1, Math.min(thighMm + shinMm, Math.hypot(...way))), on = unit(way);
-        const along = (thighMm ** 2 - shinMm ** 2 + long ** 2) / (2 * long), out = Math.sqrt(Math.max(0, thighMm ** 2 - along ** 2));
-        const was = plus(less(knee, hip), ahead), side = unit(less(was, times(on, dot(was, on))));
-        const bent = plus(top, plus(times(on, along), times(side, out)));
-        const thigh = arc(less(knee, hip), less(bent, top));
-        const shin = product(arc(rotated(thigh, less(own.at, knee)), less(ankle, bent)), thigh);
-        return { thigh: moving(thigh, hip, top), shin: moving(shin, knee, bent), foot: moving(product(turn, conjugate(own.turn)), own.at, ankle) };
+      moves: legs.map((leg) => {
+        const { hip, knee, ankle } = leg;
+        return reachLeg(leg, [hip[0], hip[1], hip[2] - this.drop], ankle, plus(less(knee, hip), ahead));
       }),
     };
   }
+}
+
+/** Bend the two bones toward the pole, keeping their lengths and the given foot orientation. */
+function reachLeg({ own, hip, knee, turn, thighMm, shinMm }: { own: Foot; hip: Vec3Tuple; knee: Vec3Tuple; turn: Quat; thighMm: number; shinMm: number }, top: Vec3Tuple, ankle: Vec3Tuple, pole: Vec3Tuple) {
+  const way = less(ankle, top), long = Math.max(Math.abs(thighMm - shinMm) + 1, Math.min(thighMm + shinMm, Math.hypot(...way))), on = unit(way);
+  const along = (thighMm ** 2 - shinMm ** 2 + long ** 2) / (2 * long), out = Math.sqrt(Math.max(0, thighMm ** 2 - along ** 2));
+  const side = unit(less(pole, times(on, dot(pole, on))));
+  const bent = plus(top, plus(times(on, along), times(side, out)));
+  const thigh = arc(less(knee, hip), less(bent, top));
+  const shin = product(arc(rotated(thigh, less(own.at, knee)), less(ankle, bent)), thigh);
+  return { thigh: moving(thigh, hip, top), shin: moving(shin, knee, bent), foot: moving(product(turn, conjugate(own.turn)), own.at, ankle) };
 }
 
 /** Which bodies of a part go with each piece of its two legs, and where those turn. */

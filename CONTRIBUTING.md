@@ -27,6 +27,9 @@ In Codex CLI or the IDE, invoke `$design-contributor`, `$kernel-lens` or
 [MutinyBIM Review](plugins/mutinybim-review/plugin.json) loads these
 guides from a single commit on main at the start of a task.
 The plugin adds no model connection. Only the entry points are packaged.
+Cursor (Grok Build) lists it in `.cursor-plugin/marketplace.json`; keep that
+entry and `plugins/mutinybim-review/.cursor-plugin/plugin.json` in step with
+the portable manifest.
 Build the archive from a reviewed commit with the following command.
 
 ```sh

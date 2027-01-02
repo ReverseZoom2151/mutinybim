@@ -2045,10 +2045,11 @@ function SharedPdfChoices({ assistant, models, choices }: {
   const count = models.filter(model => choices.get(model.id)?.enabled).length;
   return (
     <details className="w-full border-t border-(--mutiny-border) pt-3 text-sm">
-      <summary className="cursor-pointer font-semibold">Shared PDF uploads · {count ? `Allowed on ${count} of ${models.length} models` : "Ask every time"}</summary>
+      <summary className="cursor-pointer font-semibold">Shared PDF uploads · {count ? `PDF overrides on ${count} of ${models.length} models` : "Project rules and overrides"}</summary>
       <p className="my-3">
         Allow this connection to add new PDFs without asking each time. Everyone with model access can read them on all branches.
         Files use your storage quota. Each choice takes effect immediately and stays on until you revoke it or disconnect.
+        Project YOLO allows new shared PDFs, DWGs and DXFs. Ask every time overrides this rule for all three formats. Allow PDF uploads grants only PDFs independently.
         File changes, deletions and model edits keep their existing rules.
       </p>
       {models.map(model => {
@@ -2056,16 +2057,25 @@ function SharedPdfChoices({ assistant, models, choices }: {
         const allowed = choice?.enabled === true;
         const label = allowed ? "Revoke PDF permission" : "Allow PDF uploads";
         return (
-          <ConfirmForm key={model.id} action={`/connect/assistants/${assistant.id}/shared-pdfs`}
-            question={allowed ? `Ask again before adding PDFs to ${model.name}?` :
-              `Allow ${assistant.client_name} to add PDFs to ${model.name} without asking each time? Everyone with access can read them on all branches.`}
-            className="flex flex-wrap items-center gap-2 border-t border-(--mutiny-border) py-2">
-            <input type="hidden" name="model" value={model.id} />
-            <input type="hidden" name="previous" value={choice?.version ?? "initial"} />
-            <input type="hidden" name="action" value={allowed ? "ask" : "allow"} />
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{model.name} <span className="text-(--mutiny-muted)">{model.id}</span></span>
-            <Button type="submit" size="sm" variant="outline" aria-label={`${label} for ${model.name}`}>{label}</Button>
-          </ConfirmForm>
+          <div key={model.id} className="flex flex-wrap items-center gap-2 border-t border-(--mutiny-border) py-2">
+            <ConfirmForm action={`/connect/assistants/${assistant.id}/shared-pdfs`}
+              question={allowed ? `Ask again before adding PDF, DWG or DXF files to ${model.name}?` :
+                `Allow ${assistant.client_name} to add PDFs to ${model.name} without asking each time? Everyone with access can read them on all branches.`}
+              className="flex flex-1 flex-wrap items-center gap-2">
+              <input type="hidden" name="model" value={model.id} />
+              <input type="hidden" name="previous" value={choice?.version ?? "initial"} />
+              <input type="hidden" name="action" value={allowed ? "ask" : "allow"} />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{model.name} <span className="text-(--mutiny-muted)">{model.id} · {choice ? allowed ? "Allowed" : "Ask every time" : "Follows project rule"}</span></span>
+              <Button type="submit" size="sm" variant="outline" aria-label={`${label} for ${model.name}`}>{label}</Button>
+            </ConfirmForm>
+            {!choice && <ConfirmForm action={`/connect/assistants/${assistant.id}/shared-pdfs`}
+              question={`Always ask before adding PDF, DWG or DXF files to ${model.name}, even under Project YOLO?`}>
+              <input type="hidden" name="model" value={model.id} />
+              <input type="hidden" name="previous" value="initial" />
+              <input type="hidden" name="action" value="ask" />
+              <Button type="submit" size="sm" variant="outline" aria-label={`Always ask for PDF uploads to ${model.name}`}>Ask every time</Button>
+            </ConfirmForm>}
+          </div>
         );
       })}
     </details>

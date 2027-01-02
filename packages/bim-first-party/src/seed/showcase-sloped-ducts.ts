@@ -93,6 +93,11 @@ export function showcaseSlopedDuctSheet(model: ModelState): readonly Command[] {
       type: "add_drawing_item", itemId: `tag-${elementId}`, ownerId: SLOPED_DUCT_PLAN, shape: "tag", points: [pt(X0 + Number(x) * FT, Y0 + 2 * FT)],
       tag: { elementId: String(elementId), template: "duct_size", leader: true, anchorT: 0.5, mask: true },
     })),
+    {
+      type: "add_drawing_item", itemId: "tag-m209-exhaust-elbow", ownerId: SLOPED_DUCT_SECTION, shape: "tag",
+      points: [pt(9 * FT, GREASE_LOW_MM + 2.5 * FT)],
+      tag: { elementId: `${GREASE_DUCT}-f1`, template: "duct_size", leader: true, mask: true },
+    },
     { type: "place_viewport", viewportId: planVp, sheetId: SHORT_LEG_SHEET, viewId: SLOPED_DUCT_PLAN, center: { x: 145, y: 500 }, scale: 48 },
     { type: "place_viewport", viewportId: sectionVp, sheetId: SHORT_LEG_SHEET, viewId: SLOPED_DUCT_SECTION, center: { x: 360, y: 500 }, scale: 48 },
     { type: "place_viewport", viewportId: threeVp, sheetId: SHORT_LEG_SHEET, viewId: SLOPED_DUCT_3D, center: { x: 600, y: 500 }, scale: 48 },

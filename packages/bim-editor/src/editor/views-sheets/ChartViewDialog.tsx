@@ -162,11 +162,19 @@ export function ChartViewDialog({
   const columns = sourceInspection.ok ? sourceInspection.columns : []
 
   const activeSpace = useMemo(() => chartSpace(draft.space), [draft.space])
-  const extraColumns = useMemo(() => new Map(draft.extraSources.map((source) => {
+  const extraInspections = useMemo(() => new Map(draft.extraSources.map((source) => {
     const read = inspectChartSource(model, source.source, source.params ?? {})
-    return [source.id, read.ok ? read.columns : []] as const
+    return [source.id, read] as const
   })), [model, draft.extraSources])
-  const columnsFor = (source: string) => source === draft.primarySourceId ? columns : extraColumns.get(source) ?? []
+  const inspectionFor = (source: string) => source === draft.primarySourceId ? sourceInspection : extraInspections.get(source)
+  const columnsFor = (source: string) => {
+    const inspection = inspectionFor(source)
+    return inspection?.ok ? inspection.columns : []
+  }
+  const hasElementRows = (source: string) => {
+    const inspection = inspectionFor(source)
+    return inspection?.ok && inspection.hasElementRows
+  }
 
   const built = useMemo(() => buildChartDefinition(draft), [draft])
   const previewEval = useMemo(
@@ -183,7 +191,7 @@ export function ChartViewDialog({
       nextSourceType === 'table' ? tableDraftToParams(nextTable) : (nextChoices[0]?.params ?? {})
     const inspected = inspectChartSource(model, nextSourceType, nextParams)
     const cols = inspected.ok ? inspected.columns : []
-    const suggested = suggestLayerFields(draft.space, cols)
+    const suggested = suggestLayerFields(draft.space, cols, inspected.ok && inspected.hasElementRows)
     setDraft((prev) => ({
       ...prev,
       sourceType: nextSourceType,
@@ -205,13 +213,18 @@ export function ChartViewDialog({
     const inspected = inspectChartSource(model, draft.sourceType, choice.params)
     const cols = inspected.ok ? inspected.columns : []
     const colIds = new Set(cols.map((c) => c.id))
-    const suggested = suggestLayerFields(draft.space, cols)
+    const previous = suggestLayerFields(draft.space, columns, hasElementRows(draft.primarySourceId))
+    const suggested = suggestLayerFields(draft.space, cols, inspected.ok && inspected.hasElementRows)
     setDraft((prev) => ({
       ...prev,
       sourceParams: choice.params,
       layers: prev.layers.map((layer) => {
         if (layer.source !== prev.primarySourceId) return layer
         const stillValid = Object.values(layer.fields).every((colId) => colIds.has(colId))
+        const followsSuggestion = layer.mark === previous.mark && layer.aggregate === previous.aggregate &&
+          Object.keys(layer.fields).length === Object.keys(previous.fields).length &&
+          Object.entries(previous.fields).every(([key, value]) => layer.fields[key] === value)
+        if (stillValid && followsSuggestion && previous.mark !== suggested.mark) return { ...layer, mark: suggested.mark }
         return stillValid ? layer : { ...layer, ...suggested, positionIndex: undefined, stacked: false }
       }),
     }))
@@ -226,7 +239,7 @@ export function ChartViewDialog({
       spaceOptions: undefined,
       layers: prev.layers.map((layer) => ({
         ...layer,
-        ...suggestLayerFields(nextSpaceId, columnsFor(layer.source)),
+        ...suggestLayerFields(nextSpaceId, columnsFor(layer.source), hasElementRows(layer.source)),
         positionIndex: undefined,
         stacked: false,
       })),
@@ -257,7 +270,7 @@ export function ChartViewDialog({
   }
 
   const addLayer = () => {
-    const suggested = suggestLayerFields(draft.space, columns)
+    const suggested = suggestLayerFields(draft.space, columns, hasElementRows(draft.primarySourceId))
     setDraft((prev) => ({
       ...prev,
       layers: [

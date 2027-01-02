@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OBB } from "three/examples/jsm/math/OBB.js";
-import { DEFAULT_DRIVE_FORWARD_DEG, DRIVE_START, driveFollowers, driveHeading, driverEyeMm, driverFootMm, driveSeat, driveSeatMove, easeDrive, travelDrive, type DrivenGrip, type DriveFloor, type DriveFollowers, type DriveInput, type DrivePose, type DriveState, type DriveTravel, type PartDrive, type PartInstance, type PartTypeDefinition, type ResolvedBody } from "@permitzip/bim-kernel";
+import { CYCLE_GROUNDED, cycleLift, stepCycle, type CycleMotion, DEFAULT_DRIVE_FORWARD_DEG, DRIVE_START, driveFollowers, driveHeading, driverEyeMm, driverFootMm, driveSeat, driveSeatMove, easeDrive, travelDrive, type DrivenGrip, type DriveFloor, type DriveFollowers, type DriveInput, type DrivePose, type DriveState, type DriveTravel, type PartDrive, type PartInstance, type PartTypeDefinition, type ResolvedBody } from "@permitzip/bim-kernel";
 import type { HandHold, Held } from "./walk-grip";
 import { handGrip, METRES } from "./walk-hold";
 import type { DriveStop } from "./walk-guard";
@@ -295,7 +295,7 @@ export class DrivenPart {
     if (this.standsAs !== bodies.definition) {
       const length = all.max.x - all.min.x;
       this.back = all.min.x + 0.2 * length;
-      this.front = all.min.x + 0.6 * length;
+      this.front = all.min.x + (this.drive.cycle ? 0.8 : 0.6) * length;
       this.standsAs = bodies.definition;
     }
     if (this.drive.onFoot) {
@@ -471,14 +471,67 @@ export class DrivenPart {
     for (const [x, z] of spots) yield new THREE.Vector3(x, up, z).applyMatrix4(this.here);
   }
 
+  private motion = CYCLE_GROUNDED;
+
+  /** Positive when the front of the seat is higher, including the road angle. */
+  pitch(): number {
+    const { front, back } = this.raised(this.drawn);
+    return Math.atan2(front - back, this.front - this.back);
+  }
+
+  lifted(): boolean {
+    return this.motion.elapsed > 0 || this.motion.wheelie > 0;
+  }
+
+  /** A wheelie rotates about the rear contact. Keep the actual support heights
+   * separate so the next road probe still finds the same ground under a hop. */
+  private raised(ends: Ends, motion: CycleMotion = this.motion): Ends {
+    if (!motion.elapsed && !motion.wheelie) return ends;
+    const { riseM, pitch } = cycleLift(motion);
+    const span = this.front - this.back;
+    const slope = Math.atan2(ends.front - ends.back, span);
+    const back = ends.back + riseM;
+    return { back, front: back + span * Math.tan(THREE.MathUtils.clamp(slope + pitch, -1, 1)) };
+  }
+
+  private pedal(input: DriveInput, seconds: number, near: THREE.Object3D[]): boolean {
+    const before = this.motion;
+    const next = stepCycle(before, input, this.state.speedMmPerSec, seconds);
+    if (next.elapsed === before.elapsed && next.wheelie === before.wheelie) {
+      this.motion = next;
+      return false;
+    }
+    // Check the sweep as well as the road under the tires. Include the seated
+    // rider so a low beam can prevent a hop even while the frame clears it.
+    const start: Stand = { pose: this.state, drawn: this.raised(this.drawn), floor: this.floor, bodies: this.withRider() };
+    const end = { ...start, drawn: this.raised(this.drawn, next) };
+    this.motion = this.liftBlocked(start, end, near) ? { ...CYCLE_GROUNDED, held: next.held } : next;
+    return true;
+  }
+
+  /** The bottom corner of the tire's bounding box dips below the rear
+   * contact as the front rises. Road travel already checks these faces. */
+  private liftBlocked(from: Stand, to: Stand, near: THREE.Object3D[]): boolean {
+    const road = this.frame.elements[13] + Math.max(from.floor.back, from.floor.front, to.floor.back, to.floor.front) + TOUCH_M;
+    return !!this.comesInto(from, to, near, [], (_, face) => face.corners.every(p => p.y <= road) && !steep(face));
+  }
+
+  private withRider(): readonly THREE.Box3[] {
+    const head = this.eyeAt.clone();
+    const rider = new THREE.Box3().setFromCenterAndSize(head, new THREE.Vector3(0.4, 0.2, 0.48));
+    rider.min.y -= 0.72;
+    return [...this.pieces(), rider];
+  }
+
   /** Move for one frame. True when it went anywhere or is still settling on the floor. `near` reads what is around its middle. */
   step(input: DriveInput, seconds: number, near: (radius: number) => THREE.Object3D[]): boolean {
     const before = this.state;
     if (this.drive.topSpeedMmPerSec === 0) return false;
     this.travel = { rolledMm: 0, seconds };
     const idle = before.speedMmPerSec === 0 && input.throttle === 0 && input.steer === 0;
+    const cycling = this.drive.cycle && (input.hop || input.wheelie || this.lifted() || this.motion.held);
+    const around = !idle || cycling ? near(this.reach()) : [];
     if (!idle) {
-      const around = near(this.reach());
       this.last = before;
       this.met = null;
       ({ state: this.state, travel: this.travel } = travelDrive(this.drive, before, input, seconds, (pose) => this.fits(pose, around)));
@@ -486,7 +539,8 @@ export class DrivenPart {
       this.comeClear(around);
     }
     const settling = this.level(1 - Math.exp(-seconds * LEVEL_RATE));
-    if (this.state === before && !settling) return false;
+    const lifting = cycling && this.pedal(input, this.travel.seconds, around);
+    if (this.state === before && !settling && !lifting) return false;
     this.place(this.state);
     return true;
   }
@@ -530,7 +584,8 @@ export class DrivenPart {
 
   /** The floor under it, to tell others. */
   floorNow(): DriveFloor {
-    return { backMm: this.floor.back / MM, frontMm: this.floor.front / MM };
+    const { back, front } = this.raised(this.floor);
+    return { backMm: back / MM, frontMm: front / MM };
   }
 
   /**
@@ -612,6 +667,10 @@ export class DrivenPart {
     if (met) this.stop(this.wayTo(this.last, pose), met.thing);
     if (met) this.met ??= { from: this.last, to: pose, by: { hit: met.hit } };
     if (met) return false;
+    if (this.lifted()) {
+      const up = { ...easing, drawn: this.raised(this.drawn), bodies: this.withRider() };
+      if (this.liftBlocked(up, { ...up, pose, floor, drawn: this.raised(floor) }, near)) return false;
+    }
     const feet = this.onFoot && this.feetAt(pose, near);
     const walker = this.walkerMeets(pose, feet, near);
     if (walker) {
@@ -982,7 +1041,7 @@ export class DrivenPart {
   }
 
   private place(pose: DrivePose): void {
-    this.hereAt(pose, this.drawn, this.here);
+    this.hereAt(pose, this.raised(this.drawn), this.here);
     this.carry.multiplyMatrices(this.here, this.unframe);
     this.placeHands();
   }
