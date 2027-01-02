@@ -936,7 +936,10 @@ remains in Files even if conversion fails. The converter runs in a separate
 process with a ten-minute timeout, one conversion at a time. Only successful
 conversions update the shared reference. A model can have 50 references and
 50 versions per reference. All branches see the same references. Unlinking
-clears converted views while retaining the uploaded sources.
+clears converted views. Managed uploads remain in Files. Default disk storage
+deletes sources no other link uses. Save every original IFC version
+you need before unlinking. A native branch shares the same links and cannot
+restore their history.
 
 Hosted floor and reflected ceiling plans use the current IFC source at its
 saved placement. Choose a linked storey in **View properties → Linked models**
@@ -1093,8 +1096,31 @@ through the same service as **Link a model** and `mutiny files ifc-link` (one
 conversion at a time, up to 10 minutes). Long conversions return
 `status: "pending"` (`waiting_for: "converting"`) so the assistant can poll
 with the exact same `apply_with.args` or list files again; concurrent
-conversions and invalid IFC files return clear refusals. Adding a new version
-to an existing link and unlinking stay in **Linked models** and the CLI.
+conversions and invalid IFC files return clear refusals. Use **Linked models** or the CLI to
+add a new version to an existing link.
+
+To unlink one shared reference, open `bim_script_reference({topic:"ifc-unlink"})`.
+On a disposable Web copy of Showcase, link the Studio IFC used on E-101. Check
+the list for the exact reference ID and compare the preview with Linked models.
+
+```ts
+const target = { model_id, branch: "main", script: { key: "host.ifc-unlink", version: "1" } };
+await bim_check_output(target);
+const { references } = await bim_run_script(target);
+const ref = references.find(r => r.referenceId === selectedReferenceId);
+if (!ref) throw new Error("List links again and select a current reference.");
+const preview = await bim_run_script({ ...target, values: {
+  referenceId: ref.referenceId, expectedVersionId: ref.currentVersionId,
+  expectedReferenceRevision: ref.referenceRevision,
+} });
+```
+
+Check the label, version count and source retention warning with the person.
+Unlinking affects **all branches** and removes every version of the selected
+link. Native elements remain. With edit access, pass `preview.apply_with.args`
+unchanged to `bim_apply_output` for human approval. List again and reload
+Linked models to verify that the other references remain. If the model or link
+has changed, get a fresh preview and decision.
 
 For personal storage, configure the linked-host encryption key. Under
 **Settings → Storage → Bring your own bucket**, connect a private AWS S3,

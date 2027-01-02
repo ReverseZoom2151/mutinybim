@@ -21,6 +21,7 @@ import { asElementId } from "@permitzip/bim-kernel";
 import { AgentSession, SyncClient } from "@permitzip/bim-sync";
 import { WebSocket } from "ws";
 import { createUploads } from "../src/uploads";
+import { diskIfcReferences } from "../src/ifc-disk-store";
 import { ifcReferences, placement, withIfcVersion } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
 import { webRest } from "../src/db-supabase";
@@ -1270,6 +1271,103 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(await settings()).toContain("Allow PDF uploads");
   } finally { await client.close(); await reader.close(); }
 }, 60_000);
+
+test("hosted IFC unlink removes only the reviewed link through the Web MCP approval gate", async () => {
+  const owner = await signUp("owner@example.test", "Owner");
+  const model = await makeModel(owner, "Studio");
+  const viewer = await signUp("viewer@example.test", "Viewer");
+  const ownerId = (await app!.db.userByEmail("owner@example.test"))!.id;
+  const viewerId = (await app!.db.userByEmail("viewer@example.test"))!.id;
+  const store = diskIfcReferences(path.join(dataDir, "linked-ifc"));
+  const uploads = store.ifcUploads!;
+  const bytes = await readFile(new URL("../../../scripts/bim/studio.ifc", import.meta.url));
+  const yes = async () => true;
+  const uploadIfc = async (discipline: "architecture" | "mep") => {
+    const upload = await uploads.start(ownerId, model, { name: discipline + ".ifc", category: "ifc", size: bytes.length });
+    if (!upload || upload === "full") throw new Error("Missing upload target");
+    const fileId = upload.id;
+    expect(await uploads.receive(ownerId, model, fileId, bytes.length, (async function* () { yield bytes; })(), yes)).toBe(true);
+    expect(await uploads.finish(ownerId, (await uploads.find(model, fileId, "edit", ownerId))!, yes)).toBe("ok");
+    return (await uploads.find(model, fileId, "edit"))!;
+  };
+  const link = async (discipline: "architecture" | "mep", fileId: string, referenceId?: string) => {
+    const saved = await store.change(model, ownerId, "Owner", { action: "link", fileId, label: discipline, discipline, referenceId }, yes);
+    if (!saved) throw new Error("Missing link");
+    return { referenceId: saved.referenceId, expectedVersionId: saved.versionId, expectedReferenceRevision: referenceId ? 2 : 1 };
+  };
+  // One earlier version shares its source with the sibling. The current version has its own upload.
+  const shared = await uploadIfc("architecture"), unique = await uploadIfc("mep");
+  const arch = await link("architecture", shared.id), old = await link("mep", shared.id);
+  const mep = await link("mep", unique.id, old.referenceId);
+  const nativeBefore = JSON.stringify(await app!.models.head(model));
+  expect(nativeBefore).toBeTruthy();
+  let action: BoxAnswer = "decline";
+  const asked: string[] = [];
+  let changeDuringApproval = false;
+  const client = await connect((await signInAssistant(owner)).access, "/mcp", async message => {
+    asked.push(message);
+    // Immediate declines are treated as a missing client prompt and leave a pending web approval.
+    if (action === "decline") await new Promise(resolve => setTimeout(resolve, 1_700));
+    if (changeDuringApproval) await store.change(model, ownerId, "Owner",
+      { action: "update", referenceId: mep.referenceId, patch: { adjustment: { x: 1, y: 0, z: 0, rotationDeg: 0 } } }, yes);
+    return action;
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+  const call = async (name: string, args: Record<string, unknown>, who = client) =>
+    JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+  try {
+    expect((await client.listTools()).tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+    const script = { key: "host.ifc-unlink", version: "1" };
+    for (const search of ["ifc-unlink", "unlink", "unlink IFC", "remove IFC link", "detach IFC", "unlink IFC model", "remove linked IFC", "unlink an IFC reference"]) {
+      expect(await call("bim_script_reference", { search })).toMatchObject({ script });
+    }
+    const target = { model_id: model, branch: "main", script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    expect(await call("bim_run_script", target, reader)).toMatchObject({ status: "refused" });
+    expect(await app!.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+    expect((await call("bim_run_script", target, reader)).references).toHaveLength(2);
+    const request = { ...target, values: mep };
+    for (const bad of [{ ...request, branch: "other" }, { ...request, values: { ...mep, x: 0 } },
+      { ...request, values: { ...mep, expectedVersionId: arch.expectedVersionId } }]) {
+      expect(await call("bim_run_script", bad)).toMatchObject({ status: "refused" });
+    }
+    expect(await call("bim_run_script", request, reader)).toMatchObject({ status: "refused" });
+    const preview = await call("bim_run_script", request);
+    expect(preview).toMatchObject({ status: "preview", nothing_changed: true, before: { label: "mep", versions: 2 }, after: null,
+      apply_with: { args: { changes: { creates: 0, edits: 0, deletes: 1 } } } });
+    const { tool, args } = preview.apply_with;
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect(await call(tool, { ...args, values: arch })).toMatchObject({ status: "refused" });
+    expect(asked).toHaveLength(0);
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(asked[0]).toContain(mep.referenceId);
+    expect(asked[0]).toContain("all branches");
+    expect(asked[0]).toContain("source");
+    expect(asked[0]).toContain("original IFC");
+    action = "accept";
+    changeDuringApproval = true;
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(await store.session(model)).toHaveLength(2);
+    expect(await uploads.find(model, unique.id, "edit")).toBeTruthy();
+    changeDuringApproval = false;
+    const next = await call("bim_run_script", { ...target, values: { ...mep, expectedReferenceRevision: 3 } });
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "saved", unlinked: mep.referenceId });
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "refused" });
+    const fresh = await connect((await signInAssistant(owner)).access);
+    try {
+      expect((await call("bim_run_script", target, fresh)).references).toMatchObject([{ referenceId: arch.referenceId }]);
+      const panel = await fetch(base + "/api/models/" + model + "/uploads/ifc", { headers: { cookie: owner } });
+      expect(await panel.json()).toMatchObject({ references: [{ id: arch.referenceId }] });
+      expect(await store.session(model)).toMatchObject([{ id: arch.referenceId, discipline: "architecture" }]);
+      const retained = await uploads.open(shared);
+      if (!retained) throw new Error("Shared source missing");
+      expect(Buffer.from(await new Response(retained.body).arrayBuffer())).toEqual(bytes);
+      expect(await uploads.find(model, unique.id, "edit")).toBeNull();
+      expect(await uploads.open(unique)).toBeNull();
+      expect(JSON.stringify(await app!.models.head(model))).toBe(nativeBefore);
+    } finally { await fresh.close(); }
+  } finally { await client.close(); await reader.close(); }
+}, 120_000);
 
 test("hosted IFC placement pins Main, link, version and adjustment through approval and Update file", async () => {
   await app?.close();
