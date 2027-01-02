@@ -167,6 +167,16 @@ describe("paper black on white", () => {
     expect(result.findings[0]?.detail).toContain("not white");
   });
 
+  it("measures ink over the page and leaves invisible text unchecked", () => {
+    const ink = (value: number, alpha: number) => checkPaperBlackOnWhite(sample({
+      paper: { state: "known", bg: [255, 255, 255], bgAlpha: 1, texts: [{ fill: [value, value, value], alpha }], textsCapped: false },
+    })).outcome;
+    expect(ink(0, 0.1)).toBe("fail");
+    expect(ink(230, 1)).toBe("fail");
+    expect(ink(0, 0.8)).toBe("pass");
+    expect(ink(0, 0)).toBe("unknown");
+  });
+
   it("fails nearly white drawing text on the paper", () => {
     const result = checkPaperBlackOnWhite(sample({ paper: { state: "known", bg: [255, 255, 255], bgAlpha: 1, texts: [{ fill: [0, 0, 0], alpha: 1 }, { fill: [250, 250, 250], alpha: 1 }], textsCapped: false } }));
     expect(result.outcome).toBe("fail");
@@ -192,6 +202,20 @@ describe("into the Visual QC report", () => {
   it("uses the contrast ids the Showcase collector already requests", () => {
     expect(screenThemeCheckId("contrast", "dark", 1024)).toBe("contrast-dark-1024");
     expect(loadSnapshot().requestedChecks?.map((c) => c.id)).toContain("contrast-dark-1024");
+  });
+
+  it("keeps required regions on a rerun, even when the visible controls pass", () => {
+    const snapshot = loadSnapshot();
+    const id = "contrast-dark-1024";
+    const requestedChecks = [{ id, regionIds: ["missing-panel"], ran: false, skipReason: "old reason" }];
+    const results = runScreenThemeChecks(sample({
+      theme: "dark", viewportWidthPx: 1024, controls: [control({ fg: LIGHT_TEXT, bg: { state: "known", rgb: DARK_PANEL } })],
+    }));
+    const updated = mergeScreenThemeChecks({ ...snapshot, requestedChecks }, results);
+    const check = updated.requestedChecks?.find((item) => item.id === id);
+    expect(check).toMatchObject({ ran: true, regionIds: ["missing-panel"] });
+    expect(check?.skipReason).toBeUndefined();
+    expect(buildVisualQcReport(updated).coverage.skippedChecks.some((item) => item.checkId === id)).toBe(true);
   });
 
   it("fills in the requested contrast check instead of adding a twin, and adds the other two", () => {

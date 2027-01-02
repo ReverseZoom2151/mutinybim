@@ -345,7 +345,14 @@ export function checkPaperBlackOnWhite(sample: ScreenThemeSample): ScreenThemeCh
       unreadable += 1;
       continue;
     }
-    if (text.alpha > VISIBLE_ALPHA && rgbContrastRatio(text.fill, WHITE) < NEAR_WHITE_CONTRAST) nearWhite += 1;
+    const { alpha, fill } = text;
+    if (alpha <= VISIBLE_ALPHA) {
+      unreadable += 1;
+      continue;
+    }
+    // Measure the displayed ink, including the paper showing through it.
+    const channel = (i: 0 | 1 | 2) => Math.round(fill[i] * alpha + WHITE[i] * (1 - alpha));
+    if (rgbContrastRatio([channel(0), channel(1), channel(2)], WHITE) < NEAR_WHITE_CONTRAST) nearWhite += 1;
   }
   const findings: ScreenThemeFinding[] = [];
   const white = paper.bg.every((v) => v === 255) && paper.bgAlpha >= OPAQUE;
@@ -429,7 +436,13 @@ export function mergeScreenThemeChecks(
 ): VisualQcRunSnapshot {
   const entries = results.map(toVisualQcEntries);
   const replaced = new Map(entries.map(({ check }) => [check.id, check]));
-  const kept = (snapshot.requestedChecks ?? []).map((check) => replaced.get(check.id) ?? check);
+  const kept = (snapshot.requestedChecks ?? []).map((check) => {
+    const result = replaced.get(check.id);
+    if (!result) return check;
+    // A fresh result supersedes the old skip reason, never the regions
+    // that the requested screenshot must cover.
+    return check.regionIds ? { ...result, regionIds: check.regionIds } : result;
+  });
   const existing = new Set(kept.map((check) => check.id));
   const added = entries.map(({ check }) => check).filter((check) => !existing.has(check.id));
   const newIds = new Set(replaced.keys());
