@@ -197,6 +197,10 @@ export const charts = {
   schedule(viewId: string): ChartDataSpec {
     return { source: "schedule", params: { viewId } };
   },
+  /** Numeric lines of a live calculation block placed on a sheet: give the drawing item's id. Fields are `label`, `value`, `part`, `key`, `unit`. */
+  calculation(blockId: string): ChartDataSpec {
+    return { source: "calculation", params: { blockId } };
+  },
   /** A small table typed into the chart. It always prints TYPED VALUES: chart a schedule or a calculation when the model has the numbers. */
   table(spec: ChartTableSpec): ChartDataSpec {
     return { source: "table", params: { columns: spec.columns, rows: spec.rows } };

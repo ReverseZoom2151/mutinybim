@@ -12269,6 +12269,14 @@ export default defineScript({
     topics: ["chart", "chart data", "schedule chart", "graph a schedule"],
   },
   {
+    name: "charts.calculation",
+    summary: "The evaluated numeric lines (inputs, lookups and steps) of a live calculation block placed on a sheet. Give the block drawing item's id (`charts.sources(ctx)` lists all placed calculation blocks). Columns are `label`, `value`, `part`, `key` and `unit`; when every line shares one physical unit kind, `value` converts automatically between imperial and metric.",
+    signature: "calculation(blockId: string): ChartDataSpec",
+    example: chartLayout(`    const calcSource = charts.sources(ctx).find((s) => s.id === "calculation");\n    const first = calcSource?.choices[0];\n    if (!first) return ctx.report("charts", "No calculation block in this model.");\n    const id = charts.create(ctx, { name: "Calculation Summary", data: charts.calculation(String(first.params.blockId)), layers: [{ mark: "bar", fields: { x: "label", y: "value" }, aggregate: "sum" }] });\n    ctx.report("Chart values", charts.values(ctx, id));`, "{ all: true }"),
+    searchPhrases: ["chart a calculation", "plot a calculation block", "graph a calculation sheet", "calculation chart source"],
+    topics: ["chart", "chart data", "calculation chart", "calc block chart", "calculation", "live chart"],
+  },
+  {
     name: "charts.table",
     summary: "A small table typed into a chart (24 columns, 2,000 rows), for numbers the model doesn't hold. The chart prints TYPED VALUES. When the model has the numbers, chart a schedule instead.",
     signature: "table(spec: ChartTableSpec): ChartDataSpec",
@@ -12291,10 +12299,11 @@ export default defineScript({
   },
   {
     name: "charts.sources",
-    summary: "Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.",
+    summary: "Every kind of data a chart can read in this model, add-ons' included (schedules, calculations, typed tables, plumbing Hunter/friction curves, civil inlet capacity, mechanical cooling/air states, and thermal CO2 ventilation and staged-unit runs), with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.",
     signature: "sources(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly choices: readonly { readonly label: string; readonly group?: string; readonly params: Readonly<Record<string, unknown>> }[] }[]",
     example: chartLayout(`    ctx.report("Chart data", charts.sources(ctx).map((s) => ({ id: s.id, label: s.label, choices: s.choices.length })));`, "{ kinds: [\"view\"] }"),
-    topics: ["chart", "chart data", "chart sources", "what can I chart"],
+    searchPhrases: ["list chart sources", "what chart sources are available", "unit ventilation chart source", "staged unit chart source"],
+    topics: ["chart", "chart data", "chart sources", "what can I chart", "calculation", "unit ventilation", "staged unit", "co2 chart"],
   },
   {
     name: "charts.spaces",

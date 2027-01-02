@@ -8,10 +8,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`charts.create`](#chartscreate): Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place.
 - [`charts.schedule`](#chartsschedule): The rows of a list schedule as a chart's data, live.
+- [`charts.calculation`](#chartscalculation): The evaluated numeric lines (inputs, lookups and steps) of a live calculation block placed on a sheet.
 - [`charts.table`](#chartstable): A small table typed into a chart (24 columns, 2,000 rows), for numbers the model doesn't hold.
 - [`charts.values`](#chartsvalues): What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units (with each point's `size` when a scatter layer sizes them, and `size` for what the sizes mean and the values its legend prints), reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it.
 - [`charts.update`](#chartsupdate): Replaces what a chart shows (data, layers, axes, references), keeping its view, name, size and place on the sheet.
-- [`charts.sources`](#chartssources): Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each.
+- [`charts.sources`](#chartssources): Every kind of data a chart can read in this model, add-ons' included (schedules, calculations, typed tables, plumbing Hunter/friction curves, civil inlet capacity, mechanical cooling/air states, and thermal CO2 ventilation and staged-unit runs), with what there is to pick from each.
 - [`charts.spaces`](#chartsspaces): The axis systems a chart can use in this model (`xy`, and any an add-on brings, such as `mech.psychrometric`), with the sets of fields that place a point on each, and the curves (`guides`) a reference can follow besides `x` and `y`, such as `relative_humidity`.
 
 ## charts.create
@@ -192,6 +193,38 @@ export default defineScript({
     ctx.report("Room area by level", drawn.series.map((s) => ({ room: s.label, areaSqFt: s.points.map((p) => Math.round((p?.y ?? 0) - (p?.from ?? 0))) })));
     ctx.report("What prints under each chart", { area: charts.values(ctx, area).statuses, load: charts.values(ctx, load).statuses });
     ctx.label("Two charts on G-101");
+  },
+});
+```
+
+</details>
+
+## charts.calculation
+
+The evaluated numeric lines (inputs, lookups and steps) of a live calculation block placed on a sheet. Give the block drawing item's id (`charts.sources(ctx)` lists all placed calculation blocks). Columns are `label`, `value`, `part`, `key` and `unit`; when every line shares one physical unit kind, `value` converts automatically between imperial and metric.
+
+```ts
+calculation(blockId: string): ChartDataSpec
+```
+
+Topics: chart, chart data, calculation chart, calc block chart, calculation, live chart
+
+Search phrases: chart a calculation, plot a calculation block, graph a calculation sheet, calculation chart source
+
+<details><summary>Example script</summary>
+
+```ts
+import { charts, defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const calcSource = charts.sources(ctx).find((s) => s.id === "calculation");
+    const first = calcSource?.choices[0];
+    if (!first) return ctx.report("charts", "No calculation block in this model.");
+    const id = charts.create(ctx, { name: "Calculation Summary", data: charts.calculation(String(first.params.blockId)), layers: [{ mark: "bar", fields: { x: "label", y: "value" }, aggregate: "sum" }] });
+    ctx.report("Chart values", charts.values(ctx, id));
   },
 });
 ```
@@ -410,13 +443,15 @@ export default defineScript({
 
 ## charts.sources
 
-Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.
+Every kind of data a chart can read in this model, add-ons' included (schedules, calculations, typed tables, plumbing Hunter/friction curves, civil inlet capacity, mechanical cooling/air states, and thermal CO2 ventilation and staged-unit runs), with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.
 
 ```ts
 sources(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly choices: readonly { readonly label: string; readonly group?: string; readonly params: Readonly<Record<string, unknown>> }[] }[]
 ```
 
-Topics: chart, chart data, chart sources, what can I chart
+Topics: chart, chart data, chart sources, what can I chart, calculation, unit ventilation, staged unit, co2 chart
+
+Search phrases: list chart sources, what chart sources are available, unit ventilation chart source, staged unit chart source
 
 <details><summary>Example script</summary>
 

@@ -2,11 +2,17 @@
 import {
   ANALYSIS_RESULT_LIMITS,
   analysisInputDigest,
+  analysisResultId,
   analysisResultOf,
   analysisResultStatus,
   analysisResultWords,
+  defineChartSource,
+  elementsOfKind,
+  isLiveElement,
+  partLabelOf,
   type AnalysisResultStatus,
   type AnalysisValue,
+  type ChartColumn,
   type ChartData,
   type ChartKind,
   type ChartSeries,
@@ -14,7 +20,8 @@ import {
   type ElementId,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { convert } from "@permitzip/bim-units";
+import { convert, toSI } from "@permitzip/bim-units";
+import { z } from "zod";
 import { chartAxis, clock, dayNames, hourKey, SUMMARY_KEY, unique } from "./saved-days";
 import { roomCapacitanceNotes } from "./epjson/room-capacitance";
 import type { ThermalSolveResult } from "./solver/types";
@@ -158,6 +165,31 @@ export function savedVentilation(model: Pick<ModelState, "elements">, id: Elemen
   };
 }
 
+function ventilationChartDay(saved: SavedVentilation, requested: unknown): SavedVentilationDay | undefined {
+  if (requested) return saved.days.find(d => d.designDay === requested);
+  const highest = (d: SavedVentilationDay): number => d.hours.reduce((max, h) => Math.max(max, h.worst_room ?? 0), 0);
+  let best: SavedVentilationDay | undefined;
+  let score = -Infinity;
+  for (const day of saved.days) {
+    const value = highest(day);
+    if (value > score) { best = day; score = value; }
+  }
+  return best;
+}
+
+function ventilationSeries(co2: boolean) {
+  return co2
+      ? [
+          { id: "worst_room", label: "Room with the most CO2" },
+          { id: "sensor", label: "What the unit's CO2 sensor reads" },
+        ]
+      : [
+          { id: "outdoor_air", label: "Outdoor air" },
+          { id: "required", label: "What its rooms need for the people in them" },
+          { id: "control_minimum", label: "Minimum the control asks for" },
+        ];
+}
+
 export const UNIT_VENTILATION_CHART_ID = "thermal.unit_ventilation";
 export const VENTILATION_CHART_SHOWS = ["co2", "outdoor_air"] as const;
 export type VentilationChartShows = (typeof VENTILATION_CHART_SHOWS)[number];
@@ -177,8 +209,7 @@ export const UNIT_VENTILATION_CHART: ChartKind = {
     const mark = part.mark || String(part.id);
     const saved = savedVentilation(model, part.id);
     if (saved.status === "not_simulated") return { reason: `No CO2 run is saved for ${mark}. Run EnergyPlus with ventilation settings and its results saved.` };
-    const highest = (d: SavedVentilationDay): number => Math.max(0, ...d.hours.map((h) => h.worst_room ?? 0));
-    const day = params.designDay ? saved.days.find((d) => d.designDay === params.designDay) : [...saved.days].sort((a, b) => highest(b) - highest(a))[0];
+    const day = ventilationChartDay(saved, params.designDay);
     if (!day) return { reason: `${mark}'s saved run has no design day ${String(params.designDay ?? "")}.` };
     const co2 = params.show !== "outdoor_air";
     const metric = "settings" in model && model.settings.unitSystem === "metric";
@@ -188,7 +219,7 @@ export const UNIT_VENTILATION_CHART: ChartKind = {
       // The hour ending 15:00 is drawn at its middle.
       points: day.hours.flatMap((h) => { const v = h[id]; return v === undefined ? [] : [{ x: h.hour - 0.5, y: co2 ? v : flow(v) }]; }),
     });
-    const series = (co2 ? [line("worst_room", "Room with the most CO2", true), line("sensor", "What the unit's CO2 sensor reads")] : [line("outdoor_air", "Outdoor air", true), line("required", "What its rooms need for the people in them"), line("control_minimum", "Minimum the control asks for")]).filter((s) => s.points.length > 0);
+    const series = ventilationSeries(co2).map(({ id, label }, i) => line(id, label, i === 0)).filter((s) => s.points.length > 0);
     if (series.length === 0) return { reason: `${mark}: ${saved.reasons[0] ?? "the run reported no values"}` };
     const all = series.flatMap((s) => s.points.map((p) => p.y));
     const y = chartAxis(all, co2 ? [100, 200, 250, 500, 1000] : [20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]);
@@ -201,3 +232,81 @@ export const UNIT_VENTILATION_CHART: ChartKind = {
     };
   },
 };
+
+const unitVentilationParamsSchema = z.strictObject({
+  unit: z.string({ error: "Pick a unit" }).min(1, "Pick a unit"),
+  show: z.enum(VENTILATION_CHART_SHOWS).optional(),
+  designDay: z.string().min(1).optional(),
+});
+
+/**
+ * Live chart-view data source (`kernel.chart_source`) for a unit's saved
+ * EnergyPlus CO2 and outdoor airflow run over one design day. Reuses
+ * `savedVentilation` and reports watched input IDs for sheet refresh tracking.
+ */
+export const UNIT_VENTILATION_CHART_SOURCE = defineChartSource({
+  id: UNIT_VENTILATION_CHART_ID,
+  label: "Unit CO2 and outdoor airflow (EnergyPlus run)",
+  params: unitVentilationParamsSchema,
+  choices: (model) =>
+    elementsOfKind(model.elements, "part")
+      .filter((p) => isLiveElement(p) && analysisResultOf(model.elements, p.id, UNIT_VENTILATION_ANALYSIS) !== null)
+      .flatMap((p) => {
+        const label = partLabelOf(model.elements, p);
+        return [
+          { label: `${label} — CO2`, group: "Units", params: { unit: p.id, show: "co2" as const } },
+          { label: `${label} — Outdoor air`, group: "Units", params: { unit: p.id, show: "outdoor_air" as const } },
+        ];
+      }),
+  read: (model, params) => {
+    const part = model.elements[params.unit];
+    if (part?.kind !== "part" || !isLiveElement(part)) {
+      return { refused: "The unit this chart reads isn't in the model any more. Pick another.", reads: { ids: [params.unit] } };
+    }
+    const record = analysisResultOf(model.elements, part.id, UNIT_VENTILATION_ANALYSIS);
+    const reads = {
+      ids: [part.id, analysisResultId(part.id, UNIT_VENTILATION_ANALYSIS), ...(record?.watchedIds ?? [])],
+    };
+    const mark = part.mark || String(part.id);
+    const saved = savedVentilation(model, part.id);
+    if (saved.status === "not_simulated") {
+      return { refused: `No CO2 run is saved for ${mark}. Run EnergyPlus with ventilation settings and its results saved.`, reads };
+    }
+    const day = ventilationChartDay(saved, params.designDay);
+    if (!day) {
+      return { refused: `${mark}'s saved run has no design day ${params.designDay ?? ""}.`, reads };
+    }
+    const co2 = params.show !== "outdoor_air";
+    const seriesDefs = ventilationSeries(co2);
+    interface Row { readonly hour: number; readonly value: number; readonly series: string }
+    const rows: Row[] = [];
+    for (const def of seriesDefs) {
+      for (const h of day.hours) {
+        const v = h[def.id];
+        if (v !== undefined && Number.isFinite(v)) rows.push({ hour: h.hour - 0.5, value: v, series: def.label });
+      }
+    }
+    if (rows.length === 0) {
+      return { refused: `${mark}: ${saved.reasons[0] ?? "the run reported no values"}`, reads };
+    }
+    const columns: ChartColumn[] = [
+      { id: "hour", label: "Hour of the day", unit: "h", values: { type: "quantity", kind: "time", values: Float64Array.from(rows, (r) => toSI(r.hour, "h")) } },
+      co2
+        ? { id: "co2", label: "CO2 (ppm)", values: { type: "quantity", kind: "dimensionless", values: Float64Array.from(rows, (r) => r.value) } }
+        : { id: "airflow", label: "Outdoor air", values: { type: "quantity", kind: "flow_air", values: Float64Array.from(rows, (r) => r.value) } },
+      { id: "series", label: "Series", values: { type: "text", values: rows.map((r) => r.series) } },
+    ];
+    const notes: string[] = [`${mark}, ${day.designDay}`];
+    if (saved.notes[0]) notes.push(saved.notes[0]);
+    if (!co2) notes.push("The need counts everyone in the run, not the code's diversity (D) or system efficiency (Ev).");
+    return {
+      rowCount: rows.length,
+      rowsAre: "hours",
+      elementIds: rows.map(() => part.id),
+      columns,
+      status: { kind: saved.status === "current" ? "saved" : "out_of_date", from: saved.run ?? record?.engine ?? "EnergyPlus" },
+      notes,
+      reads,
+    };
+  },
+});
