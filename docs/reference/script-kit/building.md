@@ -69,6 +69,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setWallSupport`](#buildingsetwallsupport): Stands an existing wall on a footing, or frees it. `footing` is the footing's id, or `null` to free the wall: it stays exactly where it is and records no footing. `associative` (default true) sets the base to the footing's top and keeps following it; `false` keeps the wall's elevation and only records the footing.
 - [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
 - [`building.scanOverlay`](#buildingscanoverlay): Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres.
+- [`building.scanClasses`](#buildingscanclasses): Which point classes a linked point cloud holds: each ASPRS class code the file's points carry (2 ground, 5 high vegetation, 6 building, 9 water and so on), with the name the LAS specification gives it ("reserved" for 19 to 63, "user defined" for 64 to 255), how many points in the whole file carry it and how many the run's sample kept.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
 - [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
@@ -3121,12 +3122,41 @@ export default defineScript({
 
 </details>
 
-## building.scanSlice
+## building.scanClasses
 
-A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero. Returns the cut's height and thickness in mm, its point count and its points as x y pairs in model mm. Pass it to `building.fitWalls`.
+Which point classes a linked point cloud holds: each ASPRS class code the file's points carry (2 ground, 5 high vegetation, 6 building, 9 water and so on), with the name the LAS specification gives it ("reserved" for 19 to 63, "user defined" for 64 to 255), how many points in the whole file carry it and how many the run's sample kept. A classifier run elsewhere writes the codes; MutinyBIM reads them and never classifies a point. LAS point formats 0 to 5 hold codes 0 to 31 and 6 to 10 hold 0 to 255. `classified` is false when the cloud carries no class at all. With `classes` (1 to 32 codes) it also says how many sample points that filter keeps, which of the codes the sample has none of (`missing`) and, when it keeps none, the `reason` in words. `building.scanSlice`, `building.fitWalls` and `building.fitHorizontalPlanes` take the same `classes` and give an empty result, not an error, when none match. A read.
 
 ```ts
-scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string }): ScanSlice
+scanClasses(ctx: ScriptContext, spec: { readonly link: string; readonly classes?: readonly number[] }): ScanClassesReport
+```
+
+Topics: point cloud, scan, LAS classification, point classes, ASPRS classes, ground points, building points, vegetation, scan to model
+
+Search phrases: which classes are in the LAS file, classified point cloud, filter a scan by class, ground and building points, LAS classification codes
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, pointClouds: true },
+  parameters: {},
+  run(ctx) {
+    const classes = building.scanClasses(ctx, { link: "showcase-scan", classes: [6] });
+    ctx.report("Point classes", { held: classes.held, buildingPoints: classes.samplePoints, reason: classes.reason });
+  },
+});
+```
+
+</details>
+
+## building.scanSlice
+
+A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero. Returns the cut's height and thickness in mm, its point count and its points as x y pairs in model mm, with `pointClasses` (each point's ASPRS class code) when the cloud carries classes. `classes` (1 to 32 codes, such as [6] for building) keeps only points of those classes; when none match the cut is empty and `reason` says why (the cloud has no classes, the file holds none of them, or none lies at this height). Pass it to `building.fitWalls`.
+
+```ts
+scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string; readonly classes?: readonly number[] }): ScanSlice
 ```
 
 Topics: point cloud, scan, plan slice, section, cut, scan to model, existing conditions
@@ -3150,7 +3180,7 @@ export default defineScript({
 
 ## building.fitWalls
 
-Straight wall candidates fitted to a `building.scanSlice` cut, longest first. It finds wall faces (straight runs of points within `faceTolerance`, default 15 mm, split where a gap is longer than `gap`, default 250 mm, such as a door) and pairs parallel faces between `minThickness` and `maxThickness` (40 and 400 mm) apart into one candidate on the line between them. Each candidate has `from`, `to` and `thickness` ready for `building.wall`, its length, `faces` (2, or 1 when the scan saw one side: `thickness` is then null and `from`/`to` lie on that face, so the thickness and side are the person's), `residualMm`, a 0 to 1 `confidence` and its point count. Deterministic. A cut with no straight runs gives none. It proposes only: place the candidates the person accepts with `building.wall`, through the normal preview and approval.
+Straight wall candidates fitted to a `building.scanSlice` cut, longest first. It finds wall faces (straight runs of points within `faceTolerance`, default 15 mm, split where a gap is longer than `gap`, default 250 mm, such as a door) and pairs parallel faces between `minThickness` and `maxThickness` (40 and 400 mm) apart into one candidate on the line between them. Each candidate has `from`, `to` and `thickness` ready for `building.wall`, its length, `faces` (2, or 1 when the scan saw one side: `thickness` is then null and `from`/`to` lie on that face, so the thickness and side are the person's), `residualMm`, a 0 to 1 `confidence` and its point count. `classes` fits only the cut's points of those ASPRS classes (the cut's `pointClasses`); a cut with none of them, or without point classes, gives no candidates, and `building.scanClasses` says why. Deterministic. A cut with no straight runs gives none. It proposes only: place the candidates the person accepts with `building.wall`, through the normal preview and approval.
 
 ```ts
 fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[]
@@ -3180,7 +3210,7 @@ export default defineScript({
 
 ## building.fitHorizontalPlanes
 
-Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.
+Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. `classes` fits only the sample's points of those ASPRS classes, such as [2] for ground; with none of them it gives no candidates, and `building.scanClasses` says why. The role then reads only those points too. Read-only: proposes only, never mutates the model.
 
 ```ts
 fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]

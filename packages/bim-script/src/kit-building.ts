@@ -63,6 +63,7 @@ import {
   fitHorizontalPlanes as fitHorizontalPlanesImpl,
   fitWallOpenings as fitWallOpeningsImpl,
   fitWalls as fitWallsImpl,
+  scanClasses as scanClassesImpl,
   scanDeviation as scanDeviationImpl,
   scanLinks as scanLinksImpl,
   scanOverlay as scanOverlayImpl,
@@ -75,6 +76,7 @@ import {
   type FitWallOpeningsSpec,
   type FitWallsSpec,
   type HorizontalPlaneCandidate,
+  type ScanClassesReport,
   type ScanDeviationReport,
   type ScanDeviationSpec,
   type ScanLinkRead,
@@ -3100,8 +3102,18 @@ export const building = {
   scanOverlay(ctx: ScriptContext, spec: { readonly link: string }): ScanOverlay {
     return scanOverlayImpl(ctx, spec);
   },
-  /** A horizontal cut through a linked point cloud at `at` (above `level` when given), `thickness` thick (default 50 mm). */
-  scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string }): ScanSlice {
+  /**
+   * Which point classes a linked file holds (ASPRS codes such as 2 ground and 6 building, counted in the file and the
+   * sample) and, with `classes`, what that filter keeps and why it keeps nothing. Needs `reads: { pointClouds: true }`.
+   */
+  scanClasses(ctx: ScriptContext, spec: { readonly link: string; readonly classes?: readonly number[] }): ScanClassesReport {
+    return scanClassesImpl(ctx, spec);
+  },
+  /**
+   * A horizontal cut through a linked point cloud at `at` (above `level` when given), `thickness` thick (default 50 mm).
+   * `classes` keeps only points of those ASPRS classes; none gives an empty cut with its `reason`.
+   */
+  scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string; readonly classes?: readonly number[] }): ScanSlice {
     return scanSliceImpl(ctx, spec);
   },
   /**

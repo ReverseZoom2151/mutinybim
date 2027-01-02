@@ -501,6 +501,10 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(walls).toHaveLength(6);
     const linked = result.report?.find((r) => r.label === "Linked scan")?.value;
     expect(linked).toMatchObject({ synthetic: true, units: "m", basis: { kind: "stated" }, crs: "none cited", points: 16915 });
+    // #5279: the synthetic room is never classified, so the fit takes every point and says why building points aren't used.
+    const classes = result.report?.find((r) => r.label === "Point classes")?.value as { held: string[]; building: string };
+    expect(classes.held).toEqual(["0 never classified"]);
+    expect(classes.building).toMatch(/holds no point of class 6 building\. It holds 0 never classified \(16915 points\)/);
     const deviation = result.report?.find((r) => r.label.startsWith("Deviation"))?.value as { status: string }[];
     expect(deviation.map((d) => d.status).sort()).toEqual(["beyond", "beyond", "within", "within", "within", "within"]);
   }, 120_000);

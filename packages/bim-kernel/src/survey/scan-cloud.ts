@@ -10,6 +10,10 @@
  *
  * Read here: uncompressed LAS 1.2–1.4, point formats 0–10, at most 10 million points and 250 MB. LAZ and E57 are not
  * read; a host converts them outside and links the uncompressed copy.
+ *
+ * Point classes (#5279): every LAS point format carries a class code (formats 0 to 5 in the low 5 bits of the
+ * classification byte, 6 to 10 in a full byte). The reader counts the codes over every point in the file and keeps each
+ * sample point's code, so a cut or fit can take only the classes a person names (`scan-classes.ts`).
  */
 
 export const SCAN_LIMITS = {
@@ -85,6 +89,10 @@ export interface ScanCloud {
   readonly points: readonly number[];
   /** Optional sRGB bytes, one red, green, blue triple per point in sample order. */
   readonly colorsRgb?: readonly number[];
+  /** Each sample point's class code (ASPRS, 0 to 255), in sample order. Absent when the format carries no class. */
+  readonly classes?: readonly number[];
+  /** How many of the file's points (all of them, not only the sample) carry each class code, lowest code first. */
+  readonly classCounts?: readonly { readonly code: number; readonly points: number }[];
 }
 
 // Byte offset of the first little-endian RGB channel within each LAS point format.
@@ -202,6 +210,10 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
   // Retain the record offset through every grid change. Only the final representatives need colour decoding.
   type Sample = [x: number, y: number, z: number, record: number];
   let kept = new Map<string, Sample>();
+  // Formats 0 to 5 keep the class in the low 5 bits of byte 15; 6 to 10 in all of byte 16.
+  const classAt = rawFormat >= 6 ? 16 : 15;
+  const classMask = rawFormat >= 6 ? 0xff : 0x1f;
+  const classTally = new Array<number>(256).fill(0);
   const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / voxel)},${Math.floor(y / voxel)},${Math.floor(z / voxel)}`;
   const rebucket = () => {
     voxel *= 2;
@@ -222,6 +234,8 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > SCAN_LIMITS.extentMm || Math.abs(y) > SCAN_LIMITS.extentMm || Math.abs(z) > SCAN_LIMITS.extentMm) {
       throw new ScanReadError(`Point cloud ${link.id} lands more than 100 km from the model origin under the stated unit and basis. State a translation that brings it to the model.`);
     }
+    const code = h.getUint8(at + classAt) & classMask;
+    classTally[code] = (classTally[code] ?? 0) + 1;
     const k = keyOf(x, y, z);
     if (!kept.has(k)) {
       kept.set(k, [x, y, z, at]);
@@ -230,6 +244,7 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
   }
   const rgbAt = RGB_OFFSET[rawFormat];
   const colorsRgb: number[] = [];
+  const classes: number[] = [];
   const points: number[] = [];
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -239,6 +254,7 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
       const at = p[3] + rgbAt;
       colorsRgb.push(h.getUint8(at + 1), h.getUint8(at + 3), h.getUint8(at + 5));
     }
+    classes.push(h.getUint8(p[3] + classAt) & classMask);
     for (let axis = 0; axis < 3; axis++) {
       const v = Math.round((p[axis] ?? 0) * 10) / 10;
       points.push(v);
@@ -252,18 +268,24 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     crs: { records, wkt, interpreted: false },
     pointCount, headerBounds: { min: headerMin, max: headerMax }, voxelMm: voxel, boundsMm: { min, max }, points,
     ...(rgbAt !== undefined ? { colorsRgb } : {}),
+    classes,
+    classCounts: classTally.flatMap((n, code) => (n ? [{ code, points: n }] : [])),
   };
 }
 
 /**
  * Writes a LAS 1.2 file (point format 0 or 2 with sRGB bytes) from points in metres: for tests and the Showcase's synthetic scan. The
- * coordinates are kept to the millimetre (scale 0.001). No coordinate system record is written.
+ * coordinates are kept to the millimetre (scale 0.001). No coordinate system record is written. `classification` gives
+ * each point's class code, 0 to 31 (the 5 bits formats 0 to 3 hold); without it every point is 0, never classified.
  */
-export function writeLas12(pointsM: readonly (readonly [number, number, number])[], options: { readonly generator?: string; readonly colorsRgb?: readonly number[] } = {}): Uint8Array {
+export function writeLas12(pointsM: readonly (readonly [number, number, number])[], options: { readonly generator?: string; readonly colorsRgb?: readonly number[]; readonly classification?: readonly number[] } = {}): Uint8Array {
   const header = 227;
-  const { colorsRgb } = options;
+  const { colorsRgb, classification } = options;
   if (colorsRgb && (colorsRgb.length !== pointsM.length * 3 || colorsRgb.some(c => !Number.isInteger(c) || c < 0 || c > 255))) {
     throw new RangeError("Supply one RGB triple of bytes per point.");
+  }
+  if (classification && (classification.length !== pointsM.length || classification.some((c) => !Number.isInteger(c) || c < 0 || c > 31))) {
+    throw new RangeError("Supply one class code from 0 to 31 per point.");
   }
   const record = colorsRgb ? 26 : 20;
   const out = new Uint8Array(header + pointsM.length * record);
@@ -295,6 +317,7 @@ export function writeLas12(pointsM: readonly (readonly [number, number, number])
     v.setInt32(at, Math.round(p[0] * 1000), true);
     v.setInt32(at + 4, Math.round(p[1] * 1000), true);
     v.setInt32(at + 8, Math.round(p[2] * 1000), true);
+    if (classification) v.setUint8(at + 15, classification[i] ?? 0);
     if (colorsRgb) {
       for (let c = 0; c < 3; c++) v.setUint16(at + 20 + 2 * c, (colorsRgb[i * 3 + c] ?? 0) * 257, true);
     }

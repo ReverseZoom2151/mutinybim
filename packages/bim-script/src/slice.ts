@@ -766,7 +766,11 @@ const scanCloudSchema = z.looseObject({
   boundsMm: z.looseObject({ min: scanTriple, max: scanTriple }),
   points: z.array(z.number().finite()).max(3 * 60_000).refine((p) => p.length % 3 === 0, "three numbers a point"),
   colorsRgb: z.array(z.number().int().min(0).max(255)).max(3 * 60_000).optional(),
-}).refine(c => !c.colorsRgb || c.colorsRgb.length === c.points.length, "one RGB triple per point");
+  classes: z.array(z.number().int().min(0).max(255)).max(60_000).optional(),
+  classCounts: z.array(z.looseObject({ code: z.number().int().min(0).max(255), points: z.number().int().min(0) })).max(256).optional(),
+}).refine(c => !c.colorsRgb || c.colorsRgb.length === c.points.length, "one RGB triple per point")
+  .refine(c => !c.classes || c.classes.length * 3 === c.points.length, "one class code per point")
+  .refine(c => !c.classes === !c.classCounts, "point classes come with the file's class counts");
 
 /** For reading a slice a host sent (the runner's input). Elements and settings stay the kernel's to check when commands run. */
 export const modelSliceSchema = z.object({

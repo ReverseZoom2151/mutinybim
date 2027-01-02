@@ -51,6 +51,7 @@ export { FIXTURE_SYMBOLS_LAYER, FIXTURE_SYMBOLS_SHEET, FIXTURE_SYMBOLS_TABLE, FI
 export { VECTOR_MARKS_ALL, VECTOR_MARKS_SHEET, VECTOR_MARKS_TABLE, VECTOR_MARKS_UNDERLAY, VECTOR_MARK_SEGMENTS, showcaseVectorMarkRows } from "./showcase-vector-marks";
 export { VECTOR_SEARCHES, VECTOR_SEARCH_AT, VECTOR_SEARCH_COPIES, VECTOR_SEARCH_EXEMPLAR, VECTOR_SEARCH_MARKS, VECTOR_SEARCH_ROOM_102, VECTOR_SEARCH_SHEET, VECTOR_SEARCH_SUMMARY, VECTOR_SEARCH_UNDERLAY, showcaseVectorSearchCopies, showcaseVectorSearchSummary } from "./showcase-vector-mark-search";
 export { SCAN_SHOWCASE_CUT, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCASE_SHEET, showcaseScanCloud, syntheticScanLas, syntheticScanPoints } from "./showcase-scan";
+export { SCAN_CLASSES_SHOWCASE_LINK, SCAN_CLASSES_SHOWCASE_SHEET, classifiedScanLas, showcaseClassifiedScanCloud } from "./showcase-scan-classes";
 export { FIXTURE_TAGS_PLAN, FIXTURE_TAGS_SCHEDULE, FIXTURE_TAGS_SHEET, FIXTURE_TAGS_TABLE, showcaseFixtureScheduleRows, showcaseFixtureTagRows } from "./showcase-fixture-tags";
 export { PIPE_GRADE_IN_PER_FT, PIPE_GRADE_PIECES, PIPE_GRADE_SHEET, pipeGradeInverts } from "./showcase-pipe-grade";
 export { LINKED_ROOMS_SHOWCASE_PLACEMENT, LINKED_ROOMS_SHOWCASE_SHEET, LINKED_ROOMS_SHOWCASE_SOURCE } from "./showcase-linked-rooms";

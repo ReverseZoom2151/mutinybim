@@ -8408,6 +8408,33 @@ export interface ScanSlice {
   readonly count: number;
   /** x y pairs in model mm. */
   readonly xyMm: readonly number[];
+  /** Each cut point's ASPRS class code, one per x y pair. Absent when the cloud carries no point classes. */
+  readonly pointClasses?: readonly number[];
+  /** The classes the cut was narrowed to, when classes was given. */
+  readonly classes?: readonly number[];
+  /** With classes: why the cut is empty, in words, or null when it has points. */
+  readonly reason?: string | null;
+}
+/** One class code a linked file holds: 2 ground, 6 building, and so on. */
+export interface ScanClassRead {
+  readonly code: number;
+  /** The LAS specification's name, "reserved" or "user defined". */
+  readonly name: string;
+  readonly filePoints: number;
+  readonly samplePoints: number;
+}
+/** Which point classes a linked file holds, and what a class filter keeps. */
+export interface ScanClassesReport {
+  readonly link: string;
+  /** False when the cloud carries no point classes. */
+  readonly classified: boolean;
+  readonly held: readonly ScanClassRead[];
+  readonly wanted: readonly number[] | null;
+  /** Classes in wanted the sample has no point of. */
+  readonly missing: readonly number[];
+  readonly samplePoints: number;
+  /** With a filter: why it keeps no point, or null. */
+  readonly reason: string | null;
 }
 /** A straight wall building.fitWalls proposes: from, to and thickness go straight into building.wall. */
 export interface WallCandidate {
@@ -8427,6 +8454,8 @@ export interface FitWallsSpec {
   readonly maxThickness?: Measure;
   readonly faceTolerance?: Measure;
   readonly gap?: Measure;
+  /** Fit only the cut's points of these ASPRS classes. */
+  readonly classes?: readonly number[];
 }
 export type HorizontalPlaneRole = "floor" | "ceiling" | "horizontal";
 export interface FitHorizontalPlanesSpec {
@@ -8438,6 +8467,8 @@ export interface FitHorizontalPlanesSpec {
   readonly minArea?: Measure | number;
   readonly gridCell?: Measure;
   readonly level?: string;
+  /** Fit only the sample's points of these ASPRS classes. */
+  readonly classes?: readonly number[];
 }
 /** A horizontal plane building.fitHorizontalPlanes proposes: outline goes straight into building.floor or building.ceiling. */
 export interface HorizontalPlaneCandidate {

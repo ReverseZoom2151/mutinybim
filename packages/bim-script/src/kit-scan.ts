@@ -16,7 +16,12 @@ import {
   readableSlab,
   readInstallRecord,
   recordedReasonsForElements,
+  scanClassesProblem,
+  scanClassName,
+  scanClassReason,
   scanCut,
+  scanCutWithClasses,
+  scanPointsOfClasses,
   scanWallDeviation,
   slabTop,
   stageMembersOf,
@@ -101,6 +106,41 @@ export interface ScanSlice {
   readonly count: number;
   /** The cut's points, x y pairs in model mm. */
   readonly xyMm: readonly number[];
+  /** Each cut point's class code (ASPRS), one per x y pair. Absent when the cloud carries no point classes. */
+  readonly pointClasses?: readonly number[];
+  /** The classes the cut was narrowed to, when `classes` was given. */
+  readonly classes?: readonly number[];
+  /** With `classes`: why the cut is empty, in words, or null when it has points. */
+  readonly reason?: string | null;
+}
+
+/** One class code a linked file holds, as `building.scanClasses` lists it. */
+export interface ScanClassRead {
+  /** The ASPRS class code, 0 to 255: 2 ground, 6 building, and so on. */
+  readonly code: number;
+  /** The name the LAS specification gives it, "reserved" or "user defined". */
+  readonly name: string;
+  /** Points in the whole file with this class. */
+  readonly filePoints: number;
+  /** Points in the run's sample with this class. */
+  readonly samplePoints: number;
+}
+
+/** `building.scanClasses`'s answer: which classes a linked file holds, and what a class filter keeps. */
+export interface ScanClassesReport {
+  readonly link: string;
+  /** False when the cloud carries no point classes at all. */
+  readonly classified: boolean;
+  /** The classes the file holds, lowest code first. Empty when `classified` is false. */
+  readonly held: readonly ScanClassRead[];
+  /** The filter asked about, or null. */
+  readonly wanted: readonly number[] | null;
+  /** Classes in `wanted` the sample has no point of. */
+  readonly missing: readonly number[];
+  /** Sample points the filter keeps (all of the sample without a filter). */
+  readonly samplePoints: number;
+  /** With a filter: why it keeps no point, in words, or null when it keeps some. */
+  readonly reason: string | null;
 }
 
 /** One straight wall `building.fitWalls` proposes. `from`, `to` and `thickness` go straight into `building.wall`. */
@@ -129,6 +169,8 @@ export interface FitWallsSpec {
   readonly faceTolerance?: Measure;
   /** A gap along a face longer than this splits it, a door for example (default 250 mm). */
   readonly gap?: Measure;
+  /** Fit only the cut's points of these classes (ASPRS codes, such as 6 building). No point of them: no candidates. */
+  readonly classes?: readonly number[];
 }
 
 export interface ScanDeviationSpec {
@@ -155,8 +197,17 @@ export interface ScanDeviationReport {
 }
 
 const OVERLAY_OPTIONS = knownOptionKeys<Parameters<typeof scanOverlay>[1]>({ link: true });
-const SLICE_OPTIONS = knownOptionKeys<Parameters<typeof scanSlice>[1]>({ link: true, at: true, thickness: true, level: true });
-const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true });
+const SLICE_OPTIONS = knownOptionKeys<Parameters<typeof scanSlice>[1]>({ link: true, at: true, thickness: true, level: true, classes: true });
+const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true, classes: true });
+const CLASSES_OPTIONS = knownOptionKeys<Parameters<typeof scanClasses>[1]>({ link: true, classes: true });
+
+/** A script's class filter, checked: the codes, or undefined when none was given. */
+function classFilter(classes: readonly number[] | undefined, helper: string): readonly number[] | undefined {
+  if (classes === undefined) return undefined;
+  const problem = scanClassesProblem(classes);
+  if (problem) throw new ScriptRunError(`${helper}: ${problem}`);
+  return classes;
+}
 const DEVIATION_OPTIONS = knownOptionKeys<ScanDeviationSpec>({ link: true, walls: true, tolerance: true, search: true, gap: true });
 
 function lengthMm(m: Measure, what: string): number {
@@ -237,12 +288,35 @@ export function scanOverlay(ctx: ScriptContext, spec: { readonly link: string })
 }
 
 /**
- * A horizontal cut through a linked cloud: the sample's points within half the thickness of the height. `at` is above
- * `level` when given, else above the model's zero.
+ * Which point classes a linked file holds (ASPRS codes, counted over the whole file and in the run's sample) and, with
+ * `classes`, how many sample points that filter keeps and why it keeps none. A read.
  */
-export function scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string }): ScanSlice {
+export function scanClasses(ctx: ScriptContext, spec: { readonly link: string; readonly classes?: readonly number[] }): ScanClassesReport {
+  assertKnownOptions(spec, CLASSES_OPTIONS, "building.scanClasses");
+  const cloud = cloudOf(ctx, spec.link);
+  const wanted = classFilter(spec.classes, "building.scanClasses") ?? null;
+  const inSample = new Map<number, number>();
+  for (const c of cloud.classes ?? []) inSample.set(c, (inSample.get(c) ?? 0) + 1);
+  const held = cloud.classes && cloud.classCounts
+    ? cloud.classCounts.filter((c) => c.points > 0).map((c) => ({ code: c.code, name: scanClassName(c.code), filePoints: c.points, samplePoints: inSample.get(c.code) ?? 0 }))
+    : [];
+  const samplePoints = wanted === null ? cloud.points.length / 3 : wanted.reduce((n, c) => n + (inSample.get(c) ?? 0), 0);
+  return {
+    link: cloud.linkId, classified: cloud.classes !== undefined && cloud.classCounts !== undefined, held, wanted: wanted ? [...wanted] : null,
+    missing: wanted ? wanted.filter((c) => !inSample.has(c)) : [], samplePoints,
+    reason: wanted ? scanClassReason(cloud, wanted) : null,
+  };
+}
+
+/**
+ * A horizontal cut through a linked cloud: the sample's points within half the thickness of the height. `at` is above
+ * `level` when given, else above the model's zero. With `classes`, only points of those classes; none gives an empty
+ * cut and its `reason`.
+ */
+export function scanSlice(ctx: ScriptContext, spec: { readonly link: string; readonly at: Measure; readonly thickness?: Measure; readonly level?: string; readonly classes?: readonly number[] }): ScanSlice {
   assertKnownOptions(spec, SLICE_OPTIONS, "building.scanSlice");
   const cloud = cloudOf(ctx, spec.link);
+  const wanted = classFilter(spec.classes, "building.scanSlice");
   const thicknessMm = spec.thickness === undefined ? 50 : lengthMm(spec.thickness, "Slice thickness");
   if (!(thicknessMm > 0) || thicknessMm > 2000) throw new ScriptRunError("Slice thickness is more than 0 and at most 2 m.");
   const levelName = spec.level;
@@ -251,16 +325,36 @@ export function scanSlice(ctx: ScriptContext, spec: { readonly link: string; rea
     return level?.kind === "level" ? level.elevationMm : 0;
   });
   const atMm = base + lengthMm(spec.at, "Slice height");
-  const cut = scanCut(cloud.points, atMm, thicknessMm);
-  return { link: cloud.linkId, atMm, thicknessMm, count: cut.xy.length / 2, xyMm: cut.xy };
+  if (!cloud.classes) {
+    if (!wanted) {
+      const cut = scanCut(cloud.points, atMm, thicknessMm);
+      return { link: cloud.linkId, atMm, thicknessMm, count: cut.xy.length / 2, xyMm: cut.xy };
+    }
+    return { link: cloud.linkId, atMm, thicknessMm, count: 0, xyMm: [], classes: [...wanted], reason: scanClassReason(cloud, wanted) };
+  }
+  const cut = scanCutWithClasses(cloud, atMm, thicknessMm, wanted);
+  const slice = { link: cloud.linkId, atMm, thicknessMm, count: cut.xy.length / 2, xyMm: cut.xy, pointClasses: cut.classes };
+  if (!wanted) return slice;
+  const reason = cut.xy.length ? null : scanClassReason(cloud, wanted)
+    ?? `No point of class ${wanted.map((c) => `${c} ${scanClassName(c)}`).join(", ")} lies within ${round1(thicknessMm / 2)} mm of ${round1(atMm)} mm.`;
+  return { ...slice, classes: [...wanted], reason };
 }
 
 /** Straight wall candidates in a cut, longest first. Proposes only: nothing is placed. */
 export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSpec = {}): readonly WallCandidate[] {
   assertKnownOptions(spec, FIT_OPTIONS, "building.fitWalls");
   if (!slice || !Array.isArray(slice.xyMm)) throw new ScriptRunError("Pass the cut building.scanSlice returned.");
+  const wanted = classFilter(spec.classes, "building.fitWalls");
+  let xy = slice.xyMm;
+  if (wanted) {
+    // A cut without point classes has no point of any class: nothing to fit.
+    const codes: readonly unknown[] | undefined = Array.isArray(slice.pointClasses) ? slice.pointClasses : undefined;
+    if (!codes || codes.length * 2 !== slice.xyMm.length) return [];
+    const keep = new Set(wanted);
+    xy = slice.xyMm.filter((_, i) => { const code = codes[i >> 1]; return typeof code === "number" && keep.has(code); });
+  }
   const opt = (m: Measure | undefined, what: string) => (m === undefined ? undefined : lengthMm(m, what));
-  const fits = fitWallCandidates({ atMm: slice.atMm, thicknessMm: slice.thicknessMm, xy: slice.xyMm }, {
+  const fits = fitWallCandidates({ atMm: slice.atMm, thicknessMm: slice.thicknessMm, xy }, {
     ...(spec.minLength ? { minLengthMm: opt(spec.minLength, "minLength") } : {}),
     ...(spec.minThickness ? { minThicknessMm: opt(spec.minThickness, "minThickness") } : {}),
     ...(spec.maxThickness ? { maxThicknessMm: opt(spec.maxThickness, "maxThickness") } : {}),
@@ -327,6 +421,8 @@ export interface FitHorizontalPlanesSpec {
   readonly gridCell?: Measure;
   /** Optional level name or id; when given, `minElevation` and `maxElevation` measure above this level. */
   readonly level?: string;
+  /** Fit only the sample's points of these classes (ASPRS codes, such as 2 ground). No point of them: no candidates. */
+  readonly classes?: readonly number[];
 }
 
 /** One horizontal plane `building.fitHorizontalPlanes` proposes. `outline` goes straight into `building.floor` or `building.ceiling`. */
@@ -395,7 +491,7 @@ export interface WallOpeningsReport {
 }
 
 const FIT_PLANES_OPTIONS = knownOptionKeys<FitHorizontalPlanesSpec>({
-  link: true, minElevation: true, maxElevation: true, binHeight: true, minPoints: true, minArea: true, gridCell: true, level: true,
+  link: true, minElevation: true, maxElevation: true, binHeight: true, minPoints: true, minArea: true, gridCell: true, level: true, classes: true,
 });
 const FIT_OPENINGS_OPTIONS = knownOptionKeys<FitWallOpeningsSpec>({
   link: true, wall: true, band: true, minWidth: true, minHeight: true, gridStep: true, maxDensityRatio: true,
@@ -454,7 +550,9 @@ export function fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlane
     throw new ScriptRunError("gridCell is more than 0 and at most 2 m.");
   }
 
-  const fits = fitHorizontalPlaneCandidates(cloud.points, {
+  const wanted = classFilter(spec.classes, "building.fitHorizontalPlanes");
+  const points = wanted ? scanPointsOfClasses(cloud, wanted) : cloud.points;
+  const fits = fitHorizontalPlaneCandidates(points, {
     ...(minElevationMm !== undefined ? { minElevationMm } : {}),
     ...(maxElevationMm !== undefined ? { maxElevationMm } : {}),
     ...(binHeightMm !== undefined ? { binHeightMm } : {}),

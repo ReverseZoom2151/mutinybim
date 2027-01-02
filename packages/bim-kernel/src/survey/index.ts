@@ -1,4 +1,5 @@
 export * from "./scan-cloud";
+export * from "./scan-classes";
 export * from "./scan-fit";
 export * from "./scan-compare";
 export * from "./control-list";

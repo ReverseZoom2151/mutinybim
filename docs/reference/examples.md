@@ -83917,8 +83917,12 @@ export default defineScript({
     }
     // The unit and placement are what the person stated when linking it; the file's own coordinate system is only cited.
     ctx.report("Linked scan", { label: scan.label, synthetic: scan.synthetic, units: scan.units, basis: scan.basis, crs: scan.crs.wkt ?? "none cited", points: scan.pointCount, sample: scan.samplePoints });
+    // Point classes a classifier wrote elsewhere (ASPRS codes). Fit only building points (6) when the scan has them,
+    // so a hedge or a parked car isn't offered as a wall. The Showcase's scan is never classified, so it fits them all.
+    const classes = building.scanClasses(ctx, { link: scan.link, classes: [6] });
+    ctx.report("Point classes", { held: classes.held.map((c) => `${c.code} ${c.name}`), building: classes.reason ?? `${classes.samplePoints} sample points` });
     const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
-    const cut = building.scanSlice(ctx, { link: scan.link, level, at: units.m(1.2), thickness: units.mm(100) });
+    const cut = building.scanSlice(ctx, { link: scan.link, level, at: units.m(1.2), thickness: units.mm(100), ...(classes.reason ? {} : { classes: [6] }) });
     const candidates = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
     ctx.report("Wall candidates at 1.2 m", candidates.map((c, i) => ({
       no: i + 1, lengthMm: c.lengthMm, thicknessMm: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face seen",

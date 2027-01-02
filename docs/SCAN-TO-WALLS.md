@@ -90,6 +90,26 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   curved path, distances along the wall follow the arc from its start. A scan
   of a straight line between the endpoints leaves the bend unmeasured.
 
+### Point classes
+
+Each LAS point carries a class code, from the ASPRS list in the LAS
+specification: 2 ground, 5 high vegetation, 6 building, 9 water and so on.
+Formats 0 to 5 hold codes 0 to 31, formats 6 to 10 hold 0 to 255. A
+classifier run outside MutinyBIM writes them. MutinyBIM reads them and never
+classifies a point.
+
+- `building.scanClasses(ctx, { link, classes? })` lists the classes the file
+  holds, counted over the whole file and in the run's sample. With `classes`
+  it says how many sample points that filter keeps, and why it keeps none.
+- `building.scanSlice`, `building.fitWalls` and `building.fitHorizontalPlanes`
+  take `classes`, for example `[6]` to fit building points only. The sample
+  keeps one point per cube whatever its class, and its code goes with it.
+- A class the scan lacks gives an empty result, not an error: an empty cut
+  has a `reason`, and `building.scanClasses` gives it for the fits.
+
+Sheet G-972 shows a made-up classified room: fitting building points only
+drops a hedge that the unfiltered cut offers as one more wall.
+
 A length is unmeasured when it is longer than `gap` (default 250 mm) and has
 no counted point at any height on either face. The points can't say why. It
 can be hidden behind something, out of the scanner's reach, an opening, or not
