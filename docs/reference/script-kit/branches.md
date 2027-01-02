@@ -667,7 +667,7 @@ setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
 
 Topics: branch, branches, approval, approvals, protection, protected branch, main, owner, settings
 
-Search phrases: approval on branches, no approval on branch, yolo branch, yolo merge, none_including_merges, unattended merges, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches
+Search phrases: approval on branches, no approval on branch, yolo, yolo mode, yolo branch, yolo merge, approve once, stop asking for approval, unattended branch work, none_including_merges, unattended merges, protected branch, branch protection, stop asking for approval on branch, turn off branch approvals, approve every step on branches
 
 <details><summary>Example script</summary>
 
