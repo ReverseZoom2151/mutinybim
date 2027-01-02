@@ -10,6 +10,7 @@ import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { HEALTH_SCRIPT, runnerHealthVerdict } from "./attribution";
+import { IMPORTED_IFC_MODEL, importIfcBenchModel, readImportedIfcFixture } from "./imported-ifc";
 import { declaredReads, runScriptThroughTools, toolBody, type ToolBody } from "./script-flow";
 import type { WireMessage } from "./wire";
 
@@ -183,7 +184,8 @@ function emptyModel(modelId: string): ModelState {
 
 /**
  * The model a request starts from, built from nothing: "empty" (no elements,
- * no level), "showcase" (the seeded demo model), or an example script
+ * no level), "showcase" (the seeded demo model), "imported-ifc" (the committed
+ * IFC file of src/imported-ifc.ts, read by the IFC importer), or an example script
  * (packages/bim-script/examples/<name>.ts) run through the core tools on an
  * empty model; then the request's setup script, when it has one.
  */
@@ -192,8 +194,9 @@ export async function buildModel(name: string, setupSource: string | null, repoR
   let model: ModelState;
   if (name === "empty") model = emptyModel(name);
   else if (name === "showcase") model = createShowcaseDemoModel(name);
+  else if (name === IMPORTED_IFC_MODEL) model = importIfcBenchModel(readImportedIfcFixture(), name);
   else {
-    if (!/^[a-z0-9-]+$/.test(name)) throw new ModelBuildError(`"${name}" isn't a model name (an example script's name, "empty" or "showcase").`);
+    if (!/^[a-z0-9-]+$/.test(name)) throw new ModelBuildError(`"${name}" isn't a model name (an example script's name, "empty", "showcase" or "${IMPORTED_IFC_MODEL}").`);
     let source: string;
     try {
       source = readFileSync(path.join(repoRoot, "packages/bim-script/examples", `${name}.ts`), "utf8");

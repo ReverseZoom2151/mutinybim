@@ -618,6 +618,30 @@ is the 100-request v2 draft with its 58 reference scripts
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
+### Questions about an imported IFC
+
+`--requests packages/bim-bench/requests/imported-ifc.v1.jsonl` is ten
+`question` requests (IQ-01 to IQ-10) asked of a model read in from an IFC
+file: counts, storeys, rooms and their areas, kept quantity sets, openings
+and material layers. Their `model` is `imported-ifc`: the runner reads
+`fixtures/imported-ifc/bench-office.ifc` with MutinyBIM's IFC importer into
+an empty model, so every element the agent sees came from the file. That file
+is MutinyBIM's own export of a small seeded office (the seed is in
+`src/imported-ifc.ts`), so nothing in it comes from outside. It is committed so
+every run reads the bytes the answers were worked out on. After an exporter
+change, regenerate it and check the answers still hold:
+
+```bash
+node --import tsx packages/bim-bench/scripts/write-imported-ifc.ts          # write it
+node --import tsx packages/bim-bench/scripts/write-imported-ifc.ts --check  # exit 1 when stale
+npx jest packages/bim-bench/__tests__/imported-ifc-questions.test.ts
+```
+
+Each line carries a fixed `reference_reply` and a few `wrong_replies`. The
+runner doesn't read them. The test checks each reference reply against the
+line's own reply checks (it must pass) and each wrong reply (it must fail),
+and checks the facts the replies state against the imported model.
+
 ## Known-wrong controls
 
 `noop` proves that doing nothing fails. The controls prove the checks also
@@ -710,6 +734,7 @@ permissions and could read any file you can. This flag does not isolate a proces
 | `runner.ts` | Plans the runs, builds models, runs jobs, writes the manifest. |
 | `run-one.ts` | One run and its summary. |
 | `session.ts` | The tool server for one run, the message tap, model building. |
+| `imported-ifc.ts` | The imported-ifc model: its seed, its IFC file and the import a run starts from. |
 | `wire.ts` | MCP messages to trace events. |
 | `agent-process.ts` | The agent's process and its time limit. |
 | `command.ts` | The command template, the variables, reading the agent's reply and usage. |

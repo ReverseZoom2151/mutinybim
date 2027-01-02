@@ -13,7 +13,7 @@ export interface BenchRequest {
   readonly task: string;
   readonly discipline: string;
   readonly clarity: string;
-  /** An example script's name (packages/bim-script/examples), or "empty" or "showcase". */
+  /** An example script's name (packages/bim-script/examples), or "empty", "showcase" or "imported-ifc". */
   readonly model: string;
   /** A script that seeds the model before the request is given, relative to the request set. */
   readonly setup_script: string | null;

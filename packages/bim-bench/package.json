@@ -34,6 +34,7 @@
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@permitzip/bim-calc": "*",
     "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-ifc": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-mcp": "*",
     "@permitzip/bim-mcp-packs": "*",
