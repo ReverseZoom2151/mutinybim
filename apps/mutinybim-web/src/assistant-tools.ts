@@ -1669,7 +1669,13 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const placement = shared && options.ifcPlacement ? placementScript({ ...options.ifcPlacement, ...shared, person }) : undefined;
     const linkIfc = shared && ifcLink ? ifcLink({ ...shared, person }) : undefined;
     const coverUpload = !cli && options.stageCover ? coverUploadScript(options.stageCover, person, grant.grantId, HOSTED_PROJECT_ID) : undefined;
-    const upload = shared && pdf ? pdf({ ...shared, user: person.id }) : undefined;
+    const upload = shared && pdf ? pdf({
+      ...shared, user: person.id,
+      async projectUploads(model, revision) {
+        const main = await options.modelHead?.(model);
+        return main?.modelId === model && main.revision === revision && branchApprovalsOf(main.settings) === "project";
+      },
+    }) : undefined;
     const reconciliation = shared && options.reconciliation ? reconciliationScript(options.reconciliation, {
       ...shared, user: person.id, agent: grant.clientName, previews: accessPreviews,
     }) : undefined;
@@ -1687,7 +1693,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (!copy?.canWrite || !(copy.openProposalLine || copy.openProposalWithMergedAncestor)) return false;
         const main = await options.modelHead?.(model);
         const rule = branchApprovalsOf(main?.settings);
-        return main?.modelId === model && (rule === "none" || rule === "none_including_merges") && await db.assistantGrantExists(grant.grantId);
+        return main?.modelId === model && (rule === "none" || rule === "none_including_merges" || rule === "project") && await db.assistantGrantExists(grant.grantId);
       },
     }) : undefined;
     const hostedHelp = [estimate && privateEstimateHelp, folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, upload && options.pdfUpload?.saveCad && cadHelp, coverUpload && coverHelp].filter(Boolean).join(" ");

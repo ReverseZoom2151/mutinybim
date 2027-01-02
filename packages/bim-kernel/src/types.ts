@@ -1089,9 +1089,11 @@ export function coordinationPolicyWords(policy: CoordinationPolicy): string {
  * branches, including creation from current Main unless overridden by name.
  * "none_including_merges" also permits explicit merge proposals
  * and approvals from those branches into Main, subject to merge protections.
+ * "project" adds new shared PDF, DWG and DXF files from the owner’s hosted connections,
+ * subject to explicit per-connection restrictions.
  * Direct edits to Main and changes to this rule always require confirmation.
  */
-export const BRANCH_APPROVALS = ["each_step", "none", "none_including_merges"] as const;
+export const BRANCH_APPROVALS = ["each_step", "none", "none_including_merges", "project"] as const;
 export type BranchApprovals = (typeof BRANCH_APPROVALS)[number];
 
 export function isBranchApprovals(value: unknown): value is BranchApprovals {

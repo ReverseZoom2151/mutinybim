@@ -2071,7 +2071,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "branch-approval-rule",
     title: "Branch approval rule",
-    builds: "Inspect the model’s branch approval rule or set it as the owner on Main. The default each_step requires confirmation. The none option permits unattended edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests. The none_including_merges option also permits authorized proposals and approvals into Main subject to merge protections.",
+    builds: "Inspect the model’s branch approval rule or set it as the owner on Main. The default each_step requires confirmation. The none option permits unattended edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests. The none_including_merges option also permits authorized proposals and approvals into Main subject to merge protections. Project YOLO (project) also allows owner assistants to add shared PDF, DWG and DXF files unless restricted in Connect.",
     topics: ["branch", "branches", "approval", "approvals", "protected branch", "branch protection", "no approval on branch", "owner", "settings"],
   },
   {

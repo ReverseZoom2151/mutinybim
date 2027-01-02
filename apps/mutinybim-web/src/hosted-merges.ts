@@ -821,7 +821,8 @@ export class HostedMerges {
       if (!scope?.editable || scope.targetId !== (expectedPin.targetId ?? null)) throw unavailable();
       if (!await this.currentHeads(expectedPin, scope.targetId, scope.targetBaseRevision)) throw stale();
       if (underBranchRule) {
-        if (scope.targetId !== null || branchApprovalsOf((await session.parent.head()).settings) !== "none_including_merges") throw stale();
+        const rule = branchApprovalsOf((await session.parent.head()).settings);
+        if (scope.targetId !== null || (rule !== "none_including_merges" && rule !== "project")) throw stale();
         note = `Agent merge under Main’s unattended merge rule.${note ? " " + note : ""}`;
       }
       const livePreview = await this.preview(branchId, { leads, responsibilities: [], approvals: [], rules: {} }, scope.targetId, scope.targetBaseRevision);

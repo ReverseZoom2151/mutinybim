@@ -2,7 +2,7 @@
  * Automatic branch review submissions and updates (#4417).
  *
  * By default every `branches.proposeMerge` asks a person for confirmation,
- * including under `none`. The separate `none_including_merges` mode permits
+ * including under `none`. The `none_including_merges` and `project` modes permit
  * authorized explicit proposals and approvals into Main. On Main
  * a model manager can set an independent rule listing source branch names or
  * glob patterns (`*` and `?`) that may submit and update merge reviews

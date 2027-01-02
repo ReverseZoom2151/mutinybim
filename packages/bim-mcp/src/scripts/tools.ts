@@ -7137,7 +7137,7 @@ async function readBranchRule(helpers: ScriptToolHost, extra: unknown, projectId
     const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: NO_AREA }, async (main) => {
       const approvals = branchApprovalsOf(main.model().settings);
       if (main.model().modelId !== on.baseModelId || main.branch() ||
-          (approvals !== "none_including_merges" && (mainAction || approvals !== "none"))) return false;
+          (approvals !== "project" && approvals !== "none_including_merges" && (mainAction || approvals !== "none"))) return false;
       // An unsupported request or missing permission cannot prove the copy's
       // role. A merge also needs proof for the copy supplying the work.
       const answer = await main.lineageRequest({ type: "lineage_list" });
@@ -7328,7 +7328,9 @@ function editsProposal(
     modelId: args.model_id,
     ...(change.branchApprovalChange || change.coordinationPolicyChange ? { changesBranchApprovals: true as const } : {}),
     ...(change.branchReviewRulesChange ? { changesBranchReviewRules: true as const } : {}),
-    summary: (change.branchApprovalChange === "none_including_merges"
+    summary: (change.branchApprovalChange === "project"
+      ? "Allow unattended development branch work including edits, deletes, rebases, creation and reconciliation subject to name rules, and authorized proposals and merges into Main subject to protections. All current and future owner assistants can add new PDF, DWG and DXF files visible to everyone on every branch using owner storage unless restricted in Connect. Direct Main edits still require approval. "
+      : change.branchApprovalChange === "none_including_merges"
       ? "Allow unattended development branch work, including creation and reconciliation unless limited by name rules, and permission for authorized agents to propose, approve and land merges into Main. Direct Main edits still require approval. "
       : change.branchApprovalChange === "none"
       ? "Allow unattended branch creation and reconciliation unless limited by name rules. Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model, including comments and pictures on their own pull requests. Merges into Main still require approval. Review submission rules apply separately. "

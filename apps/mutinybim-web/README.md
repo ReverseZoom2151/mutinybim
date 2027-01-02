@@ -2144,8 +2144,12 @@ entities, follow external references, create an underlay or modify geometry.
 
 Use Main with edit access. Files span all branches. Explicitly select
 `editors` for owners and editors or `all` to include viewers. Review the
-source file for private layers and metadata before sharing. Every CAD upload
-requires a new approval, even when the owner enabled standing PDF permission.
+source file for private layers and metadata before sharing. A PDF-only grant is insufficient.
+On Main, an owner can approve `branches.setApprovals(ctx, { approvals: "project" })`
+once to cover branch work, authorized Main merges and new PDF, DWG and DXF
+uploads for this model. All current and future owner assistants inherit the
+rule unless set to ask in Connect. Use the preview’s `standingApproval` flag
+to decide whether to apply without another prompt.
 The returned asset reference identifies the stored file.
 
 The following client helper takes an original Node Buffer up to 32 MiB.

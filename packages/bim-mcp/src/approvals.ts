@@ -136,7 +136,7 @@ export interface BranchRuleGrant {
   readonly projectId: string;
   readonly baseModelId: string;
   readonly branchId: string;
-  readonly approvals: "none" | "none_including_merges";
+  readonly approvals: "none" | "none_including_merges" | "project";
   /** Bound only after verifying the planned source and Main destination. */
   readonly mainAction?: "propose_merge" | "approve_merge";
 }
@@ -179,11 +179,11 @@ export function branchRuleApplies(proposal: ApprovalProposal): boolean {
       proposal.changesBranchApprovals || proposal.changesBranchReviewRules ||
       proposal.confirmsQuestionDecision || proposal.reviewedActionReceipt || proposal.exportDetails?.length) return false;
   if (proposal.submitsBranchReview || proposal.approvesBranchMerge) {
-    return grant.approvals === "none_including_merges" && !proposal.pullComment &&
+    return (grant.approvals === "none_including_merges" || grant.approvals === "project") && !proposal.pullComment &&
       !(proposal.submitsBranchReview && proposal.approvesBranchMerge) &&
       grant.mainAction === (proposal.approvesBranchMerge ? "approve_merge" : "propose_merge");
   }
-  return (grant.approvals === "none" || grant.approvals === "none_including_merges") &&
+  return (grant.approvals === "none" || grant.approvals === "none_including_merges" || grant.approvals === "project") &&
     !grant.mainAction && (!proposal.pullComment || proposal.pullSourceBranchId === on.branchId);
 }
 

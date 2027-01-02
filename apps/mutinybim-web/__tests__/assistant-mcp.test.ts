@@ -1311,6 +1311,38 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(asked).toHaveLength(2);
     expect(count).toBe(3);
     expect(await settings()).toContain("Allow PDF uploads");
+
+    const main = (await app.models.host(model)).main.sequencer;
+    const setRule = async (expected: "each_step" | "none_including_merges", approvals: "none_including_merges" | "project") => {
+      const result = await main.submit({
+        idempotencyKey: randomUUID(), actor: { id: ownerId, name: "Owner", kind: "human" },
+        baseRevision: (await main.head()).revision, command: { type: "set_branch_approvals", approvals, expected },
+      });
+      expect(result.status).toBe("committed");
+    };
+    const deny = jest.fn(() => "decline" as const);
+    const fresh = await connect((await signInAssistant(owner)).access, "/mcp", deny);
+    try {
+      await setRule("each_step", "none_including_merges");
+      const legacy = await call("bim_run_script", preview, fresh);
+      expect(legacy.standingApproval).toBeUndefined();
+      await setRule("none_including_merges", "project");
+      // The rule change invalidates the old preview. Replaying it cannot silently add a file.
+      expect(await call(tool, legacy.apply_with.args, fresh)).toMatchObject({ status: "refused" });
+      for (const upload of [preview, preview, transfer]) {
+        const inherited = await call("bim_run_script", upload, fresh);
+        expect(inherited).toMatchObject({ standingApproval: true, approvalSource: "project" });
+        const receipt = await call(tool, inherited.apply_with.args, fresh);
+        expect(receipt).toMatchObject({ status: "saved", standingApproval: true, approvalSource: "project" });
+        if (upload === transfer) expect(receipt).toMatchObject({ digest: cadDigest, audience: "editors" });
+        else expect(receipt.digest).toBe(digest);
+      }
+      expect(deny).not.toHaveBeenCalled();
+      expect(count).toBe(6);
+      const restricted = await call("bim_run_script", preview);
+      expect(restricted.status).toBe("preview");
+      expect(restricted.standingApproval).toBeUndefined(); // Explicit revocation wins.
+    } finally { await fresh.close(); }
   } finally { await client.close(); await reader.close(); }
 }, 60_000);
 

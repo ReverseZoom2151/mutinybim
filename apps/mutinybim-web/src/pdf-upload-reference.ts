@@ -18,7 +18,7 @@ const recipe = {
 
 const cadRecipe = {
   kind: "recipe", name: "host.cad-upload",
-  summary: 'Share an original DWG or DXF in Files with explicit approval. See bim_script_reference({topic:"cad-upload"}) for the steps.',
+  summary: 'Share an original DWG or DXF in Files with approval or Project YOLO. See bim_script_reference({topic:"cad-upload"}) for the steps.',
 };
 
 /** Only a hosted session offering PDF uploads calls this. Keep ordinary file hits and the markup example intact. */

@@ -42109,7 +42109,7 @@ export default defineScript({
 
 ## Branch approval rule
 
-Inspect the model’s branch approval rule or set it as the owner on Main. The default each_step requires confirmation. The none option permits unattended edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests. The none_including_merges option also permits authorized proposals and approvals into Main subject to merge protections.
+Inspect the model’s branch approval rule or set it as the owner on Main. The default each_step requires confirmation. The none option permits unattended edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests. The none_including_merges option also permits authorized proposals and approvals into Main subject to merge protections. Project YOLO (project) also allows owner assistants to add shared PDF, DWG and DXF files unless restricted in Connect.
 
 Run it: `npm run example -- branch-approval-rule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-approval-rule.ts`](../../packages/bim-script/examples/branch-approval-rule.ts).
 
@@ -42120,11 +42120,14 @@ Run it: `npm run example -- branch-approval-rule`, or paste it to an assistant c
  * By default a person approves every step. On Main a model manager may
  * enable unattended agent work for all authorized editors on all verified
  * development branches. This includes edits of any size, deletes, merges
- * into the active development branch and rebases. Only `none_including_merges`
- * also permits explicit merge proposals and approvals from the current open
+ * into the active development branch and rebases. Both `none_including_merges` and `project`
+ * also permit explicit merge proposals and approvals from the current open
  * development branch into Main. Agents still need merge access and must
  * satisfy required reviews, protections and revision checks. The hosted
  * preview reports `lands_without_approval`. Direct edits to Main always ask.
+ *
+ * Project YOLO also allows new PDF, DWG and DXF files from all owner assistants unless
+ * restricted in Connect. Drawings use owner storage and are visible on all branches.
  *
  * Step "inspect" (the default) reports the rule. Step "set" is for the model's
  * owner, on Main: it previews setting the rule to `approvals`, a person
@@ -42154,6 +42157,7 @@ export default defineScript({
       choices: [
         { value: "each_step", label: "Ask a person at each step (default)" },
         { value: "none", label: "Allow unattended work on eligible development branches" },
+        { value: "project", label: "Project YOLO including Main merges and new shared PDF, DWG and DXF files from owner assistants" },
         { value: "none_including_merges", label: "Also allow unattended merge proposals and approvals into Main" },
       ],
     },
@@ -42162,10 +42166,11 @@ export default defineScript({
     const meanings = {
       each_step: "Ask for approval at each step",
       none: "Allow unattended work on eligible development branches",
+      project: "Allow unattended branch work, authorized Main merges and new shared PDF, DWG and DXF files from owner assistants unless restricted in Connect",
       none_including_merges: "Allow unattended development branch work and authorized merge proposals and approvals into Main",
     };
     if (step === "set") {
-      const rule = approvals === "none" || approvals === "none_including_merges" ? approvals : "each_step";
+      const rule = approvals === "none" || approvals === "none_including_merges" || approvals === "project" ? approvals : "each_step";
       branches.setApprovals(ctx, { approvals: rule });
       ctx.label(meanings[rule]);
       return;
@@ -42192,7 +42197,7 @@ Run it: `npm run example -- branch-review-rules`, or paste it to an assistant co
  * Automatic branch review submissions and updates (#4417).
  *
  * By default every `branches.proposeMerge` asks a person for confirmation,
- * including under `none`. The separate `none_including_merges` mode permits
+ * including under `none`. The `none_including_merges` and `project` modes permit
  * authorized explicit proposals and approvals into Main. On Main
  * a model manager can set an independent rule listing source branch names or
  * glob patterns (`*` and `?`) that may submit and update merge reviews
