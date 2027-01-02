@@ -18,6 +18,13 @@ describe("E57 point clouds", () => {
     expect(crc32c(new TextEncoder().encode("123456789"))).toBe(0xe3069283);
   });
 
+  it.each([54, 57, 63, 64])("restores small signed coordinates from %i-bit fields split over packets", (bits) => {
+    const half = 1n << BigInt(bits - 1);
+    const points = [[1.234, -0.567, 2.345], [0.001, 0.002, 0.003], [-3, 4, -5]] as const;
+    const file = writeE57({ packetBytes: 37, scans: [{ points, coord: { kind: "scaled", scale: 0.001, min: -half, max: half - 1n } }] });
+    expect(readScanCloud(file, LINK).points).toEqual([1234, -567, 2345, 1, 2, 3, -3000, 4000, -5000]);
+  });
+
   it("reads float cartesian points into the same sample as the LAS copy of the same points", () => {
     const pts = room();
     const e57 = readScanCloud(writeE57({ scans: [{ name: "Room", points: pts }], coordinateMetadata: "LOCAL_CS[\"site\"]" }), LINK);

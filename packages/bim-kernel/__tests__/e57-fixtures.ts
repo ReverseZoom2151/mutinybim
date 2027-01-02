@@ -7,7 +7,7 @@ import { crc32c } from "../src";
 
 export type E57Coord =
   | { readonly kind: "float"; readonly precision?: "single" | "double" }
-  | { readonly kind: "scaled"; readonly scale: number; readonly min?: number; readonly max?: number };
+  | { readonly kind: "scaled"; readonly scale: number; readonly min?: number | bigint; readonly max?: number | bigint };
 
 export interface E57ScanSpec {
   readonly name?: string;
@@ -50,14 +50,15 @@ function floats(values: readonly number[], single: boolean): Uint8Array {
 }
 
 /** Bit-packs `raw - min` least significant bit first. */
-function bitpack(raw: readonly number[], min: number, max: number): Uint8Array {
-  const bits = max === min ? 0 : (max - min).toString(2).length;
+function bitpack(raw: readonly number[], min: number | bigint, max: number | bigint): Uint8Array {
+  const span = BigInt(max) - BigInt(min);
+  const bits = span === 0n ? 0 : span.toString(2).length;
   const out = new Uint8Array(Math.ceil((raw.length * bits) / 8));
   let p = 0;
   for (const r of raw) {
-    const value = r - min;
-    if (value < 0 || value > max - min) throw new RangeError(`value ${r} outside ${min}..${max}`);
-    for (let b = 0; b < bits; b++, p++) if (Math.floor(value / 2 ** b) % 2) out[p >> 3] = (out[p >> 3] ?? 0) | (1 << (p & 7));
+    const value = BigInt(r) - BigInt(min);
+    if (value < 0n || value > span) throw new RangeError(`value ${r} outside ${min}..${max}`);
+    for (let b = 0; b < bits; b++, p++) if ((value >> BigInt(b)) & 1n) out[p >> 3] = (out[p >> 3] ?? 0) | (1 << (p & 7));
   }
   return out;
 }

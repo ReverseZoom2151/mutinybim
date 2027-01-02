@@ -234,8 +234,10 @@ class FieldStream {
   private bit = 0;
   private view = new DataView(this.buf.buffer);
   private readonly minNumber: number;
+  private readonly wide: boolean;
   constructor(private readonly spec: Extract<FieldSpec, { kind: "float" | "int" }>) {
     this.minNumber = spec.kind === "int" ? Number(spec.min) : 0;
+    this.wide = spec.kind === "int" && (spec.bits > 53 || !Number.isSafeInteger(this.minNumber) || !Number.isSafeInteger(Number(spec.max)));
   }
   push(chunk: Uint8Array): void {
     if (!chunk.length) return;
@@ -259,18 +261,29 @@ class FieldStream {
       this.bit += s.bytes * 8;
       return s.bytes === 4 ? this.view.getFloat32(at, true) : this.view.getFloat64(at, true);
     }
+    // The default E57 minimum is -2^63. Undo that bias exactly before converting
+    // to a double or points a millimetre apart can collapse to the same coordinate.
+    if (s.bits === 64) {
+      const raw = this.view.getBigUint64(this.bit >> 3, true);
+      this.bit += 64;
+      return Number(s.min + raw) * s.scale + s.offset;
+    }
+    let wideRaw = 0n;
     let raw = 0;
     let got = 0;
     let p = this.bit;
     while (got < s.bits) {
       const off = p & 7;
       const take = Math.min(8 - off, s.bits - got);
-      raw += (((this.buf[p >> 3] ?? 0) >> off) & ((1 << take) - 1)) * 2 ** got;
+      const chunk = ((this.buf[p >> 3] ?? 0) >> off) & ((1 << take) - 1);
+      if (this.wide) wideRaw |= BigInt(chunk) << BigInt(got);
+      else raw += chunk * 2 ** got;
       got += take;
       p += take;
     }
     this.bit = p;
-    return (this.minNumber + raw) * s.scale + s.offset;
+    const value = this.wide ? Number(s.min + wideRaw) : this.minNumber + raw;
+    return value * s.scale + s.offset;
   }
 }
 
