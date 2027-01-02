@@ -1,5 +1,6 @@
 import { reconciliationModelId, reconciliationScriptRef, reconciliationCall, type ReconciliationCall, type ReconciliationRequest } from "./reconciliation";
 import type { ScriptContext } from "./context";
+import { commandCatalogRead } from "./kit-command-catalog";
 import { z } from "zod";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptBranchMergeIntoResolution, ScriptBranchRebaseResolution } from "./output";
@@ -940,6 +941,9 @@ export const branches = {
         };
       });
   },
+
+  /** What each kernel command does, read-only: a verb class and a target for every command type (#5283). */
+  commandCatalog: commandCatalogRead,
 
   /**
    * Undo one of your own saved revisions on this branch (#1335): the kernel's

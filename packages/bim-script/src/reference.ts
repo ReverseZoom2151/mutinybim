@@ -14457,6 +14457,12 @@ export interface ConstructabilityRuleRow { readonly rule: string; readonly categ
 export interface ConstructabilityNotChecked { readonly rule: string; readonly count: number; readonly message: string; readonly elementIds: readonly string[]; }
 /** byCategory holds every category (zero when none); byLevel the asked levels in elevation order (zero rows kept), else every level with a finding, "(no level)" last; areaRisk gives per-level and per-room counts and densities per 1,000 sf / 100 m² plus unlocated. unread: solids no rule could measure. outside: with levels or rooms, findings elsewhere. */
 export interface ConstructabilityReview { readonly ruleset: "constructability"; readonly total: number; readonly shown: number; readonly byCategory: Readonly<Record<ConstructabilityCategory, number>>; readonly byLevel: readonly ConstructabilityLevelRow[]; readonly areaRisk: ConstructabilityAreaRisk; readonly findings: readonly ConstructabilityFinding[]; readonly rules: readonly ConstructabilityRuleRow[]; readonly turnedOff: readonly { readonly rule: string; readonly title: string; readonly setBy: "firm" | "project"; readonly note?: string }[]; readonly notChecked: readonly ConstructabilityNotChecked[]; readonly unread?: { readonly count: number; readonly message: string; readonly elementIds: readonly string[] }; readonly outside?: number; }
+/** branches.commandCatalog: one kernel command. verb: its verb class; target: the kind of thing it acts on. */
+export interface CommandCatalogRow { readonly type: string; readonly verb: string; readonly target: string; }
+/** branches.commandCatalog: a verb class, what it means and how many kernel commands use it. */
+export interface CommandVerbRow { readonly verb: string; readonly meaning: string; readonly commands: number; }
+/** branches.commandCatalog: the verb classes, the targets and one row per kernel command. An add-on's commands are not listed. */
+export interface CommandCatalog { readonly verbs: readonly CommandVerbRow[]; readonly targets: readonly string[]; readonly commands: readonly CommandCatalogRow[]; }
 /** checks.disciplinesInUse: one discipline the model draws. discipline: a class registry discipline id; label: its words. */
 export interface DisciplineInUseRow { readonly discipline: string; readonly label: string; readonly elements: number; }
 /** checks.disciplinesInUse: disciplines in registry order; unclassified: elements no class recognizes, by kind, most first; elements: every element read (removed records left out). */

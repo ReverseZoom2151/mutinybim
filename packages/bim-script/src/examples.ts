@@ -4954,6 +4954,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["disciplines", "trades", "disciplines in use", "which trades", "element classes", "focused layout", "trade tabs", "model summary"],
   },
   {
+    name: "command-catalog",
+    title: "What each command does: label my saved revisions by verb and target",
+    builds: "Reads branches.commandCatalog (a verb class such as create, move, annotate or view-state, and a target such as wall, space or sheet, for every kernel command) and labels your own saved revisions on this branch from branches.ownRevisions with them, then counts your saves by verb. Reads only your own history and changes nothing.",
+    topics: ["command catalog", "commands", "verb", "target", "history", "saved revisions", "what did I do", "command kinds", "command classes"],
+  },
+  {
     name: "prestressed-double-tee",
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee.",

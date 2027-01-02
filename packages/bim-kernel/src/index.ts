@@ -46,6 +46,7 @@ export { onTimedWork, timedSteps, timedWork, type WorkPiece } from "./work-clock
 export * from "./validate-state";
 export * from "./solver";
 export * from "./commands";
+export * from "./command-catalog";
 export { starterModel } from "./starter-model";
 export * from "./parts";
 export { connectorFormulaFailures } from "./part-connector-failures";

@@ -348,6 +348,7 @@ export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, 
 export { buildFallHazardSheet, readFallHazards, type FallHazardSheetItem, type FallHazardSheetSpec, type FallHazardSheetsResult, type FallHazardsSpec } from "./kit-fall-hazards";
 export type { FallHazardEdge, FallHazardNearby, FallHazardOpening, FallHazardOpenWhile, FallHazardReport, FallHazardStage, FallHazardStageInfo, FallHazardStageSnapshot, FallHazardSurface, FallHazardTiming } from "@permitzip/bim-pack-architecture";
 export { disciplinesInUseRead, type DisciplineInUseRow, type DisciplinesInUseReport } from "./kit-disciplines";
+export { commandCatalogRead, type CommandCatalog, type CommandCatalogRow, type CommandVerbRow } from "./kit-command-catalog";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
 export type { DuctBlankRow, DuctCutListReport, DuctCutListSettings, ExportDuctBlanksSpec, SavedDuctCutList } from "./kit-duct-blanks";

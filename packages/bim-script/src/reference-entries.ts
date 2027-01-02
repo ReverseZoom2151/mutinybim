@@ -12214,6 +12214,14 @@ export default defineScript({
     topics: ["history", "revision", "revisions", "my changes", "own changes", "saved result", "undo"],
   },
   {
+    name: "branches.commandCatalog",
+    summary: "What each kernel command does, as data: every command type a saved revision can carry (branches.ownRevisions' command) with a verb class and a target. verbs lists each class with its meaning and how many commands use it: create, modify, delete, move (where something is, nothing else), copy, connect, annotate, view-state (how something is shown or printed), organise, configure, review, record, import, undo, batch (the steps say what they do) and merge. targets lists the kinds of thing a command acts on (wall, space, sheet, level, view, run, part, question, ...). commands has one row per kernel command ({ type, verb, target }); an add-on's commands are not listed, so a type with no row is a pack's. The rows are the same for every model, typed against the kernel's command list, and checked so no command is missing. The whole list is more than one ctx.report holds, so report the rows you need. Reads nothing and changes nothing; takes no options. Use it to group your own history by what it did, or to back off from a rare command to its verb and target.",
+    signature: "commandCatalog(ctx: ScriptContext): CommandCatalog",
+    example: kitExampleSource("command-catalog"),
+    searchPhrases: ["what does this command do", "command verb and target", "classify commands", "group my revisions by kind", "list every command type"],
+    topics: ["command catalog", "command types", "command verb", "command target", "verb class", "command class", "command history", "saved revisions by kind", "next command"],
+  },
+  {
     name: "branches.undo",
     summary: "Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step. Declare `reads: { undo: true }` (or `{ undo: <revision> }`) and make it the script's only edit. Refused, with the kernel's words, when the revision isn't yours or anyone changed the same elements since; undo several revisions newest first. Same as `ctx.edit({ type: \"undo\", revision })`. Returns the revision undone.",
     signature: "undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number",
