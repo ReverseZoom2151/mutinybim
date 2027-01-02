@@ -12,6 +12,7 @@ import type { PathPlacement } from "../placement/geometric";
 import { pathLength, pointAtStation, stationOfPoint } from "../placement/geometric-math";
 import { wallProfileAt } from "../placement/wall-span";
 import type { WallBodyPoint } from "../types";
+import { rasterOutline } from "./third-party/scan-outline";
 
 /** A horizontal cut through a cloud's sample: x y pairs in model mm. */
 export interface ScanCut {
@@ -442,6 +443,15 @@ export interface HorizontalPlaneFitOptions {
   readonly minAreaMm2?: number;
   /** 2D horizontal grid cell size for density and surface coverage checks, mm (default 250). */
   readonly gridCellMm?: number;
+  /**
+   * How `outlineMm` is drawn: `"convex"` (default), the convex hull of the plane's points, or `"raster"`, the largest
+   * region the points cover on an occupancy raster, so an L or U shaped slab keeps its inside corners (`rasterOutline`).
+   */
+  readonly outline?: "convex" | "raster";
+  /** Raster cell size for `outline: "raster"`, mm (default 100). */
+  readonly outlineCellMm?: number;
+  /** Closing kernel width for `outline: "raster"`, mm (default 500): gaps between points narrower than this fill in. */
+  readonly outlineClosingMm?: number;
 }
 
 interface Pt2 {
@@ -561,6 +571,7 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
   const minZ = options.minElevationMm ?? -Infinity;
   const maxZ = options.maxElevationMm ?? Infinity;
   if (!(binHeightMm > 0) || !(gridCellMm > 0) || minPoints < 3 || minAreaMm2 < 0 || minZ > maxZ) return [];
+  if (options.outline !== undefined && options.outline !== "convex" && options.outline !== "raster") return [];
 
   const halfBand = binHeightMm / 2;
   const fineStep = Math.max(5, binHeightMm / 2);
@@ -705,9 +716,11 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
     }
     const residual = Math.sqrt(sqErr / kept.length);
 
-    const rawHull = convexHull2(pts2);
+    const raster = options.outline === "raster"
+      ? rasterOutline(pts2, { cellMm: options.outlineCellMm ?? 100, closingMm: options.outlineClosingMm ?? 500 })
+      : null;
     const simplifyTol = Math.min(35, Math.max(15, binHeightMm * 0.5));
-    let outline = simplifyConvexLoop(rawHull, simplifyTol);
+    let outline = raster ? [...raster.outlineMm] : simplifyConvexLoop(convexHull2(pts2), simplifyTol);
     if (outline.length < 3) {
       const x0 = round(minX); const y0 = round(minY);
       const x1 = round(maxX); const y1 = round(maxY);

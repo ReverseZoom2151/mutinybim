@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "scan-slab-outline",
+    title: "Scan slab outline",
+    builds: "The floor of the Showcase's synthetic room scan fitted twice, with its convex hull and with a raster outline (outline: \"raster\") that keeps an L or U shaped slab's inside corners, then a 200 mm floor placed from the raster outline on Level 1.",
+    topics: ["point cloud", "scan to model", "slab outline", "floor from scan", "concave outline", "non-convex", "L-shaped slab", "existing conditions"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",

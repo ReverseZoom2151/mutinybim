@@ -3180,15 +3180,15 @@ export default defineScript({
 
 ## building.fitHorizontalPlanes
 
-Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.
+Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`"floor"` when points sit predominantly above, `"ceiling"` when predominantly below, or `"horizontal"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Each `outline` is the convex hull of the plane's points unless `outline: "raster"` is given: then it is the largest region the points cover on an occupancy raster (`outlineCell`, default 100 mm), with gaps narrower than `outlineClosing` (default 500 mm) filled in, so an L or U shaped slab keeps its inside corners. Read-only: proposes only, never mutates the model.
 
 ```ts
 fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]
 ```
 
-Topics: point cloud, scan to model, horizontal planes, floor plane, ceiling plane, fit floors, fit ceilings, slab from scan, as-built
+Topics: point cloud, scan to model, horizontal planes, floor plane, ceiling plane, fit floors, fit ceilings, slab from scan, as-built, slab outline, concave outline, non-convex
 
-Search phrases: floors from a point cloud, ceilings from a point cloud, find floor and ceiling elevation from scan, fit horizontal planes to scan
+Search phrases: floors from a point cloud, ceilings from a point cloud, find floor and ceiling elevation from scan, fit horizontal planes to scan, L-shaped slab outline from a scan
 
 <details><summary>Example script</summary>
 

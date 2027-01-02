@@ -86,6 +86,11 @@ function ring(points: readonly Vec2[], step: number): Vec2[] {
   return points.filter((_, i) => keep[i]);
 }
 
+/** Douglas–Peucker on a closed ring: every corner dropped lies within `toleranceMm` of the ring kept. */
+export function simplifyClosedRing(points: readonly Vec2[], toleranceMm: number): Vec2[] {
+  return ring(points, toleranceMm);
+}
+
 /** The farthest any of `points` lies from the closed `ring`, stopping once past `limit`. */
 function deviation(points: readonly Vec2[], kept: readonly Vec2[], limit: number): number {
   let worst = 0;

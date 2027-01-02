@@ -9,6 +9,11 @@
       "project": "DetailCraft",
       "repository": "https://github.com/getcadcraft/detailcraft",
       "license": "Apache-2.0"
+    },
+    "cloud2bim": {
+      "project": "Cloud2BIM",
+      "repository": "https://github.com/VaclavNezerka/Cloud2BIM",
+      "license": "MIT"
     }
   },
   "files": [
@@ -451,6 +456,17 @@
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "c50bead5695e36c5a0780ada036f04339d502a33399b420181b50160909d12b8095c8e90d97740c86e70de810e7104dc",
       "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-kernel/src/survey/third-party/scan-outline.ts",
+      "source": "cloud2bim",
+      "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
+      "upstream": [
+        "aux_functions.py"
+      ],
+      "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
+      "sha384": "658e2a555a45adbd0dfb13f19b4e81473027206839bbd1a300904e16809c9f8f93c1be6218d8c6ca9dde78a6f8dcdc1f",
+      "changed": "Adapted, not copied: create_hull_from_histogram and smooth_contour rewritten in TypeScript with no image library. The boundary is traced on cell edges and held to the points' extent instead of shifting the mask, the closing is one square kernel of a stated width, and the Douglas-Peucker tolerance is the larger of one cell and upstream's 0.0005 of the perimeter."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",

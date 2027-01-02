@@ -327,6 +327,15 @@ export interface FitHorizontalPlanesSpec {
   readonly gridCell?: Measure;
   /** Optional level name or id; when given, `minElevation` and `maxElevation` measure above this level. */
   readonly level?: string;
+  /**
+   * How each outline is drawn: `"convex"` (default), the convex hull of the plane's points, or `"raster"`, the largest
+   * region the points cover on an occupancy raster, so an L or U shaped slab keeps its inside corners.
+   */
+  readonly outline?: "convex" | "raster";
+  /** Raster cell size for `outline: "raster"` (default 100 mm). */
+  readonly outlineCell?: Measure;
+  /** Closing width for `outline: "raster"` (default 500 mm): gaps between scan points narrower than this fill in. */
+  readonly outlineClosing?: Measure;
 }
 
 /** One horizontal plane `building.fitHorizontalPlanes` proposes. `outline` goes straight into `building.floor` or `building.ceiling`. */
@@ -396,6 +405,7 @@ export interface WallOpeningsReport {
 
 const FIT_PLANES_OPTIONS = knownOptionKeys<FitHorizontalPlanesSpec>({
   link: true, minElevation: true, maxElevation: true, binHeight: true, minPoints: true, minArea: true, gridCell: true, level: true,
+  outline: true, outlineCell: true, outlineClosing: true,
 });
 const FIT_OPENINGS_OPTIONS = knownOptionKeys<FitWallOpeningsSpec>({
   link: true, wall: true, band: true, minWidth: true, minHeight: true, gridStep: true, maxDensityRatio: true,
@@ -453,6 +463,21 @@ export function fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlane
   if (gridCellMm !== undefined && (!(gridCellMm > 0) || gridCellMm > 2000)) {
     throw new ScriptRunError("gridCell is more than 0 and at most 2 m.");
   }
+  const outline = spec.outline;
+  if (outline !== undefined && outline !== "convex" && outline !== "raster") {
+    throw new ScriptRunError('outline is "convex" or "raster".');
+  }
+  if (outline !== "raster" && (spec.outlineCell !== undefined || spec.outlineClosing !== undefined)) {
+    throw new ScriptRunError('outlineCell and outlineClosing apply only with outline: "raster".');
+  }
+  const outlineCellMm = spec.outlineCell === undefined ? undefined : lengthMm(spec.outlineCell, "outlineCell");
+  if (outlineCellMm !== undefined && (!(outlineCellMm >= 10) || outlineCellMm > 1000)) {
+    throw new ScriptRunError("outlineCell is at least 10 mm and at most 1 m.");
+  }
+  const outlineClosingMm = spec.outlineClosing === undefined ? undefined : lengthMm(spec.outlineClosing, "outlineClosing");
+  if (outlineClosingMm !== undefined && (!(outlineClosingMm >= 0) || outlineClosingMm > 5000)) {
+    throw new ScriptRunError("outlineClosing is at least 0 and at most 5 m.");
+  }
 
   const fits = fitHorizontalPlaneCandidates(cloud.points, {
     ...(minElevationMm !== undefined ? { minElevationMm } : {}),
@@ -461,6 +486,9 @@ export function fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlane
     ...(minPoints !== undefined ? { minPoints } : {}),
     ...(minAreaMm2 !== undefined ? { minAreaMm2 } : {}),
     ...(gridCellMm !== undefined ? { gridCellMm } : {}),
+    ...(outline !== undefined ? { outline } : {}),
+    ...(outlineCellMm !== undefined ? { outlineCellMm } : {}),
+    ...(outlineClosingMm !== undefined ? { outlineClosingMm } : {}),
   });
 
   return fits.map((f) => ({

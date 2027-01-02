@@ -8438,6 +8438,9 @@ export interface FitHorizontalPlanesSpec {
   readonly minArea?: Measure | number;
   readonly gridCell?: Measure;
   readonly level?: string;
+  readonly outline?: "convex" | "raster";
+  readonly outlineCell?: Measure;
+  readonly outlineClosing?: Measure;
 }
 /** A horizontal plane building.fitHorizontalPlanes proposes: outline goes straight into building.floor or building.ceiling. */
 export interface HorizontalPlaneCandidate {

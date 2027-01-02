@@ -7,6 +7,14 @@ Ideas and prior art taken from other projects need no entry: only copied or adap
 Each file's sha384 digest (with LF line endings) was taken when it was recorded. "Matches" says whether the file is still the same.
 A file that no longer matches must say what changed. A revision of "unrecorded" means the file was copied before this record began.
 
+## Cloud2BIM
+
+Source: https://github.com/VaclavNezerka/Cloud2BIM. License: MIT.
+
+| File | Upstream | Revision | Notice | Matches | Changed since it was copied |
+| --- | --- | --- | --- | --- | --- |
+| packages/bim-kernel/src/survey/third-party/scan-outline.ts | aux_functions.py | cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e | packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt | yes | Adapted, not copied: create_hull_from_histogram and smooth_contour rewritten in TypeScript with no image library. The boundary is traced on cell edges and held to the points' extent instead of shifting the mask, the closing is one square kernel of a stated width, and the Douglas-Peucker tolerance is the larger of one cell and upstream's 0.0005 of the perimeter. |
+
 ## DetailCraft
 
 Source: https://github.com/getcadcraft/detailcraft. License: Apache-2.0.

@@ -76,7 +76,14 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   RMS residual, point count, 2D footprint `bounds` and `outline` (ready for
   `building.floor` or `building.ceiling`), `areaMm2`, `confidence`, and
   suggested `role` (`"floor"`, `"ceiling"`, or `"horizontal"` when the
-  vertical neighborhood is ambiguous). Read-only.
+  vertical neighborhood is ambiguous). Read-only. Each outline is the convex
+  hull of the plane's points by default. With `outline: "raster"` it is the
+  largest region the points cover on an occupancy raster (`outlineCell`,
+  default 100 mm), with gaps narrower than `outlineClosing` (default 500 mm)
+  filled in, so an L or U shaped slab keeps its inside corners. The worked
+  example is `scan-slab-outline`; sheet G-973 compares both outlines on an
+  L-shaped synthetic slab. The raster outline adapts Cloud2BIM's slab outline
+  method (see `COPIED_CODE.md`).
 - `building.fitWallOpenings(ctx, spec)`: candidate door, window and cased
   openings from gaps in a wall's scan points (placed wall id or inline
   `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }`). Reports
