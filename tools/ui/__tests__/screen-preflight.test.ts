@@ -32,6 +32,7 @@ import {
   evaluateTraceFolderProbe,
   findPreflightReportLeaks,
   formatPreflightReport,
+  isPathWithinDir,
   parsePreflightReport,
   parseScreenPreflightCliArgs,
   preflightReportSchema,
@@ -677,6 +678,121 @@ describe("Report privacy & sanitization invariants (#3521)", () => {
     expect(cleaned).toContain("http://127.0.0.1:3504/m/showcase-demo");
     expect(cleaned).not.toContain(fakeGhValue);
     expect(cleaned).not.toContain("/home/dev");
+  });
+});
+
+describe("Temp folder allowlist resolves '..' and '.' before comparing paths", () => {
+  // Fake home and repo that never contain the real temp folder, so only the temp rule decides.
+  const fakeHome = "/home/jane-fake-home";
+  const fakeRepo = "/home/jane-fake-home/src/mutinybim";
+  // More '..' than any temp folder is deep, so the path climbs to the root on every OS.
+  const climbSlash = "../".repeat(16);
+  const climbBackslash = "..\\".repeat(16);
+
+  function withTempRoot(run: (tempRoot: string) => void): void {
+    const tempRoot = makeTempDir("mutiny-preflight-dots-");
+    try {
+      run(tempRoot);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+
+  function sanitize(text: string, tempRoot: string): string {
+    return sanitizePreflightText(text, { allowedTempDir: tempRoot, homeDir: fakeHome, repoRoot: fakeRepo });
+  }
+
+  function leaksFor(detail: string, tempRoot: string): readonly string[] {
+    const options = { allowedTempDir: tempRoot, homeDir: fakeHome, repoRoot: fakeRepo };
+    const report = rollupPreflightChecks(
+      [{ name: "trace_folder", tier: "core", status: "pass", detail: "Trace folder ok." }],
+      { sanitize: options },
+    );
+    const [first] = report.checks;
+    if (!first) throw new Error("rollup returned no checks");
+    return findPreflightReportLeaks({ ...report, checks: [{ ...first, detail }] }, options);
+  }
+
+  it("redacts a path that starts in the temp folder and climbs out with '/'", () => {
+    withTempRoot((tempRoot) => {
+      const escape = `${tempRoot}/${climbSlash}Users/jane/secret.txt`;
+      const cleaned = sanitize(`Trace written to ${escape} today`, tempRoot);
+      expect(cleaned).not.toContain("secret.txt");
+      expect(cleaned).not.toContain("jane");
+      expect(cleaned).toContain("<redacted-path>");
+      expect(leaksFor(escape, tempRoot).length).toBeGreaterThan(0);
+      // A final '..' is a path segment, not trailing punctuation: it names the temp folder's parent.
+      expect(sanitize(`Parent is ${tempRoot}/..`, tempRoot)).toBe("Parent is <redacted-path>");
+    });
+  });
+
+  it("redacts a path that starts in the temp folder and climbs out with '\\'", () => {
+    withTempRoot((tempRoot) => {
+      const escape = `${tempRoot}\\${climbBackslash}Users\\jane\\secret.txt`;
+      const cleaned = sanitize(`Trace written to ${escape} today`, tempRoot);
+      expect(cleaned).not.toContain("secret.txt");
+      expect(cleaned).not.toContain("jane");
+      expect(cleaned).toContain("<redacted-path>");
+    });
+  });
+
+  it("redacts an escape that mixes '.' segments into the climb", () => {
+    withTempRoot((tempRoot) => {
+      const escape = `${tempRoot}/./${"./../".repeat(16)}./Users/jane/secret.txt`;
+      const cleaned = sanitize(`Trace written to ${escape}`, tempRoot);
+      expect(cleaned).not.toContain("secret.txt");
+      expect(cleaned).not.toContain("jane");
+    });
+  });
+
+  it("redacts a sibling folder that only shares the temp folder's name as a prefix", () => {
+    withTempRoot((tempRoot) => {
+      const sibling = `${tempRoot}-other/jane/secret.txt`;
+      const siblingBackslash = `${tempRoot}-other\\jane\\secret.txt`;
+      for (const text of [sibling, siblingBackslash]) {
+        const cleaned = sanitize(`Trace written to ${text}`, tempRoot);
+        expect(cleaned).not.toContain("secret.txt");
+        expect(cleaned).not.toContain("jane");
+        expect(cleaned).not.toContain("-other");
+      }
+      expect(leaksFor(sibling, tempRoot).length).toBeGreaterThan(0);
+    });
+  });
+
+  it("keeps a path that is genuinely inside the temp folder, with '.' segments or either separator", () => {
+    withTempRoot((tempRoot) => {
+      const inside = `${tempRoot}/run-1/trace.json`;
+      const insideDots = `${tempRoot}/./run-2/../run-2/trace.json`;
+      const insideBackslash = `${tempRoot}\\run-3`;
+      const cleaned = sanitize(`Saved ${inside} and ${insideDots} and ${insideBackslash} and ${tempRoot}.`, tempRoot);
+      expect(cleaned).toContain(inside);
+      expect(cleaned).toContain(insideDots);
+      expect(cleaned).toContain(insideBackslash);
+      expect(cleaned).toContain(`${tempRoot}.`);
+      expect(cleaned).not.toContain("<redacted-path>");
+      expect(leaksFor(`Saved ${inside} and ${insideDots}`, tempRoot)).toEqual([]);
+    });
+  });
+
+  it("compares POSIX paths after resolving '..' and '.', with a separator boundary", () => {
+    expect(isPathWithinDir("/srv/tmp/run-1", "/srv/tmp")).toBe(true);
+    expect(isPathWithinDir("/srv/tmp", "/srv/tmp/")).toBe(true);
+    expect(isPathWithinDir("/srv/tmp/./run-1/./trace.json", "/srv/tmp")).toBe(true);
+    expect(isPathWithinDir("/srv/tmp/../../home/jane/secret.txt", "/srv/tmp")).toBe(false);
+    expect(isPathWithinDir("/srv/tmp/./x/../../etc/passwd", "/srv/tmp")).toBe(false);
+    expect(isPathWithinDir("/srv/tmp\\..\\..\\home\\jane", "/srv/tmp")).toBe(false);
+    expect(isPathWithinDir("/srv/tmp-other/jane", "/srv/tmp")).toBe(false);
+    expect(isPathWithinDir("/srv/tmp", "")).toBe(false);
+  });
+
+  it("compares Windows-style paths by Windows rules on every OS, ignoring drive-letter case", () => {
+    expect(isPathWithinDir("c:/Temp/run-1", "C:\\Temp")).toBe(true);
+    expect(isPathWithinDir("C:\\Temp\\run-1", "c:/Temp/")).toBe(true);
+    expect(isPathWithinDir("C:\\Temp\\.\\run-1", "C:\\Temp")).toBe(true);
+    expect(isPathWithinDir("C:\\Temp\\..\\Users\\jane\\secret.txt", "c:\\Temp")).toBe(false);
+    expect(isPathWithinDir("c:/Temp/../../../Users/jane/secret.txt", "C:/Temp")).toBe(false);
+    expect(isPathWithinDir("C:/Temp-other/jane", "C:/Temp")).toBe(false);
+    expect(isPathWithinDir("D:/Temp/run-1", "C:/Temp")).toBe(false);
   });
 });
 

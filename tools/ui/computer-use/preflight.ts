@@ -356,13 +356,34 @@ const WINDOWS_ABS_PATH_RE = /\b[A-Za-z]:\\(?:[^\s"'`<>|;,)\]]+)/g;
 const MACOS_APP_BUNDLE_PATH_RE =
   /(?<![A-Za-z0-9:/._-])\/(?:System\/)?Applications\/[^\r\n"'`<>|;,)\]]+?\.app(?:\/[^\r\n"'`<>|;,)\]]*?(?=\s+(?:from|with|at|in|on|for|to|and|or)\b|["'`<>|;,)\]]|$))?/g;
 const POSIX_HOST_PATH_RE =
-  /(?<![A-Za-z0-9:/._-])\/(?:Users|home|Applications|Library|System|Volumes|etc|opt|usr|srv|mnt|root|private|var|tmp|proc|sys|dev|bin|sbin)(?:\/[^\s"'`<>|;,)\]]*)*/g;
+  /(?<![A-Za-z0-9:/._-])\/(?:Users|home|Applications|Library|System|Volumes|etc|opt|usr|srv|mnt|root|private|var|tmp|proc|sys|dev|bin|sbin)[^\s"'`<>|;,)\]/]*(?:\/[^\s"'`<>|;,)\]]*)*/g;
 
+const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+
+/**
+ * Turns a path into one comparable form: forward slashes, `.` and `..`
+ * segments resolved, repeated and trailing slashes dropped, and a Windows drive
+ * letter lower-cased. Paths that start with a drive letter are resolved by
+ * Windows rules (`..` never climbs above the drive), all others by POSIX rules
+ * (`..` never climbs above `/`), whatever OS this runs on, so a path that
+ * starts inside a folder and climbs out of it is not treated as inside.
+ */
 function normalizePathForCompare(rawPath: string): string {
-  return rawPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slashed = rawPath.replace(/\\/g, "/");
+  if (slashed.length === 0) return "";
+  if (WINDOWS_DRIVE_PREFIX_RE.test(slashed)) {
+    const resolved = path.win32.normalize(slashed).replace(/\\/g, "/").replace(/\/+$/, "");
+    return `${resolved.charAt(0).toLowerCase()}${resolved.slice(1)}`;
+  }
+  return path.posix.normalize(slashed).replace(/\/+$/, "");
 }
 
-function isPathWithinDir(candidate: string, allowedDir: string): boolean {
+/**
+ * True when `candidate` is `allowedDir` or inside it, after both are
+ * normalised (see `normalizePathForCompare`). A sibling that only shares the
+ * text prefix (`<dir>-other`) is not inside.
+ */
+export function isPathWithinDir(candidate: string, allowedDir: string): boolean {
   const normCandidate = normalizePathForCompare(candidate);
   const normAllowed = normalizePathForCompare(allowedDir);
   if (!normAllowed) return false;
@@ -441,13 +462,18 @@ export function sanitizePreflightText(
     .sort((a, b) => b.length - a.length);
   for (const tempRoot of sortedTempRoots) {
     const escapedTemp = tempRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const tempPathRe = new RegExp(`${escapedTemp}(?:[\\\\/][^\\s"'\\\`<>|;,\\)\\]]*)?`, "g");
+    // Take the whole path token that starts with the temp root, so a sibling
+    // such as `<temp>-other/...` or an escape such as `<temp>/../..` is judged
+    // (and redacted) whole rather than split into a kept root and a tail.
+    const tempPathRe = new RegExp(`${escapedTemp}[^\\s"'\\\`<>|;,\\)\\]]*`, "g");
     working = working.replace(tempPathRe, (match) => {
-      if (!isAllowedTempPath(match, allowedTempRoots, repoRoot, homeDir)) {
-        return "<redacted-path>";
-      }
       const trailing = /[.,;:!?]+$/.exec(match)?.[0] ?? "";
       const core = trailing ? match.slice(0, -trailing.length) : match;
+      // After a separator, trailing dots are a `.` or `..` segment, not punctuation.
+      const judged = /[\\/]$/.test(core) ? match : core;
+      if (!isAllowedTempPath(judged, allowedTempRoots, repoRoot, homeDir)) {
+        return judged === match ? "<redacted-path>" : `<redacted-path>${trailing}`;
+      }
       const idx = preservedTempPaths.push(scrubSecretPatterns(core)) - 1;
       return `__PREFLIGHT_TEMP_${idx}__${trailing}`;
     });
