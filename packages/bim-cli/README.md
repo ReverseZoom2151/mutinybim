@@ -338,6 +338,19 @@ values are not compared, nor are `PredefinedType`, `ObjectType` and `Tag`. A
 type and a colour count as "had one, still has one", not the same one. The
 file version is shown and not judged.
 
+**Position drift.** With `--positions`, each object in the export is also
+measured against the rest of the model. Its position is the centre of its
+body's box when both files' bodies can be read, or else its placement's origin,
+which an export may set elsewhere on the object. The one move of the whole
+model that fits best, a shift and a turn about the vertical, is reported and
+not counted. What is left over is each object's drift. The report gives the
+largest and the mean, and lists the objects over the tolerance. The default
+tolerance is 1 mm, and `--drift-tolerance <mm>` changes it. An object that moved
+from the rest is left out of the fit, so it doesn't pull the others with it.
+A tilt counts as drift. At least three objects must be measured. With
+`--against`, an object that was within the tolerance and is now over it counts
+as worse. Both runs must use the same tolerance.
+
 For names, types, property sets, properties, quantities, materials, classifications, groups,
 layers, colours, openings and room boundaries, the report counts the objects
 that had any and those that still have them all, by name. It also shows how

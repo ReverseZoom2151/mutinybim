@@ -105,8 +105,10 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 how an IFC file comes in, per object: native, redrawn or linked and why, and how
                                                 far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
   score round-trip <file.ifc> [--out <score.json>] [--against <before.json>] [--export <new.ifc>] [--no-mesh-files]
+    [--positions [--drift-tolerance <mm>]]
                                                 what is left of an IFC file after import and export, per object, by GlobalId;
-                                                exit 1 when worse than --against
+                                                --positions: how far each object moved from the rest (1 mm); exit 1 when worse
+                                                than --against
   score compare <before.json> <after.json>      two scores of one kind; exit 1 when a number got worse
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]

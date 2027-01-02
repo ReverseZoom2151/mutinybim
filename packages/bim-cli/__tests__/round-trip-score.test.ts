@@ -123,4 +123,23 @@ describe("mutiny score round-trip", () => {
     for (const args of [[], [at("arch.ifc"), at("mech.ifc")], [at("arch.ifc"), "--no-shapes"], [at("arch.ifc"), "--aginst", "x"]]) expect(await mutiny("score", "round-trip", ...args)).toMatchObject({ code: 2, err: expect.stringMatching(/usage: mutiny/) });
     expect((await mutiny("score", "import", at("arch.ifc"), "--no-mesh-files")).code).toBe(2);
   });
+
+  it("measures how far each object moved from the rest with --positions, and checks --drift-tolerance", async () => {
+    const ran = await mutiny("score", "round-trip", at("arch.ifc"), "--positions", "--drift-tolerance", "0.5", "--out", at("drift.json"));
+    expect(ran).toMatchObject({ code: 0, err: "" });
+    const s = await load("drift.json");
+    expect(s.positions).toMatchObject({ toleranceMm: 0.5, notMeasured: 0, wholeModel: { dxMm: 0, dyMm: 0, dzMm: 0, rotationDeg: 0 } });
+    expect(s.positions?.measured).toBe(s.counts.present);
+    // Walls, the door, the room, the floor, the column and the beam come back where they were. The roof, whose body is
+    // its slab's, is measured by its placement, which the export sets elsewhere; the stair's body is drawn again.
+    const moved = s.positions?.objects.filter((o) => o.over).map((o) => `${o.entity} ${o.basis}`).sort();
+    expect(moved).toEqual(["IfcRoof placement", "IfcStair body"]);
+    expect(ran.out).toMatch(/positions +9 measured \(8 by body, 1 by placement\), 0 not/);
+    expect(ran.out).toMatch(/drift +max [\d.]+ mm, mean [\d.]+ mm; 2 over 0.5 mm/);
+    expect(ran.out).toMatch(/moved from the rest:\n +[\d.]+ mm +IfcRoof /);
+    expect(ran.out).toMatch(/not compared: .*position was compared with the rest of the model's/);
+    expect(await mutiny("score", "round-trip", at("arch.ifc"), "--drift-tolerance", "1")).toMatchObject({ code: 2, err: expect.stringMatching(/goes with --positions/) });
+    expect(await mutiny("score", "round-trip", at("arch.ifc"), "--positions", "--drift-tolerance", "-1")).toMatchObject({ code: 2, err: expect.stringMatching(/distance in mm/) });
+    expect(await mutiny("score", "import", at("arch.ifc"), "--positions")).toMatchObject({ code: 2, err: expect.stringMatching(/usage: mutiny/) });
+  });
 });

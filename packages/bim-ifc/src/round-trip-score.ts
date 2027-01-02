@@ -15,6 +15,8 @@ import { IFC_ASPECTS, IFC_ID_KINDS, ifcCensus, type IfcAspect, type IfcCensusObj
 import { readIfcSource } from "./import";
 import { defaultDisciplines, newModel } from "./import-score";
 import { specificEntityOf } from "./import/legacy-entities";
+import { readStep } from "./read";
+import { DRIFT_MIN_OBJECTS, DRIFT_TOLERANCE_MM, driftPairOf, fitDrift, positionReader, type PositionBasis, type WholeModelMove } from "./round-trip-positions";
 
 /**
  * Round-trip score: read an IFC file, import it into a new model, export that model, and compare the export with the
@@ -31,7 +33,9 @@ import { specificEntityOf } from "./import/legacy-entities";
  * an object is judged per object ("had a set of this name, still has one"). Entity counts are only shown: a set shared
  * by fifty walls may come out as fifty, and more is then not better.
  *
- * Present does NOT mean unchanged: position, shape, property values and which colour are not compared.
+ * Present does NOT mean unchanged: shape, property values and which colour are not compared, and position only when
+ * asked (`positions`): then each present object's drift from the rest of the model is measured (`round-trip-positions.ts`),
+ * and a move of the whole model is not counted.
  */
 
 export const IFC_ROUND_TRIP_SCORE_FORMAT = "mutinybim-ifc-round-trip-score/1";
@@ -39,6 +43,10 @@ export const IFC_ROUND_TRIP_SCORE_FORMAT = "mutinybim-ifc-round-trip-score/1";
 /** What a round-trip score doesn't prove. Kept in the score and shown with it. */
 export const IFC_ROUND_TRIP_NOT_COMPARED =
   "\"In the export\" means an object with the same GlobalId was found. Its position, its shape and its property values were not compared, nor were its PredefinedType, ObjectType and Tag. A type and a colour only count as \"had one, still has one\": which type or which colour is not compared.";
+
+/** `IFC_ROUND_TRIP_NOT_COMPARED` for a score that measured positions. */
+export const IFC_ROUND_TRIP_NOT_COMPARED_WITH_POSITIONS =
+  "\"In the export\" means an object with the same GlobalId was found. Its position was compared with the rest of the model's: the centre of its body's box when both files' bodies could be read, else its placement's origin, which an export may set elsewhere on the object. A move of the whole model, and a turn about the vertical, are not counted; a tilt is. Its shape and its property values were not compared, nor were its PredefinedType, ObjectType and Tag. A type and a colour only count as \"had one, still has one\": which type or which colour is not compared.";
 
 export type IfcRoundTripStatus = "present" | "folded" | "missing";
 /** Why an object isn't in the export: it stayed linked, the model refused it on landing, it landed but wasn't written, it was written with a new GlobalId, or the import never mentions it. */
@@ -100,6 +108,42 @@ export interface IfcRoundTripCounts {
   readonly aspects: Readonly<Record<IfcAspect, IfcAspectTally>>;
 }
 
+/** One present object's position, measured against the rest of the model. */
+export interface IfcRoundTripDrift {
+  readonly stepId: number;
+  readonly globalId: string;
+  readonly entity: string;
+  readonly name: string | null;
+  /** What its position was read from in both files. */
+  readonly basis: PositionBasis;
+  /** How far it is, mm, from where the whole model's move puts it. */
+  readonly driftMm: number;
+  /** Its drift is over the tolerance. */
+  readonly over?: true;
+}
+
+/** Where present objects went (`positions` on the round-trip score). */
+export interface IfcRoundTripPositions {
+  readonly toleranceMm: number;
+  /** Present objects measured, and those that couldn't be: no resolved placement in one of the files. */
+  readonly measured: number;
+  readonly notMeasured: number;
+  /** How many were measured by their bodies' box centres, and how many by their placements' origins. */
+  readonly byBody: number;
+  readonly byPlacement: number;
+  /** The move of the whole model that was not counted; null when too few objects could be measured to tell one. */
+  readonly wholeModel: WholeModelMove | null;
+  /** The objects it was fitted to: all but those that moved from the rest. */
+  readonly fittedTo: number;
+  /** Over the measured objects, mm; null when none were. */
+  readonly maxMm: number | null;
+  readonly meanMm: number | null;
+  /** Objects whose drift is over the tolerance. */
+  readonly over: number;
+  /** Each measured object, in the original's order. */
+  readonly objects: readonly IfcRoundTripDrift[];
+}
+
 export interface IfcRoundTripScore {
   readonly format: typeof IFC_ROUND_TRIP_SCORE_FORMAT;
   readonly file: { readonly name: string; readonly digest?: string; readonly schema: string };
@@ -119,6 +163,8 @@ export interface IfcRoundTripScore {
   readonly reasons: readonly { readonly reason: string; readonly count: number }[];
   readonly objects: readonly IfcRoundTripObject[];
   readonly ids: readonly IfcRoundTripId[];
+  /** Only when asked for (`positions`): how far each present object moved from the rest of the model. */
+  readonly positions?: IfcRoundTripPositions;
   readonly notes: readonly string[];
   readonly notCompared: string;
 }
@@ -143,6 +189,11 @@ export interface ScoreIfcRoundTripOptions {
   readonly loadMeshFile?: (digest: string, bytes: Uint8Array, modelId: string) => string | null;
   /** Write the landed model as IFC, given the original file's text too. Default: `exportIfc`. */
   readonly exportModel?: (model: ModelState, originalText: string) => RoundTripExport;
+  /**
+   * Also measure each present object's position against the rest of the model: true, or the drift within tolerance, mm
+   * (default `DRIFT_TOLERANCE_MM`, 1 mm). Off by default: the score is then as it was, with no `positions`.
+   */
+  readonly positions?: boolean | { readonly toleranceMm?: number };
 }
 
 const WARNINGS_KEPT = 50;
@@ -215,6 +266,8 @@ export function scoreIfcRoundTrip(text: string, opts: ScoreIfcRoundTripOptions):
   for (const o of exported.objects) inExport.set(o.globalId, [...(inExport.get(o.globalId) ?? []), o]);
   const originalIds = new Set(original.objects.map((o) => o.globalId));
   const taken = new Map<string, number>();
+  /** Present objects: the original's STEP id, and the export's. */
+  const presentPairs: (readonly [number, number])[] = [];
   const missingBecause = (o: IfcCensusObject): { readonly cause: IfcRoundTripCause; readonly reason: string } => {
     const unread = unreadable.get(o.stepId);
     if (unread !== undefined) return { cause: "linked", reason: `not read: ${unread}` };
@@ -237,6 +290,7 @@ export function scoreIfcRoundTrip(text: string, opts: ScoreIfcRoundTripOptions):
     const now = inExport.get(o.globalId)?.[nth];
     if (now) {
       taken.set(o.globalId, nth + 1);
+      presentPairs.push([o.stepId, now.stepId]);
       const lost: Partial<Record<IfcAspect, readonly string[]>> = {};
       for (const aspect of IFC_ASPECTS) {
         const gone = [...(o.facts[aspect] ?? [])].filter((k) => !now.facts[aspect]?.has(k)).sort();
@@ -279,6 +333,7 @@ export function scoreIfcRoundTrip(text: string, opts: ScoreIfcRoundTripOptions):
   if (twice > 0) notes.push(`${twice} GlobalId${twice === 1 ? " is" : "s are"} used by more than one object. If the export has fewer of them, which one is left can't be told.`);
   if (notLoaded.length > 0) notes.push(`${notLoaded.length} mesh ${notLoaded.length === 1 ? "file was" : "files were"} not loaded, so objects shaped by ${notLoaded.length === 1 ? "it" : "them"} have no body in the export.`);
   if (!keepsMeshes) notes.push("Imported with nowhere to keep mesh files, as the hosted app does: objects that need one stay linked.");
+  const positions = opts.positions ? measurePositions(text, out.text, presentPairs, objects, typeof opts.positions === "object" ? opts.positions.toleranceMm : undefined, notes) : undefined;
 
   return {
     exportedText: out.text,
@@ -292,9 +347,50 @@ export function scoreIfcRoundTrip(text: string, opts: ScoreIfcRoundTripOptions):
       reasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
       objects,
       ids,
+      ...(positions ? { positions } : {}),
       notes,
-      notCompared: IFC_ROUND_TRIP_NOT_COMPARED,
+      notCompared: positions ? IFC_ROUND_TRIP_NOT_COMPARED_WITH_POSITIONS : IFC_ROUND_TRIP_NOT_COMPARED,
     },
+  };
+}
+
+const driftMax = (list: readonly IfcRoundTripDrift[]): number => list.reduce((m, o) => Math.max(m, o.driftMm), 0);
+const driftMean = (list: readonly IfcRoundTripDrift[]): number => Math.round((list.reduce((s, o) => s + o.driftMm, 0) / list.length) * 1000) / 1000;
+
+/** Each present object's drift from the rest of the model, with a note when some couldn't be measured or too few were. */
+function measurePositions(originalText: string, exportedText: string, present: readonly (readonly [number, number])[], rows: readonly IfcRoundTripObject[], tolerance: number | undefined, notes: string[]): IfcRoundTripPositions {
+  const toleranceMm = tolerance ?? DRIFT_TOLERANCE_MM;
+  if (!(Number.isFinite(toleranceMm) && toleranceMm >= 0)) throw new RangeError(`A drift tolerance is a distance of 0 mm or more, not ${String(tolerance)}.`);
+  const before = positionReader(readStep(originalText));
+  const after = positionReader(readStep(exportedText));
+  const row = new Map(rows.map((r) => [r.stepId, r]));
+  const measured: { readonly row: IfcRoundTripObject; readonly basis: PositionBasis; readonly pair: NonNullable<ReturnType<typeof driftPairOf>> }[] = [];
+  for (const [was, now] of present) {
+    const r = row.get(was);
+    const pair = r ? driftPairOf(before(was), after(now)) : null;
+    if (r && pair) measured.push({ row: r, basis: pair.basis, pair });
+  }
+  const notMeasured = present.length - measured.length;
+  if (notMeasured > 0) notes.push(`${notMeasured} ${notMeasured === 1 ? "object in the export has" : "objects in the export have"} no placement that can be read in one of the files, so ${notMeasured === 1 ? "its" : "their"} position is not measured.`);
+  const fit = fitDrift(measured.map((m) => m.pair), toleranceMm);
+  if (!fit && measured.length > 0) notes.push(`Only ${measured.length} ${measured.length === 1 ? "object" : "objects"} could be measured: at least ${DRIFT_MIN_OBJECTS} are needed to tell a move of the whole model from a move of one, so no drift is given.`);
+  const objects = fit ? measured.map((m, i): IfcRoundTripDrift => {
+    const driftMm = fit.driftMm[i] ?? 0;
+    return { stepId: m.row.stepId, globalId: m.row.globalId, entity: m.row.entity, name: m.row.name, basis: m.basis, driftMm, ...(driftMm > toleranceMm ? { over: true as const } : {}) };
+  }) : [];
+  if (fit && fit.fittedTo < measured.length) notes.push(`${measured.length - fit.fittedTo} of ${measured.length} measured objects moved more than ${toleranceMm} mm from the rest, so the whole model's move was fitted to the other ${fit.fittedTo}.`);
+  return {
+    toleranceMm,
+    measured: objects.length,
+    notMeasured: notMeasured + (fit ? 0 : measured.length),
+    byBody: objects.filter((o) => o.basis === "body").length,
+    byPlacement: objects.filter((o) => o.basis === "placement").length,
+    wholeModel: fit?.move ?? null,
+    fittedTo: fit?.fittedTo ?? 0,
+    maxMm: objects.length > 0 ? driftMax(objects) : null,
+    meanMm: objects.length > 0 ? driftMean(objects) : null,
+    over: objects.filter((o) => o.over).length,
+    objects,
   };
 }
 
@@ -370,6 +466,31 @@ function sameNumbers(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(y).length && keys.every((k) => sameNumbers(x[k], y[k]));
 }
 
+const BASES: readonly string[] = ["body", "placement"];
+const distance = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/** Saved positions fit to compare with: each row is one present object, and the totals are counted again. */
+function isPositions(v: unknown, rows: readonly IfcRoundTripObject[]): v is IfcRoundTripPositions {
+  const p = record(v);
+  if (!p || !distance(p.toleranceMm) || !Array.isArray(p.objects)) return false;
+  const present = new Map(rows.filter((r) => r.status === "present").map((r) => [r.stepId, r.globalId]));
+  const tolerance = Number(p.toleranceMm);
+  const isDrift = (d: unknown): d is IfcRoundTripDrift => {
+    const o = record(d);
+    return o !== null && Number.isSafeInteger(o.stepId) && present.get(Number(o.stepId)) === o.globalId && typeof o.entity === "string" && oneOf(o.basis, BASES) && distance(o.driftMm)
+      && (o.over === undefined ? Number(o.driftMm) <= tolerance : o.over === true && Number(o.driftMm) > tolerance);
+  };
+  const drifts: readonly unknown[] = p.objects;
+  const list = drifts.filter(isDrift);
+  if (list.length !== drifts.length || new Set(list.map((d) => d.stepId)).size !== list.length) return false;
+  const move = record(p.wholeModel);
+  return p.measured === list.length && p.over === list.filter((o) => o.over).length
+    && p.byBody === list.filter((o) => o.basis === "body").length && p.byPlacement === list.filter((o) => o.basis === "placement").length
+    && Number.isSafeInteger(p.notMeasured) && Number(p.notMeasured) >= 0 && Number.isSafeInteger(p.fittedTo) && Number(p.fittedTo) <= list.length
+    && (list.length === 0 ? p.maxMm === null && p.meanMm === null : p.maxMm === driftMax(list) && p.meanMm === driftMean(list))
+    && (p.wholeModel === null || (move !== null && ["dxMm", "dyMm", "dzMm", "rotationDeg"].every((k) => typeof move[k] === "number" && Number.isFinite(move[k]))));
+}
+
 /** A saved score fit to compare with: every row is read and the totals are counted again, so a cut file, or an edit to one of them alone, is refused. An edit that changes rows and totals to match is not noticed. */
 export function isIfcRoundTripScore(value: unknown): value is IfcRoundTripScore {
   const s = record(value);
@@ -380,6 +501,7 @@ export function isIfcRoundTripScore(value: unknown): value is IfcRoundTripScore 
   const { objects, ids } = s;
   if (!Array.isArray(objects) || !Array.isArray(ids)) return false;
   if (!objects.every(isRow) || !ids.every(isId) || new Set(objects.map((o) => o.stepId)).size !== objects.length) return false;
+  if (s.positions !== undefined && !isPositions(s.positions, objects)) return false;
   return sameNumbers(s.counts, roundTripCounts(objects, ids));
 }
 
@@ -460,6 +582,7 @@ export function compareIfcRoundTripScores(before: IfcRoundTripScore, after: IfcR
   if (!before.file.digest || !after.file.digest) mismatch.push("A file digest is missing. Score both files with their byte digests before comparing.");
   else if (before.file.digest !== after.file.digest) mismatch.push(`The runs read different files (${before.file.name}, ${after.file.name}).`);
   if (before.meshFiles.mode !== after.meshFiles.mode) mismatch.push("One run kept mesh files and the other didn't. Score both the same way.");
+  if (before.positions && after.positions && before.positions.toleranceMm !== after.positions.toleranceMm) mismatch.push(`The runs measured drift within different tolerances (${before.positions.toleranceMm} mm, ${after.positions.toleranceMm} mm). Score both with the same one.`);
   const earlier = new Map(before.objects.map((o) => [`${o.globalId}#${o.stepId}`, o]));
   const same = before.objects.length === after.objects.length && after.objects.every((o) => earlier.has(`${o.globalId}#${o.stepId}`))
     && before.ids.length === after.ids.length && after.ids.every((i, n) => i.globalId === before.ids[n]?.globalId && i.kind === before.ids[n]?.kind);
@@ -474,9 +597,14 @@ export function compareIfcRoundTripScores(before: IfcRoundTripScore, after: IfcR
     if (was !== undefined && was !== now) (now > was ? better : worse).push({ count, before: was, after: now });
   }
   const objectsWorse: IfcRoundTripObjectChange[] = [];
+  // Drift is judged only when both runs measured it: an object within tolerance before and over it now.
+  const driftBefore = new Map(before.positions?.objects.map((d) => [d.stepId, d]));
+  const driftAfter = new Map(after.positions?.objects.map((d) => [d.stepId, d]));
   for (const o of after.objects) {
     const was = earlier.get(`${o.globalId}#${o.stepId}`);
-    const change = was ? objectWorse(was, o) : null;
+    const d0 = driftBefore.get(o.stepId), d1 = driftAfter.get(o.stepId);
+    const moved = d0 && d1 && !d0.over && d1.over ? `moved ${d1.driftMm} mm from the rest of the model (was ${d0.driftMm} mm, within ${after.positions?.toleranceMm} mm)` : null;
+    const change = [was ? objectWorse(was, o) : null, moved].filter((c) => c !== null).join("; ") || null;
     if (change) objectsWorse.push({ globalId: o.globalId, entity: o.entity, name: o.name, change, ...(o.status === "folded" ? { nowFolded: true as const } : {}) });
   }
   const idsWorse = after.ids.flatMap((i, n) => (before.ids[n]?.kept && !i.kept ? [{ globalId: i.globalId, entity: i.entity, name: i.name, change: "its id is no longer kept" }] : []));

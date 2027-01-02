@@ -431,7 +431,7 @@ function importScoreOf(parsed: unknown, path: string): IfcImportScore {
   return parsed;
 }
 
-export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score round-trip <file.ifc> [--out <score.json>] [--against <before.json>] [--export <new.ifc>] [--no-mesh-files] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
+export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score round-trip <file.ifc> [--out <score.json>] [--against <before.json>] [--export <new.ifc>] [--no-mesh-files] [--positions [--drift-tolerance <mm>]] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
 
 /** `mutiny score …`; 0 done, 1 a number or an object got worse (or the runs can't be compared), 2 bad arguments or files. */
 export async function runScoreCommand(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {

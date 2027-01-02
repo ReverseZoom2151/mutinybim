@@ -14,8 +14,8 @@ import { UsageError } from "./options";
  * fail when something gets worse. Mesh files the import keeps are loaded for the export, in this process only.
  */
 
-const NAMED = new Set(["out", "against", "export"]);
-const FLAGS = new Set(["json", "no-mesh-files"]);
+const NAMED = new Set(["out", "against", "export", "drift-tolerance"]);
+const FLAGS = new Set(["json", "no-mesh-files", "positions"]);
 /** Rows a list shows before "… n more". */
 const SHOWN = 15;
 
@@ -62,6 +62,17 @@ export function roundTripText(s: IfcRoundTripScore): string {
   if (folded.size > 0) lines.push("  folded:", ...byCount(folded));
   if (changed.size > 0) lines.push("  class different:", ...byCount(changed));
   if (s.exported.warningCount > 0) lines.push(`  the export warns of ${s.exported.warningCount} ${s.exported.warningCount === 1 ? "thing" : "things"}:`, ...s.exported.warnings.slice(0, 5).map((w) => `    ${clip(w, 180)}`));
+  const p = s.positions;
+  if (p) {
+    const move = p.wholeModel;
+    lines.push(
+      `  positions               ${p.measured} measured (${p.byBody} by body, ${p.byPlacement} by placement), ${p.notMeasured} not`,
+      `    whole model moved     ${move ? `${move.dxMm}, ${move.dyMm}, ${move.dzMm} mm, turned ${move.rotationDeg}° (not counted)` : "not known"}`,
+      `    drift                 ${p.maxMm === null ? "none measured" : `max ${p.maxMm} mm, mean ${p.meanMm} mm; ${p.over} over ${p.toleranceMm} mm`}`,
+    );
+    const over = p.objects.filter((o) => o.over).sort((a, b) => b.driftMm - a.driftMm);
+    if (over.length > 0) lines.push("  moved from the rest:", ...more(over, (o) => `    ${String(o.driftMm).padStart(9)} mm  ${o.entity} ${o.globalId}${o.name ? ` "${clip(o.name, 40)}"` : ""}`, "objects"));
+  }
   for (const n of s.notes) lines.push(`  note: ${n}`);
   lines.push(`  not compared: ${s.notCompared}`);
   return lines.join("\n");
@@ -97,7 +108,10 @@ export async function runRoundTrip(io: MutinyIo, p: Parsed, out: Out): Promise<n
   if (!file || extra.length > 0 || [...p.named].some(([flag, value]) => !value || !NAMED.has(flag)) || [...p.on].some((flag) => !FLAGS.has(flag))) throw new UsageError(`Use ${SCORE_USAGE}`);
   const bytes = await io.readFileIfExists(file);
   if (!bytes) throw new BadInput(`There is no file ${file}.`);
-  const against = p.named.get("against"), target = p.named.get("out"), exportTo = p.named.get("export");
+  const against = p.named.get("against"), target = p.named.get("out"), exportTo = p.named.get("export"), tolerance = p.named.get("drift-tolerance");
+  if (tolerance !== undefined && !p.on.has("positions")) throw new UsageError(`--drift-tolerance goes with --positions. Use ${SCORE_USAGE}`);
+  const toleranceMm = tolerance === undefined ? undefined : Number(tolerance);
+  if (toleranceMm !== undefined && !(/^\d+(\.\d+)?$/.test(tolerance ?? "") && Number.isFinite(toleranceMm))) throw new BadInput(`--drift-tolerance is a distance in mm, 0 or more, not ${tolerance}.`);
   let before: IfcRoundTripScore | null = null;
   if (against) {
     const saved = await readJson(io, against);
@@ -116,7 +130,7 @@ export async function runRoundTrip(io: MutinyIo, p: Parsed, out: Out): Promise<n
   const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
   let result: ReturnType<typeof scoreIfcRoundTrip>;
   try {
-    result = scoreIfcRoundTrip(text, { fileName: file.split(/[\\/]/).pop() ?? file, digest, meshFiles: !p.on.has("no-mesh-files") });
+    result = scoreIfcRoundTrip(text, { fileName: file.split(/[\\/]/).pop() ?? file, digest, meshFiles: !p.on.has("no-mesh-files"), ...(p.on.has("positions") ? { positions: toleranceMm === undefined ? true : { toleranceMm } } : {}) });
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("STEP")) throw new BadInput(`${file} can't be read: ${err.message}`);
     // The import or the export failed on this file: that is the answer, not a crash of the command.
