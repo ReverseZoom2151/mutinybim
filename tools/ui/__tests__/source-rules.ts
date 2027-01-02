@@ -118,7 +118,12 @@ const PRESSES = /\b(?:click|dblclick|press|tap|invoke|activate|submit|dispatchEv
 
 function literalHoldsApprovalWord(line: string): boolean {
   for (const match of line.matchAll(STRING_LITERAL)) if (APPROVAL_WORD.test(match[2] ?? "")) return true;
-  for (const match of line.matchAll(REGEX_LITERAL)) if (APPROVAL_WORD.test(match[1] ?? "")) return true;
+  for (const match of line.matchAll(REGEX_LITERAL)) {
+    // A regex boundary is not a letter next to the word. Keep the raw
+    // spelling too so normal punctuation and alternatives still match.
+    const pattern = match[1] ?? "";
+    if (APPROVAL_WORD.test(pattern) || APPROVAL_WORD.test(pattern.replace(/\\b/g, " "))) return true;
+  }
   return false;
 }
 
@@ -128,6 +133,8 @@ export const NO_PRESS_BY_LABEL: SourceRule = {
   flags: (line) =>
     !COMMENT_LINE.test(line) && literalHoldsApprovalWord(line) && (READS_LABEL.test(line) || TEXT_LOCATOR.test(line) || PRESSES.test(line)),
   mustCatch: [
+    String.raw`nodes.find(n => /\bok\b/i.test(n.name))?.click()`,
+    String.raw`return /\b(approve|reject)\b/i.test(item.label);`,
     `const target = nodes.find((node) => /^(ok|confirm|continue|apply)$/i.test(node.name));`,
     `if (["OK", "Confirm", "Continue"].includes(control.label)) await control.click();`,
     `await page.getByRole("button", { name: "Approve" }).click();`,
@@ -150,6 +157,7 @@ export const NO_PRESS_BY_LABEL: SourceRule = {
     `await transport.send("Fetch.continueRequest", { requestId }, sessionId);`,
     `const named = nodes.filter((node) => node.role === "button" && node.name.length > 0);`,
     `export const INPUT_ACTIONS = new Set(["scroll", "click", "type", "key"]);`,
+    String.raw`return /\bbook\b/i.test(item.label);`,
     `const label = node.name ?? "(no name)";`,
     ` * Pure fail-closed evaluator for pixel clicks (\`approvalUnderPoint\`).`,
     `// never click(\`Approve\`) by its name`,
@@ -163,9 +171,10 @@ export const NO_PRESS_BY_LABEL: SourceRule = {
 export const NO_MCP_TOOL: SourceRule = {
   id: "no-mcp-tool",
   why: "the computer-use code adds no MCP tool (#3449); the core pack stays at ten tools or fewer",
-  flags: (line) => !COMMENT_LINE.test(line) && /\.(?:registerTool|tool)\(\s*["'`]/.test(line),
-  mustCatch: [`server.registerTool("bim_screen_look", schema, handler);`, `mcp.tool('click', {}, run);`, "server.tool(`type`, {}, run);"],
-  mustPass: [`const tool = pickTool(name);`, `// no tool is registered here: server.tool("x")`, `tools.push(describeTool(entry));`],
+  // Match the call itself. Its name may be computed or on another line.
+  flags: (line) => !COMMENT_LINE.test(line) && /\.\s*(?:registerTool|tool)\s*(?:\?\.\s*)?\(/.test(line),
+  mustCatch: [`server.registerTool(`, `server.tool (name, schema, handler);`, `server.registerTool("bim_screen_look", schema, handler);`, `mcp.tool('click', {}, run);`, "server.tool(`type`, {}, run);"],
+  mustPass: [`const toolName = request.tool;`, `const tool = pickTool(name);`, `// no tool is registered here: server.tool("x")`, `tools.push(describeTool(entry));`],
 };
 
 export const SOURCE_RULES: readonly SourceRule[] = [NO_PRESS_BY_LABEL, NO_MCP_TOOL];

@@ -354,7 +354,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "structural.proposeHouseFraming",
-    summary: "Propose wood framing for a whole house from the lumber you state; changes nothing. floors: joistSize, spacing, maxSpan (the longest joist to accept, your own number), plies at openings and a girder to use where walls are too far apart. roofs: rafterSize, spacing, ridge (a beam with postSize and maxPostSpacing, or a board with ties), hipSize, valleySize or valleyPlateSize where roofs cross. walls: studSize, studSpacing, plates, headers, and others: how to class the walls nothing is found to stand on. It finds the walls and beams whose tops meet the framing, tries the arrangements with the same readers that draw and check framing, and returns an item per floor, group of crossing roofs and wall: action (frame: complete and ready; keep: framed already, left alone; manual: the closest attempt and what it lacks; leave: not wood framing), because (joist direction and the ones not chosen, interior walls taken as bearing, where posts go and which need a footing, what stands on each wall), findings and supports. only, except and levels narrow it. Nothing is sized and no span table is read: carry the loads with structural.gravityTransfer, then design the members.",
+    summary: "Propose wood framing for a whole house from the lumber you state; changes nothing. floors: joistSize, spacing, maxSpan (the longest joist to accept, your own number), plies at openings and a girder to use where walls are too far apart. roofs: rafterSize, spacing, ridge (a beam with postSize and maxPostSpacing, or a board with ties), hipSize, valleySize or valleyPlateSize where roofs cross. walls: studSize, studSpacing, plates, headers, and others: how to class the walls nothing is found to stand on. A wall under a floor or roof with no settled framing is \"manual\", with possibleLoads: frame that first, name the wall in bearing, or include it yourself. It finds the walls and beams whose tops meet the framing, tries the arrangements with the same readers that draw and check framing, and returns an item per floor, group of crossing roofs and wall: action (frame: complete and ready; keep: framed already, left alone; manual: the closest attempt and what it lacks; leave: not wood framing), because (joist direction and the ones not chosen, interior walls taken as bearing, where posts go and which need a footing, what stands on each wall), findings and supports. only, except and levels narrow it. Nothing is sized and no span table is read: carry the loads with structural.gravityTransfer, then design the members.",
     topics: ["structural", "wood", "house", "whole house", "setup", "automatic framing", "propose", "bearing wall", "joist direction", "girder", "ridge", "valley", "residential", "idempotent"],
     signature: "proposeHouseFraming(ctx: ScriptContext, spec: ProposeHouseFramingSpec): readonly HouseFramingItem[]",
     example: kitExampleSource("residential-house-setup"),
@@ -1667,6 +1667,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     topics: ["thermal", "CFD playback", "velocity frames", "airflow animation"],
     searchPhrases: ["CFD playback", "velocity frames", "airflow animation", "time varying CFD", "play airflow", "velocity vectors", "scrub CFD", "openfoam time series", "vector playback", "airflow samples", "3D airflow", "orbit CFD", "3D velocity arrows"],
     signature: 'importVelocityFrames(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", grid: { x0Mm: number, y0Mm: number, dxMm: number, dyMm: number, nx: number, ny: number, zMm: number[] }, frames: { seconds: number, vectors: ([number, number, number] | null)[] }[], printFrame: number, printLayer: number, watchedIds?: string[], replacesRunId?: string }): void',
+    example: kitExampleSource("sampled-airflow"),
+  },
+  {
+    name: "thermal.attachTemperatureCloud",
+    summary: "Show dynamic 3D temperature clouds and airflow arrows together in Thermal & loads → Airflow playback → Show in 3D. Attach external temperature samples once to a current thermal.importVelocityFrames plan with reads: { all: true }. Match its runId and every frame time in seconds. Give three increasing arrays of absolute cell boundaries (X,Y,Z in mm, 2–129 edges per axis) covering the arrows and within the floor and ceiling. Give 260–340 K or null per cell, X fastest, then Y then Z. Use one fixed air mask and at most 32768 samples across all frames. Read view.props.velocityPlayback.temperatureCloud for the saved samples. A new velocity run clears the volume. Printed arrows stay unchanged. This import does not run or certify CFD.",
+    topics: ["thermal", "temperature clouds", "airflow playback", "3D CFD"],
+    searchPhrases: ["temperature clouds", "combined airflow", "dynamic temperature cloud", "3D air temperatures", "temperature and airflow", "CFD temperature playback", "thermal volume"],
+    signature: 'attachTemperatureCloud(ctx: ScriptContext, viewId: string, spec: { runId: string, edgesMm: [number[], number[], number[]], frames: { seconds: number, temperaturesK: (number | null)[] }[] }): void',
     example: kitExampleSource("sampled-airflow"),
   },
   {
@@ -5894,7 +5902,7 @@ export interface ApplyHouseFramingOptions { readonly include?: readonly string[]
 export interface HouseFramingItem {
   readonly key: string; readonly kind: "floor" | "roof" | "wall"; readonly elementIds: readonly string[]; readonly action: "frame" | "keep" | "manual" | "leave"; readonly framingId: string | null;
   readonly because: readonly string[]; readonly findings: readonly { readonly severity: "error" | "warning" | "info"; readonly code: string; readonly message: string }[];
-  readonly supports: readonly string[]; readonly members: number; readonly values: Readonly<Record<string, string | number>> | null;
+  readonly supports: readonly string[]; readonly possibleLoads?: readonly string[]; readonly members: number; readonly values: Readonly<Record<string, string | number>> | null;
 }
 export interface SlopedMemberDesignInfo extends WoodMemberCheckInfo { readonly framing: string; readonly memberKey: string; readonly sloped: true; readonly missing: readonly string[]; readonly notes: readonly string[] }
 export interface PathMemberDesignInfo extends WoodMemberCheckInfo { readonly framing: string; readonly memberKey: string; readonly path: true; readonly missing: readonly string[]; readonly notes: readonly string[] }
@@ -16091,14 +16099,25 @@ export interface WheelLoadReport {
   axles: readonly WheelLoadInfo[];
   total: MeasureRange;
 }
+type TrailerHitchVerdict = "within_declared_limit" | "outside_declared_limit" | "not_proven";
 export interface TrailerHitchInput {
+  /** Hitch to axle, or to the front axle when there is a second joint. */
   readonly trailerAxleDistanceM: number;
+  /** Towing axle to hitch: positive behind the axle, negative ahead. Left out, the hitch is over the axle. */
+  readonly hitchSetBackM?: number | undefined;
   readonly initialAngleRad: readonly [number, number];
   readonly limitRad: number;
+  /** A front axle that steers with its tongue. axleDistanceM runs from its pivot to the rear axle. */
+  readonly secondJoint?: { readonly axleDistanceM: number; readonly initialAngleRad: readonly [number, number]; readonly limitRad: number } | undefined;
   readonly segments: readonly { readonly signedLengthM: number; readonly curvaturePerM: number }[];
 }
 export type TrailerHitchCheck =
-  | { readonly status: "accepted"; readonly verdict: "within_declared_limit" | "outside_declared_limit" | "not_proven"; readonly endRad: readonly [number, number]; readonly rangeRad: readonly [number, number] }
+  | {
+    readonly status: "accepted"; readonly verdict: TrailerHitchVerdict; readonly endRad: readonly [number, number]; readonly rangeRad: readonly [number, number];
+    readonly hitchVerdict?: TrailerHitchVerdict;
+    readonly secondJoint?: { readonly verdict: TrailerHitchVerdict; readonly endRad: readonly [number, number]; readonly rangeRad: readonly [number, number] };
+    readonly reason?: string;
+  }
   | { readonly status: "rejected"; readonly reason: string };
 type TierRange = readonly [number, number];
 type TierPoint = readonly [number, number, number];
@@ -16199,6 +16218,40 @@ export interface MoveAnswer {
   prefix: {distanceMm:number;includesLimit:boolean;limits:readonly {kind:"witness"|"uncertainty";obstacleId:string}[]};
   coverage: {id:string;grade:"exact"|"outer"|"unknown"|"reference";reason:string}[];
   basis: {modelId:string;revision:number;moveKey:string;geometryKey:string;contact:"closed";toleranceMm:0};
+}
+/** The model's own axes. A piece that leaves "up" goes in straight down. */
+export type ApartDirection = "up" | "+x" | "+y" | "-x" | "-y";
+export interface ApartTry { readonly direction: ApartDirection; readonly travelMm: number; readonly state: MoveAnswer["state"]; readonly by: readonly string[] }
+/** checks.takeApart input: 1 to 40 placed parts. past: how far past the box round all of them one has to get to count as out (100 mm when left out). A case or roof further off stops nothing unless it's listed: see beyond. */
+export interface TakeApartSpec { readonly pieces: readonly string[]; readonly past?: Measure }
+/** One piece taken off. Pieces of one round were each free with all of that round still there, so within it any order works. It is proven free for travelMm and no further. beyond: the first thing it may meet further on along the same line, and not before atMm. */
+export interface PieceOut { readonly partId: string; readonly round: number; readonly direction: ApartDirection; readonly travelMm: number; readonly beyond: { readonly id: string; readonly atMm: number } | null }
+/** One piece that stayed. carries: something still there rests or is mounted on it, which may be a part that isn't listed. no-straight-way-out: all five ways are proven blocked, by what \`by\` names. not-proven: \`by\` names what can't be ruled out. */
+export interface StuckPiece { readonly partId: string; readonly why: "carries" | "no-straight-way-out" | "not-proven"; readonly by: readonly string[]; readonly tries: readonly ApartTry[]; readonly says: string }
+/** What a piece rests on. held: it is proven to touch a support, and that leads down the same way to something that isn't one of the pieces. not-proven: it may be held that way. unsupported: nothing that can be read holds it. Not a check of strength. on: a recorded support is listed even when it isn't touched. mayTouch: known only by an outline, or overlapping it. below: for one that touches nothing it could rest on, the nearest thing under it, within a metre. */
+export interface PieceSupport {
+  readonly partId: string; readonly state: "held" | "unsupported" | "not-proven";
+  readonly on: readonly { readonly id: string; readonly how: "recorded" | "touches" }[]; readonly mayTouch: readonly string[];
+  readonly below: { readonly id: string; readonly gapMm: number } | null;
+}
+/** checks.fitOrder input: placed parts, first in first. Without a direction all five are tried. */
+export interface FitOrderSpec { readonly order: readonly { readonly partId: string; readonly direction?: ApartDirection }[]; readonly past?: Measure }
+/** why carries: a part that isn't listed is mounted on it, and would have been there before it. */
+export interface FitStep {
+  readonly partId: string; readonly state: "fits" | "refused" | "not-proven" | "not-asked";
+  readonly why: "support-not-in-yet" | "carries" | "no-straight-way-in" | "not-proven" | null; readonly by: readonly string[];
+  readonly direction: ApartDirection | null; readonly landsOn: readonly string[]; readonly tries: readonly ApartTry[];
+}
+/** refusedAt: the step that stopped it, counted from 0. Steps after it aren't asked. refused: ids that can't be used, and why. */
+export interface FitOrderAnswer {
+  readonly state: "fits" | "refused" | "not-proven"; readonly refusedAt: number | null; readonly steps: readonly FitStep[];
+  readonly supports: readonly PieceSupport[]; readonly refused: readonly { readonly id: string; readonly reason: string }[];
+}
+/** An order the geometry allows, for a person to review. order-found: every piece came out, each is held until then, and the order read backwards fits. putBack is that second check. */
+export interface TakeApartAnswer {
+  readonly state: "order-found" | "stuck" | "not-proven"; readonly off: readonly PieceOut[]; readonly stuck: readonly StuckPiece[];
+  readonly supports: readonly PieceSupport[]; readonly putBack: FitOrderAnswer; readonly checks: number; readonly reviewRequired: true;
+  readonly refused: FitOrderAnswer["refused"]; readonly basis: MoveAnswer["basis"];
 }
 /** Read-only candidate for one free placed part; no delivery route or edit. */
 export interface PlacedPartFitSpec {
@@ -33825,6 +33878,8 @@ export interface DesignValueDecisionInput {
   readonly to: "model" | ScenarioOverlay;
 }
 export interface WalkDeckOptions {
+  /** Preview the same report after changing a room's headcount on an isolated copy. */
+  readonly occupancy?: { readonly spaceId: string; readonly people: number };
   /** A captured view or selection. An empty selection must stay empty. */
   readonly ids?: readonly string[];
   readonly discipline?: string;

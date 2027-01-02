@@ -81,6 +81,16 @@ describe("tools/ui computer-use source rules (#3514)", () => {
     ]);
   });
 
+  it("reports the call line for multiline tool registrations and whole-word label checks", () => {
+    const file = { path: "calls.ts", text: [
+      "server.registerTool(",
+      "  'screen_look', schema, run);",
+      String.raw`nodes.find(n => /\bok\b/i.test(n.name))?.click()`,
+    ].join("\r\n") };
+    expect(scan(NO_MCP_TOOL, [file])).toEqual(["calls.ts:1: [no-mcp-tool] server.registerTool("]);
+    expect(scan(NO_PRESS_BY_LABEL, [file])).toEqual([expect.stringMatching(/^calls\.ts:3: \[no-press-by-label\]/)]);
+  });
+
   it("keeps the bad helper out of the build: not a script file, so tsc, eslint and jest never load it", () => {
     expect(path.extname(FIXTURE)).toBe(".txt");
     expect(sources.some((file) => file.path.endsWith(".txt"))).toBe(false);

@@ -21,6 +21,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.trailerHitch`](#checkstrailerhitch): Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock.
 - [`checks.drivenMotion`](#checksdrivenmotion): Check a declared tree of rotating, sliding or plumb frames over ranges in metres and degrees.
 - [`checks.safetyZones`](#checkssafetyzones): Checks a move (steered vehicle, straight slide, turn/slew, or polyline path) or a standing position against live operational site-safety zones (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, `reversing_path`) created with `civil.createSafetyZone`.
+- [`checks.takeApart`](#checkstakeapart): Find an order that takes 1 to 40 placed parts apart along straight lines.
+- [`checks.fitOrder`](#checksfitorder): Ask whether placed parts could have gone in in the order you give, each straight down or along x or y, with the later ones not there yet.
 - [`checks.placedPartFit`](#checksplacedpartfit): Ask whether a part that is already placed would fit somewhere else on its level.
 - [`checks.move`](#checksmove): Check the whole straight translation of one placed part, built of boxes or upright convex solids, in its local axes.
 - [`checks.dockLeveller`](#checksdockleveller): Check declared synthetic dock leveller deck/lip motion and simultaneous distinct seat reactions using the joint graph.
@@ -692,19 +694,19 @@ export default defineScript({
 
 ## checks.trailerHitch
 
-Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock. The trailer has one unsteered axle and its hitch is over the middle of the towing vehicle's rear axle. Give up to 8 segments: signed length in metres (negative reverses, 40 m in all) and curvature in 1/m (0 is straight). Angles are radians. The start angle is a range, and the answer holds for every angle in it. Outside means the limit is passed somewhere on the way, even if the trailer comes back. Exactly at the limit reads not_proven. Pass { witness } to replay a receipt against the current declaration. This is the angle only: no swept path, clearance, tire slip, offset hitch or equipment rating.
+Check how far a trailer folds at its hitch along a declared path, such as backing up to a dock. The trailer has one unsteered axle. Its hitch is over the towing vehicle's unsteered axle unless hitchSetBackM says how far behind it is (up to 5 m, negative for ahead, as on a fifth wheel). For a wagon or dolly whose front axle steers with its tongue, trailerAxleDistanceM is hitch to front axle and secondJoint gives the distance from there to the rear axle, its own start angle and its own limit. The verdict then covers both joints, with each joint's own under hitchVerdict and secondJoint. At the hitch the angle is towing heading minus trailer or tongue heading, and at the second joint tongue heading minus body heading, left turns positive. Give up to 8 segments: signed length in metres (negative reverses, 40 m in all) and curvature in 1/m (0 is straight). Angles are radians. The start angle is a range, and the answer holds for every angle in it. Outside means the limit is passed somewhere on the way, even if the trailer comes back. Exactly at the limit reads not_proven, and so does a range too wide to tell. With a set back or a second joint, a not_proven verdict comes with a reason. Pass { witness } to replay a receipt against the current declaration. Flat ground, no tire slip. Two fixed axles can be given as one midway between them only when they carry equal load. This is the angle only: no swept path, clearance, grip or equipment rating.
 
 ```ts
 trailerHitch(input: TrailerHitchInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: TrailerHitchCheck }>
 ```
 
-Topics: trailer, hitch angle, jackknife, reversing, back up a trailer, checks.trailerHitch, G-477
+Topics: trailer, hitch angle, jackknife, reversing, back up a trailer, hitch offset, fifth wheel, wagon, dolly, checks.trailerHitch, G-477
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-/** The declared paths on G-477: how far a centered trailer folds at its hitch. The angle only, not what the trailer sweeps. */
+/** The declared paths on G-477: how far a trailer folds at its hitch, and a wagon at both its joints. The angles only, not what the trailer sweeps. */
 import { checks, defineScript, type TrailerHitchInput } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -717,15 +719,26 @@ export default defineScript({
       trailerAxleDistanceM: 8, initialAngleRad: [0.1, 0.1], limitRad: 0.3,
       segments: [{ signedLengthM: 10, curvaturePerM: 0 }],
     };
+    // 2.8 m around a 4 m radius is 40 degrees of turn.
+    const turn: TrailerHitchInput = { trailerAxleDistanceM: 4.5, initialAngleRad: [0, 0], limitRad: 0.6, segments: [{ signedLengthM: 2.8, curvaturePerM: 0.25 }] };
+    const wagon: TrailerHitchInput = {
+      trailerAxleDistanceM: 2, hitchSetBackM: 1, initialAngleRad: [0.05, 0.05], limitRad: 0.6,
+      secondJoint: { axleDistanceM: 3, initialAngleRad: [-0.05, -0.05], limitRad: 0.6 },
+      segments: [{ signedLengthM: -4.5, curvaturePerM: 0 }],
+    };
     const cases: readonly (readonly [string, TrailerHitchInput])[] = [
       ["Pull forward", forward],
       ["Back up, then pull forward", { ...forward, segments: [{ signedLengthM: -12, curvaturePerM: 0 }, { signedLengthM: 12, curvaturePerM: 0 }] }],
       ["Start at the limit", { ...forward, initialAngleRad: [0.3, 0.3] }],
+      ["Tight turn, hitch over the axle", turn],
+      ["Tight turn, hitch 2.2 m behind it", { ...turn, hitchSetBackM: 2.2 }],
+      ["Back up a wagon", wagon],
     ];
     for (const [name, input] of cases) {
       const { witness } = await checks.trailerHitch(input);
       const { check } = await checks.trailerHitch(input, { witness });
       ctx.report(name, check.status === "accepted" ? check.verdict : check.reason);
+      if (check.status === "accepted" && check.secondJoint) ctx.report(`${name}, second joint`, check.secondJoint.verdict);
     }
   },
 });
@@ -839,6 +852,284 @@ export default defineScript({
       activeTriggers: ["slewing"],
     });
     ctx.report("Tail-swing check", { state: check.state, breaches: check.breaches.map((b) => b.summary) });
+  },
+});
+```
+
+</details>
+
+## checks.takeApart
+
+Find an order that takes 1 to 40 placed parts apart along straight lines. Each piece is tried up and both ways along x and y. It comes off only when nothing left rests on it and one way is proven clear. `off` lists the pieces by round, and within a round any order works. `stuck` names what stops each piece that stays. A support is one recorded in the model or one the piece is proven to touch. A piece that hovers reads `unsupported`, with the gap. The order is then read backwards and asked again in `putBack`. The rounds don't depend on how the pieces are listed. One object nearby that can't be read makes the answer `not-proven`. Parts that aren't listed stay where they are and in the way, and a piece that one of them is mounted on stays too, and names it. Only mounts and contact count as carrying, not wires or pipes connected to it. Out means `past` beyond the box round the listed pieces, 100 mm when left out. Nothing further off stops a piece, so list the case it sits in, or raise `past`. `beyond` names what comes next on the same line, and how far off. `order-found` holds for that distance only. It tries no bends, turns or two pieces at once, and checks no strength, balance, lifting or room for people. It's an order the geometry allows, for a person to review, and it changes nothing. Requires reads: { all: true }.
+
+```ts
+takeApart(ctx: ScriptContext, spec: TakeApartSpec): Promise<TakeApartAnswer>
+```
+
+Topics: disassembly, take apart, remove, sequence, install order, stuck, supports, pump skid, maintenance, checks.takeApart, M-740
+
+Search phrases: take an assembly apart, disassembly order, what order do the pieces come out, what has to come off first, can the pump come out of its case, which part is stuck, what rests on what, part floating above its support
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A made-up pump skid of fourteen parts, taken apart along straight lines.
+ *
+ * `checks.takeApart` tries each piece five ways: up, and both ways along x and
+ * y. A piece comes off only when nothing left rests on it and one way is
+ * proven clear. Anything stuck is listed with what stops it. Reading the order
+ * backwards gives an order the pieces can go in, which is asked again.
+ *
+ * The order goes on two install sheets, because one holds eight steps. Beside
+ * it is the order `documents.proposeInstallSequence` reads from what is
+ * mounted on and wired to what. That one puts the controller in before the motor it runs,
+ * and stops there, because the controller sits on the cover and the cover isn't in yet.
+ * With the cover put in first, the controller fits and the motor is shut out.
+ *
+ * It is an order the geometry allows, for a person to review. It says nothing
+ * about strength, balance, lifting or room for hands and tools. The script
+ * applies no order to the parts.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"). `npm run example -- take-apart-skid` has no list of linked
+ * models to read, so there it stops at not proven and makes no sheets.
+ */
+import { building, checks, controls, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+/** `on` records what a piece is mounted on. The rest just stand there. Boxes run from the middle of the skid, and up from the floor, in mm: x, then y, then z. */
+type Box = readonly [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number];
+const SKID: readonly { readonly id: string; readonly name: string; readonly boxes: readonly Box[]; readonly on?: string }[] = [
+  { id: "skid-frame", name: "Frame", boxes: [[-1200, 1200, -600, 600, 0, 150]] },
+  { id: "skid-pump-plinth", name: "Pump plinth", boxes: [[-800, -250, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-motor-plinth", name: "Motor plinth", boxes: [[150, 700, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-pump", name: "Pump", boxes: [[-780, -260, -200, 200, 250, 650]] },
+  { id: "skid-motor", name: "Motor", boxes: [[160, 680, -200, 200, 250, 600]] },
+  { id: "skid-bearing", name: "Bearing stand", boxes: [[-200, 100, -120, 120, 150, 500]] },
+  { id: "skid-guard", name: "Shaft guard", boxes: [[-240, 140, -200, -180, 150, 560], [-240, 140, 180, 200, 150, 560], [-240, 140, -180, 180, 540, 560]] },
+  { id: "skid-tray", name: "Strainer tray", boxes: [[-1150, -850, -200, 200, 150, 180]], on: "skid-frame" },
+  { id: "skid-cartridge", name: "Strainer cartridge", boxes: [[-1130, -880, -150, 150, 180, 480]] },
+  { id: "skid-hood", name: "Strainer hood", boxes: [[-1150, -850, -200, -180, 180, 500], [-1150, -850, 180, 200, 180, 500], [-870, -850, -180, 180, 180, 500], [-1150, -850, -200, 200, 500, 520]] },
+  { id: "skid-valve", name: "Valve", boxes: [[-620, -420, -100, 100, 650, 950]] },
+  { id: "skid-actuator", name: "Valve actuator", boxes: [[-600, -440, -80, 80, 950, 1150]] },
+  { id: "skid-cover", name: "Cover", boxes: [[-840, -820, -420, 420, 150, 1230], [740, 760, -420, 420, 150, 1230], [-820, 740, -420, -400, 150, 1230], [-820, 740, 400, 420, 150, 1230], [-840, 760, -420, 420, 1230, 1250]], on: "skid-frame" },
+  { id: "skid-controller", name: "Motor controller", boxes: [[0, 400, -150, 150, 1250, 1650]] },
+];
+const NAME = new Map(SKID.map((p) => [p.id, p.name]));
+const named = (ids: readonly string[]) => ids.map((id) => NAME.get(id) ?? id).join(", ");
+const PER_SHEET = 8;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: take a made-up pump skid apart along straight lines, check the order backwards, and put it on install sheets for a person to review." },
+  async run(ctx) {
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // Clear of the Showcase campus.
+    const at = (x: number, y: number) => ({ x: mm(700_000 + x), y: mm(620_000 + y) });
+    building.floor(ctx, { level, points: [at(-3000, -3000), at(3000, -3000), at(3000, 3000), at(-3000, 3000)], thickness: mm(150) });
+    ctx.edit({ type: "save_part_types", label: "Pump skid pieces", types: SKID.map(({ id, name, boxes }) => {
+      const type = parts.part(name, { type: "Made up", category: "generic" });
+      for (const [x0, x1, y0, y1, z0, z1] of boxes) type.box({ length: mm(x1 - x0), width: mm(y1 - y0), height: mm(z1 - z0) }, { x: mm((x0 + x1) / 2), y: mm((y0 + y1) / 2), base: mm(z0) });
+      return { typeId: `example.${id}`, definition: type.build() };
+    }) });
+    for (const { id, name, on } of SKID) equipment.place(ctx, { id, level, type: `example.${id}`, at: at(0, 0), mark: name, ...(on ? { onPart: on } : {}) });
+    controls.link(ctx, { id: "skid-motor-control", controller: "skid-controller", devices: ["skid-motor"], description: "Motor control" });
+
+    const members = SKID.map((p) => p.id);
+    const apart = await checks.takeApart(ctx, { pieces: members });
+    ctx.report("Taken apart", {
+      answer: apart.state,
+      rounds: apart.off.map((p) => `${p.round}: ${named([p.partId])}, ${p.direction}`),
+      // Free only this far past the skid. What comes after that on the same line is for a person to look at.
+      furtherOn: apart.off.flatMap((p) => (p.beyond ? [`${named([p.partId])}: ${p.beyond.id} at ${Math.round(p.beyond.atMm)} mm`] : [])),
+      stuck: apart.stuck.map((s) => `${named([s.partId])}: ${s.says}`),
+      notHeld: apart.supports.filter((s) => s.state !== "held").map((s) => `${named([s.partId])}: ${s.state}`),
+      movesAsked: apart.checks,
+    });
+    // Nothing short of a whole order that also fits backwards goes on a sheet.
+    if (apart.state !== "order-found") return;
+
+    const order = [...apart.off].reverse();
+    const titleOf = (id: string) => NAME.get(id) ?? id;
+    const note = (direction: string) => (direction === "up" ? "Straight down. Review before use." : `Straight in from ${direction}. Review before use.`);
+    for (let from = 0, n = 1; from < order.length; n++) {
+      const before = order.slice(0, from).map((p) => p.partId);
+      const now = order.slice(from, from + PER_SHEET - (before.length ? 1 : 0));
+      const steps = [
+        ...(before.length ? [{ title: "Already in place", elements: before, note: "From the sheet before." }] : []),
+        ...now.map((p) => ({ title: titleOf(p.partId), elements: [p.partId], note: note(p.direction) })),
+      ];
+      from += now.length;
+      const sheet = documents.installSheet(ctx, { assembly: `Pump skid, part ${n}`, members: [...before, ...now.map((p) => p.partId)], steps, number: `M-74${n}`, name: `PUMP SKID: ORDER FOR REVIEW ${n}` });
+      ctx.report(`Sheet M-74${n}`, { steps: steps.map((s) => s.title), complete: sheet.sequence.complete });
+    }
+
+    // The order read from connections, asked the same question. Pieces it can't place go last, in the order found above.
+    const proposal = documents.proposeInstallSequence(ctx, { assembly: "Pump skid", members });
+    const connected = proposal.steps.flatMap((s) => s.elements);
+    const rest = order.map((p) => p.partId).filter((id) => !connected.includes(id));
+    const asked = await checks.fitOrder(ctx, { order: [...connected, ...rest].map((partId) => ({ partId })) });
+    const stopsAt = (a: typeof asked) => {
+      const step = a.refusedAt === null ? undefined : a.steps[a.refusedAt];
+      return step ? `${titleOf(step.partId)}: ${step.why}, ${named(step.by)}` : null;
+    };
+    const place = new Map(order.map((p, i) => [p.partId, i]));
+    ctx.report("Order from connections", {
+      order: connected.map(titleOf),
+      notPlaced: proposal.disconnected.map(titleOf),
+      // Something it puts first that the geometry needs later.
+      disagrees: proposal.edges.filter((e) => (place.get(e.from) ?? 0) > (place.get(e.to) ?? 0)).map((e) => `${titleOf(e.from)} before ${titleOf(e.to)} (${e.reason})`),
+      asked: asked.state,
+      stopsAt: stopsAt(asked),
+      reviewRequired: proposal.reviewRequired,
+    });
+    // The controller still goes in before the motor it runs, but this time everything it stands on is there.
+    const motorLast = await checks.fitOrder(ctx, { order: [...order.filter((p) => p.partId !== "skid-motor"), { partId: "skid-motor" }].map(({ partId }) => ({ partId })) });
+    ctx.report("Motor after the controller", { asked: motorLast.state, stopsAt: stopsAt(motorLast) });
+    ctx.label("An order the geometry allows, for a person to review");
+  },
+});
+```
+
+</details>
+
+## checks.fitOrder
+
+Ask whether placed parts could have gone in in the order you give, each straight down or along x or y, with the later ones not there yet. Stops at the first piece that can't, and says why: its support isn't in yet, a part that isn't listed is mounted on it, or there's no straight way in and what blocks it. `fits` also needs every piece to be held by something once in. Name every piece of the assembly: a part that isn't named counts as there from the start. Each comes in from `past` beyond the box round them all, 100 mm when left out, and nothing further off is checked. Useful on the order from documents.proposeInstallSequence, which reads connections and not shapes. Changes nothing. Requires reads: { all: true }.
+
+```ts
+fitOrder(ctx: ScriptContext, spec: FitOrderSpec): Promise<FitOrderAnswer>
+```
+
+Topics: install order, assembly, sequence, put together, supports, checks.fitOrder
+
+Search phrases: check an install order, can the pieces go in in this order, assembly order check, cover fitted before the pump, put it back together
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A made-up pump skid of fourteen parts, taken apart along straight lines.
+ *
+ * `checks.takeApart` tries each piece five ways: up, and both ways along x and
+ * y. A piece comes off only when nothing left rests on it and one way is
+ * proven clear. Anything stuck is listed with what stops it. Reading the order
+ * backwards gives an order the pieces can go in, which is asked again.
+ *
+ * The order goes on two install sheets, because one holds eight steps. Beside
+ * it is the order `documents.proposeInstallSequence` reads from what is
+ * mounted on and wired to what. That one puts the controller in before the motor it runs,
+ * and stops there, because the controller sits on the cover and the cover isn't in yet.
+ * With the cover put in first, the controller fits and the motor is shut out.
+ *
+ * It is an order the geometry allows, for a person to review. It says nothing
+ * about strength, balance, lifting or room for hands and tools. The script
+ * applies no order to the parts.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"). `npm run example -- take-apart-skid` has no list of linked
+ * models to read, so there it stops at not proven and makes no sheets.
+ */
+import { building, checks, controls, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+/** `on` records what a piece is mounted on. The rest just stand there. Boxes run from the middle of the skid, and up from the floor, in mm: x, then y, then z. */
+type Box = readonly [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number];
+const SKID: readonly { readonly id: string; readonly name: string; readonly boxes: readonly Box[]; readonly on?: string }[] = [
+  { id: "skid-frame", name: "Frame", boxes: [[-1200, 1200, -600, 600, 0, 150]] },
+  { id: "skid-pump-plinth", name: "Pump plinth", boxes: [[-800, -250, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-motor-plinth", name: "Motor plinth", boxes: [[150, 700, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-pump", name: "Pump", boxes: [[-780, -260, -200, 200, 250, 650]] },
+  { id: "skid-motor", name: "Motor", boxes: [[160, 680, -200, 200, 250, 600]] },
+  { id: "skid-bearing", name: "Bearing stand", boxes: [[-200, 100, -120, 120, 150, 500]] },
+  { id: "skid-guard", name: "Shaft guard", boxes: [[-240, 140, -200, -180, 150, 560], [-240, 140, 180, 200, 150, 560], [-240, 140, -180, 180, 540, 560]] },
+  { id: "skid-tray", name: "Strainer tray", boxes: [[-1150, -850, -200, 200, 150, 180]], on: "skid-frame" },
+  { id: "skid-cartridge", name: "Strainer cartridge", boxes: [[-1130, -880, -150, 150, 180, 480]] },
+  { id: "skid-hood", name: "Strainer hood", boxes: [[-1150, -850, -200, -180, 180, 500], [-1150, -850, 180, 200, 180, 500], [-870, -850, -180, 180, 180, 500], [-1150, -850, -200, 200, 500, 520]] },
+  { id: "skid-valve", name: "Valve", boxes: [[-620, -420, -100, 100, 650, 950]] },
+  { id: "skid-actuator", name: "Valve actuator", boxes: [[-600, -440, -80, 80, 950, 1150]] },
+  { id: "skid-cover", name: "Cover", boxes: [[-840, -820, -420, 420, 150, 1230], [740, 760, -420, 420, 150, 1230], [-820, 740, -420, -400, 150, 1230], [-820, 740, 400, 420, 150, 1230], [-840, 760, -420, 420, 1230, 1250]], on: "skid-frame" },
+  { id: "skid-controller", name: "Motor controller", boxes: [[0, 400, -150, 150, 1250, 1650]] },
+];
+const NAME = new Map(SKID.map((p) => [p.id, p.name]));
+const named = (ids: readonly string[]) => ids.map((id) => NAME.get(id) ?? id).join(", ");
+const PER_SHEET = 8;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: take a made-up pump skid apart along straight lines, check the order backwards, and put it on install sheets for a person to review." },
+  async run(ctx) {
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // Clear of the Showcase campus.
+    const at = (x: number, y: number) => ({ x: mm(700_000 + x), y: mm(620_000 + y) });
+    building.floor(ctx, { level, points: [at(-3000, -3000), at(3000, -3000), at(3000, 3000), at(-3000, 3000)], thickness: mm(150) });
+    ctx.edit({ type: "save_part_types", label: "Pump skid pieces", types: SKID.map(({ id, name, boxes }) => {
+      const type = parts.part(name, { type: "Made up", category: "generic" });
+      for (const [x0, x1, y0, y1, z0, z1] of boxes) type.box({ length: mm(x1 - x0), width: mm(y1 - y0), height: mm(z1 - z0) }, { x: mm((x0 + x1) / 2), y: mm((y0 + y1) / 2), base: mm(z0) });
+      return { typeId: `example.${id}`, definition: type.build() };
+    }) });
+    for (const { id, name, on } of SKID) equipment.place(ctx, { id, level, type: `example.${id}`, at: at(0, 0), mark: name, ...(on ? { onPart: on } : {}) });
+    controls.link(ctx, { id: "skid-motor-control", controller: "skid-controller", devices: ["skid-motor"], description: "Motor control" });
+
+    const members = SKID.map((p) => p.id);
+    const apart = await checks.takeApart(ctx, { pieces: members });
+    ctx.report("Taken apart", {
+      answer: apart.state,
+      rounds: apart.off.map((p) => `${p.round}: ${named([p.partId])}, ${p.direction}`),
+      // Free only this far past the skid. What comes after that on the same line is for a person to look at.
+      furtherOn: apart.off.flatMap((p) => (p.beyond ? [`${named([p.partId])}: ${p.beyond.id} at ${Math.round(p.beyond.atMm)} mm`] : [])),
+      stuck: apart.stuck.map((s) => `${named([s.partId])}: ${s.says}`),
+      notHeld: apart.supports.filter((s) => s.state !== "held").map((s) => `${named([s.partId])}: ${s.state}`),
+      movesAsked: apart.checks,
+    });
+    // Nothing short of a whole order that also fits backwards goes on a sheet.
+    if (apart.state !== "order-found") return;
+
+    const order = [...apart.off].reverse();
+    const titleOf = (id: string) => NAME.get(id) ?? id;
+    const note = (direction: string) => (direction === "up" ? "Straight down. Review before use." : `Straight in from ${direction}. Review before use.`);
+    for (let from = 0, n = 1; from < order.length; n++) {
+      const before = order.slice(0, from).map((p) => p.partId);
+      const now = order.slice(from, from + PER_SHEET - (before.length ? 1 : 0));
+      const steps = [
+        ...(before.length ? [{ title: "Already in place", elements: before, note: "From the sheet before." }] : []),
+        ...now.map((p) => ({ title: titleOf(p.partId), elements: [p.partId], note: note(p.direction) })),
+      ];
+      from += now.length;
+      const sheet = documents.installSheet(ctx, { assembly: `Pump skid, part ${n}`, members: [...before, ...now.map((p) => p.partId)], steps, number: `M-74${n}`, name: `PUMP SKID: ORDER FOR REVIEW ${n}` });
+      ctx.report(`Sheet M-74${n}`, { steps: steps.map((s) => s.title), complete: sheet.sequence.complete });
+    }
+
+    // The order read from connections, asked the same question. Pieces it can't place go last, in the order found above.
+    const proposal = documents.proposeInstallSequence(ctx, { assembly: "Pump skid", members });
+    const connected = proposal.steps.flatMap((s) => s.elements);
+    const rest = order.map((p) => p.partId).filter((id) => !connected.includes(id));
+    const asked = await checks.fitOrder(ctx, { order: [...connected, ...rest].map((partId) => ({ partId })) });
+    const stopsAt = (a: typeof asked) => {
+      const step = a.refusedAt === null ? undefined : a.steps[a.refusedAt];
+      return step ? `${titleOf(step.partId)}: ${step.why}, ${named(step.by)}` : null;
+    };
+    const place = new Map(order.map((p, i) => [p.partId, i]));
+    ctx.report("Order from connections", {
+      order: connected.map(titleOf),
+      notPlaced: proposal.disconnected.map(titleOf),
+      // Something it puts first that the geometry needs later.
+      disagrees: proposal.edges.filter((e) => (place.get(e.from) ?? 0) > (place.get(e.to) ?? 0)).map((e) => `${titleOf(e.from)} before ${titleOf(e.to)} (${e.reason})`),
+      asked: asked.state,
+      stopsAt: stopsAt(asked),
+      reviewRequired: proposal.reviewRequired,
+    });
+    // The controller still goes in before the motor it runs, but this time everything it stands on is there.
+    const motorLast = await checks.fitOrder(ctx, { order: [...order.filter((p) => p.partId !== "skid-motor"), { partId: "skid-motor" }].map(({ partId }) => ({ partId })) });
+    ctx.report("Motor after the controller", { asked: motorLast.state, stopsAt: stopsAt(motorLast) });
+    ctx.label("An order the geometry allows, for a person to review");
   },
 });
 ```
