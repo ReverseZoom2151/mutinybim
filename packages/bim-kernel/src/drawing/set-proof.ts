@@ -19,7 +19,7 @@ import { lastRevision } from "../schedules/records";
 import { elementsOfKind } from "../store";
 import type { ModelState, Sheet, ViewElement } from "../types";
 import { sheetsByNumber } from "./set-order";
-import { sheetProof, type SheetProofFinding, type SheetProofKind, type SheetProofOptions, type UnresolvedCallout } from "./sheet-proof";
+import { emptySheetProofCounts, sheetProof, type SheetProofFinding, type SheetProofKind, type SheetProofOptions, type UnresolvedCallout } from "./sheet-proof";
 
 /** The proof's kinds, and the one only set mode adds. */
 export type SetProofKind = SheetProofKind | "callout_unresolved";
@@ -50,9 +50,7 @@ export interface SetProofResult {
   readonly findings: readonly SetProofFinding[];
 }
 
-const SET_PROOF_KINDS: readonly SetProofKind[] = ["collision", "tight", "label_off_host", "value_mismatch", "part_mark_omitted", "unit_leak", "title_block_overflow", "viewport_overhang", "viewport_overlap", "schedule_overflow", "note_overhang", "faces_unordered", "moved_label_off_view", "callout_unresolved"];
-
-const zeroCounts = (): Record<SetProofKind, number> => Object.fromEntries(SET_PROOF_KINDS.map((k) => [k, 0])) as Record<SetProofKind, number>;
+const zeroCounts = (): Record<SetProofKind, number> => ({ ...emptySheetProofCounts(), callout_unresolved: 0 });
 
 function liveSheets(model: ModelState, sheetIds?: readonly string[]): readonly Sheet[] {
   const only = sheetIds ? new Set(sheetIds) : null;

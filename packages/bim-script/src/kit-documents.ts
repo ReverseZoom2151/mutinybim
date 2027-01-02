@@ -3908,6 +3908,10 @@ const CHANGE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<ChangeSummarySheetSpec>({
 });
 const SPOT_ELEVATION_OPTIONS = knownOptionKeys<SpotElevationSpec>({ elementId: true, anchor: true, label: true });
 const SPOT_LABEL_OPTIONS = knownOptionKeys<NonNullable<SpotElevationSpec["label"]>>({ view: true, head: true, id: true });
+const CATEGORY_SCHEDULE_OPTIONS = knownOptionKeys<ScheduleSpec>({
+  name: true, category: true, columns: true, title: true, itemize: true,
+  showAutoCount: true, graphics: true, footerNotes: true, id: true,
+});
 const TEMPLATE_OPTIONS = knownOptionKeys<TemplateScheduleSpec>({ template: true, name: true, filters: true, id: true });
 const DIMENSION_TEXT_CHANGE_OPTIONS = knownOptionKeys<Parameters<typeof documents.updateDimensionText>[2]>({ textMove: true, mask: true });
 
@@ -5045,7 +5049,7 @@ export interface RetargetedTagReport {
 export const documents = {
   /** One Walk presentation slide, from this working revision. */
   walkDeck(ctx: ScriptContext, options: WalkDeckOptions = {}): WalkDeck {
-    assertKnownOptions(options, knownOptionKeys<WalkDeckOptions>({ ids: true, section: true, discipline: true, index: true, search: true }), "documents.walkDeck");
+    assertKnownOptions(options, knownOptionKeys<WalkDeckOptions>({ occupancy: true, ids: true, section: true, discipline: true, index: true, search: true }), "documents.walkDeck");
     if (options.index !== undefined && (!Number.isSafeInteger(options.index) || options.index < 0)) throw new ScriptRunError("Choose a slide index of zero or more.");
     return onCompleteWorking(ctx, "documents.walkDeck", model => walkDeck(model, options));
   },
@@ -5178,7 +5182,8 @@ export const documents = {
     return { ...reviewTitleBlockFields(profile, discipline, observations), evidenceOrigin: "supplied_observations_only" as const };
   },
   /**
-   * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
+   * Print Proof: check one sheet against the model that printed it. A sheet or viewport referencing a missing
+   * or removed view produces one `missing_view` finding per view on the sheet. Labels that collide (estimated text boxes),
    * automatic part marks with no position inside the annotation crop (`part_mark_omitted`, located at the part),
    * space labels printed outside their outline, printed values that disagree with the model, lengths a metric
    * model still prints in feet and inches, `title_block_overflow` (a title block value too long for its slot even
@@ -7590,10 +7595,19 @@ export const documents = {
   /**
    * A schedule view; returns its id. Put it on a sheet with `documents.place`.
    * Give an enabled `template` id, `classes` for the full format, or
-   * `category` for a one-category list.
+   * `category` for a simple list. Use `classes` to filter, sort or group rows.
    */
   schedule(ctx: ScriptContext, spec: ScheduleSpec | ClassScheduleSpec | TemplateScheduleSpec): string {
-    if (!("classes" in spec) && !("template" in spec)) refuseScheduleCategory(spec.category);
+    if (!("classes" in spec) && !("template" in spec)) {
+      refuseScheduleCategory(spec.category);
+      const path = spec.category === "sheet_list" ? "number" : "mark";
+      const useClasses = `use classes: ["${SCHEDULE_CATEGORY_CLASSES[spec.category]}"] instead of category`;
+      assertKnownOptions(spec, CATEGORY_SCHEDULE_OPTIONS, "documents.schedule (category form)", {
+        filters: `${useClasses}, e.g. filters: [{ path: "${path}", op: "equals", value: "A1" }]`,
+        sort: `${useClasses}, e.g. sort: ["${path}"]`,
+        levels: useClasses, groups: useClasses, totals: useClasses, includeSubclasses: useClasses,
+      });
+    }
     const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "template" in spec || "classes" in spec
@@ -9185,7 +9199,7 @@ export const documents = {
       });
     });
   },
-  /** A tag on one element in a plan view; returns the tag's id. */
+  /** A live tag on a plan, section, elevation or locked 3D view. Returns its id. */
   tag(ctx: ScriptContext, spec: TagSpec): string {
     assertKnownOptions(spec, TAG_OPTIONS, "documents.tag");
     const itemId = spec.id ?? ctx.id("tag");

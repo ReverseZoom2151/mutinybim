@@ -9,13 +9,14 @@ import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { demandProfileEntries, demandProfileEntryOf, type DemandProfileEntry } from "./catalog/demand-profiles";
 import { electricalNodeDisplayReport, electricalNodeSizingReport, electricalRulesById, hasRegisteredElectricalRules } from "./fields/rules-registry";
-import { feederTypeText, feederTypes } from "./catalog/feeder-types";
+import { feederTypeText, feederTypes, unreadableFeederMarks } from "./catalog/feeder-types";
 import { loadClasses } from "./catalog/load-classes";
 import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, necElectricalRules, necRulesFor, profileElectricalRules, unreadFieldsText, type NecDemandMethod } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
 import { transformerCandidates } from "./calc/transformer-candidates";
 import { electricalCheck, nodesBelow } from "./connections/check";
 import { ElectricalLoadEngine, hasIncompleteLoad, missingLoadText, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
+import { motorsSetAsideNotes } from "./connections/loads";
 import { deviceLoad, distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
 import { planRebalance } from "./connections/rebalance";
@@ -258,7 +259,9 @@ const FEEDER_INPUT = z.strictObject({
 
 /** The connection types, feeder types and room templates the model holds. */
 export function electricalCatalog(model: ModelState, kind: "all" | "connection_types" | "feeder_types" | "templates" | "demand_profiles" | "load_classes" = "all") {
+  const occupied = kind === "all" || kind === "feeder_types" ? unreadableFeederMarks(model) : [];
   return {
+    ...(occupied.length && { unreadable_feeder_marks: occupied }),
     ...(kind === "all" || kind === "connection_types" ? { connection_types: connectionTypes(model).map((r) => ({ ...r.entry, summary: connectionTypeSummary(r.entry), ...(r.entry.quantities ? { loads: bagSummary(r.entry.quantities) } : {}) })), quantity_units: Object.fromEntries(QUANTITY_KEYS.map((k) => [k, QUANTITIES[k].unit])) } : {}),
     ...(kind === "all" || kind === "feeder_types" ? { feeder_types: feederTypes(model).map((r) => ({ ...r.entry, schedule: feederTypeText(r.entry) })) } : {}),
     ...(kind === "all" || kind === "templates" ? { room_templates: circuitTemplates(model).map((r) => r.entry) } : {}),
@@ -301,7 +304,8 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   if (!sized.entry) return { for: info.name, refused: sized.refusal };
   // Report the actual circuit result, without repeating its continuous
   // factor here or treating a rounded device rating as the load.
-  const { demandVa, continuousVa, sizingVa, notes } = report.demand;
+  const { demandVa, continuousVa, sizingVa } = report.demand;
+  const notes = [...report.demand.notes, ...motorsSetAsideNotes(report.links)];
   const loadBasis = { demandVa, continuousVa, sizingVa, feederSizingVa: sized.run.detail.requiredA * per, notes, ...(report.demand.areaBasis ? { areaBasis: report.demand.areaBasis } : {}) };
   const issues = sized.run.issues.map((i) => i.message);
   if (sized.phaseNote) issues.push(sized.phaseNote);
@@ -405,7 +409,7 @@ function panelLoads(model: ModelState, panelId: string, parsed: { readonly data:
   const codeNote = outsideNec
     ? `Advisory comparison for ${report.name} under ${report.rules.label}. ${notTheRecordedCode(outsideNec)}`
     : r.note;
-  const notes = [...(partial ? [partial] : []), ...(own ? [own.says] : []), ...(codeNote ? [codeNote] : []), ...(report.rules.unread ? [report.rules.unread] : [])];
+  const notes = [...(partial ? [partial] : []), ...(own ? [own.says] : []), ...(codeNote ? [codeNote] : []), ...(report.rules.unread ? [report.rules.unread] : []), ...motorsSetAsideNotes(report.links)];
   if (notes.length === 0) return report;
   return {
     ...report,

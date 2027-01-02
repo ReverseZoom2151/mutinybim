@@ -55,6 +55,7 @@ export function productOption(base: LibraryEntry, option: ProductOption): Librar
   return {
     id: base.id.replace(/@\d+$/, "-" + key + "@" + (option.version ?? 1)),
     ...(base.hosting ? { hosting: base.hosting } : {}),
+    ...(base.floorContact ? { floorContact: base.floorContact } : {}),
     definition: {
       ...d, typeName: manufacturer + " " + model, typeParams, typeValues, geometry,
       connectors: option.connectors ?? d.connectors,

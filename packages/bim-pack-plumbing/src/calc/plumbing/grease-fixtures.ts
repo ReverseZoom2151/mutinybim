@@ -1,6 +1,6 @@
-import { loadAnchorOf, loadPointQuantities, paramValue, resolveConnectors, systemKindsServedBy, type BimElement, type ElementId, type LoadPointElement, type ModelState } from "@permitzip/bim-kernel";
+import { loadAnchorOf, loadPointQuantities, paramValue, type BimElement, type ElementId, type LoadPointElement, type ModelState } from "@permitzip/bim-kernel";
 import { GREASE_SHEET_PARAMS } from "../../plumbing/grease-params";
-import { greaseInterceptorLoads } from "../../plumbing/grease";
+import { greaseDrainScope, greaseInterceptorLoads } from "../../plumbing/grease";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -42,7 +42,7 @@ const keyWords = (key: string) => norm(key.split(/[.:]/).pop() ?? key);
  * A bowl number by name: the load's own values first ("compartment length"
  * in its custom quantities), then the fixture's drain connector `values`
  * (`plumb.compartment_length`, inches; `plumb.compartment_volume`, gallons;
- * `plumb.compartments`), then the fixture's parameters. Undefined means
+ * `plumb.compartments`), then unambiguous fixture parameters. Undefined means
  * absent. Null means an explicit invalid value, which must never default.
  */
 function bowlReader(elements: Elements, lp: LoadPointElement): (name: string) => number | undefined | null {
@@ -51,11 +51,11 @@ function bowlReader(elements: Elements, lp: LoadPointElement): (name: string) =>
   const partId = lp.attachedPartId ?? (anchor.kind === "part" ? anchor.partId : undefined);
   const part = partId ? elements[partId] : undefined;
   const type = part?.kind === "part" ? elements[part.typeId] : undefined;
-  const drains = systemKindsServedBy("grease_interceptor");
   const connectorValues: Array<readonly [string, number | null]> = [];
-  if (part?.kind === "part" && type?.kind === "part_type") {
-    for (const c of resolveConnectors(type.definition, part.values)) {
-      if (!drains.includes(c.systemKind) || !c.values) continue;
+  const scope = part?.kind === "part" ? greaseDrainScope(elements, part, lp) : null;
+  if (scope) {
+    for (const c of scope.connectors) {
+      if (!c.values) continue;
       for (const [k, v] of Object.entries(c.values)) {
         connectorValues.push([keyWords(k), typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null]);
       }
@@ -66,7 +66,7 @@ function bowlReader(elements: Elements, lp: LoadPointElement): (name: string) =>
     if (own) return Number.isFinite(own.value) && own.value > 0 ? own.value : null;
     const onConnector = connectorValues.find(([k]) => k === name);
     if (onConnector) return onConnector[1];
-    if (part?.kind !== "part" || type?.kind !== "part_type") return undefined;
+    if (!scope?.allowPartValues || part?.kind !== "part" || type?.kind !== "part_type") return undefined;
     const def = type.definition;
     // Preserve legacy overrides, but a human label cannot change the
     // meaning or bypass the units of a canonical live-sheet field.

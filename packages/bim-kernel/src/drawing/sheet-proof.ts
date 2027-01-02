@@ -46,6 +46,7 @@
  *   other that they could not all be put in order (`paint-order.ts`).
  * - `moved_label_off_view`: a run's own label that a person moved doesn't
  *   print, because it or its entire run is outside the view's crop.
+ * - `missing_view`: a sheet or viewport names a view that is gone and cannot print.
  * - `viewport_overhang`: a viewport's printed frame runs past the sheet's
  *   drawing area (inside the border, left of the title block), the same rule
  *   and words as the warning an edit gets (`frameOverhang`).
@@ -83,7 +84,7 @@ import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { OutlineGrid } from "../outline-grid";
-import { modelFills, proofViewports, ProofViewports, tableCellLinesAt, viewportTextAt, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
+import { modelFills, proofViewports, ProofViewports, tableCellLineAt, viewportTextAt, withoutHiddenLines, type ProofViewport, type TableCell, type TableCellLine } from "./proof-viewports";
 import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
 import { estimatedTextBox, printedTextWidthMm } from "./printed-text";
 import { draftingItemShown } from "../view-categories";
@@ -91,7 +92,16 @@ import { calloutHead, HEAD_RADIUS_MM } from "../annotation/callouts";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, printedIntersection, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, movedRunLabels, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "missing_view" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+
+/** Both one-sheet and set proofs start with all the same finding kinds. */
+export function emptySheetProofCounts(): Record<SheetProofKind, number> {
+  return {
+    collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0,
+    title_block_overflow: 0, missing_view: 0, viewport_overhang: 0, viewport_overlap: 0,
+    schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0,
+  };
+}
 
 /** Where an imperial string on a metric sheet came from. */
 export type UnitLeakSource = "generated" | "typed" | "nominal";
@@ -178,7 +188,8 @@ interface PrintedText {
   readonly viewId: string | null;
   /** Viewport index on the sheet; -1 for sheet-level text. */
   readonly vp: number;
-  readonly cellLines?: readonly string[];
+  /** The table cell this is a line of. */
+  readonly cellLine?: TableCellLine;
   /** A schedule cell's row: the elements it lists. */
   readonly rowIds?: readonly string[];
 }
@@ -358,12 +369,12 @@ const isPlan = (v: ViewElement) => v.viewType === "floor_plan" || v.viewType ===
 
 /** Imperial units in printed text, by family. */
 const IMPERIAL: ReadonlyArray<{ readonly family: string; readonly re: RegExp }> = [
-  { family: "ft-in", re: /\d\s*['′]\s*-?\s*\d+(?:\s+\d+\/\d+)?\s*["″]/ },
-  { family: "sq ft", re: /\d\s*(?:SF|SQ\.?\s*FT|ft²|ft2|sq\.?\s*ft)(?![A-Za-z0-9])/i },
-  { family: "LF", re: /\d\s*LF\b/ },
-  { family: "feet", re: /\d\s*['′](?![\w'])|\d\s*(?:FT|ft|feet|FEET)\b/ },
+  { family: "ft-in", re: /\d\s*['′]\s*-?\s*\d+(?:\s+\d+\/\d+)?\s*["″]/g },
+  { family: "sq ft", re: /\d\s*(?:SF|SQ\.?\s*FT|ft²|ft2|sq\.?\s*ft)(?![A-Za-z0-9])/gi },
+  { family: "LF", re: /\d\s*LF\b/g },
+  { family: "feet", re: /\d\s*['′](?![\w'])|\d\s*(?:FT|ft|feet|FEET)\b/g },
   // "in. w.g." / "in. w.c." is a pressure, not a length (rate and pressure units are their own family, #659 leaves them out).
-  { family: "inches", re: /\d\s*["″]|\d\s*(?:in\.|IN\.|inch(?:es)?|INCH(?:ES)?)(?!\s*w\.?\s*[gc])/i },
+  { family: "inches", re: /\d\s*["″]|\d\s*(?:in\.|IN\.|inch(?:es)?|INCH(?:ES)?)(?!\s*w\.?\s*[gc])/gi },
 ];
 
 /** Angles in degrees, minutes and seconds (`N 90°00'00" E`): the same marks as feet and inches, and no length. */
@@ -374,8 +385,65 @@ const DMS_ANGLE = /\b[NS]\s*\d{1,3}\s*°\s*[0-5]?\d(?:\.\d+)?\s*['′](?:\s*[0-5
 /** The imperial unit family a printed string uses, or null. */
 export function imperialUnitIn(text: string): string | null {
   const lengths = text.replace(DMS_ANGLE, "°");
-  for (const { family, re } of IMPERIAL) if (re.test(lengths)) return family;
-  return null;
+  return IMPERIAL.find(({ re }) => lengths.search(re) >= 0)?.family ?? null;
+}
+
+interface ImperialLeak {
+  readonly family: string;
+  readonly text: string;
+  /** It is a trade size's name, not a length. */
+  readonly nominal: boolean;
+}
+
+interface ImperialUnit {
+  readonly family: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * The imperial unit to report at each line of a table cell, at the line its
+ * number is on. The cell is read as it was typed, since a wrap can part `25`
+ * from `ft`, or split a word. A length is reported before a trade size.
+ */
+function cellLeaks({ text, lines }: TableCell): Array<ImperialLeak | undefined> {
+  const oneSpace = (words: string) => words.trim().replace(/\s+/g, " ");
+  const whole = oneSpace(text);
+  let at = 0;
+  const spans = lines.map((line) => {
+    const words = oneSpace(line);
+    const start = whole.indexOf(words, at);
+    at = start + words.length;
+    return { start, end: at, here: new Array<ImperialUnit>() };
+  });
+  const lengths = whole.replace(DMS_ANGLE, (angle) => "°".padEnd(angle.length));
+  const feetAndInches = new Array<ImperialUnit>();
+  for (const { family, re } of IMPERIAL) {
+    let line = 0;
+    let length = 0;
+    for (const { 0: text, index: start } of lengths.matchAll(re)) {
+      const unit = { family, start, end: start + text.length };
+      // The inches of `10'-6"` are already part of its feet and inches.
+      while (start >= (feetAndInches[length]?.end ?? Infinity)) length++;
+      if (start >= (feetAndInches[length]?.start ?? Infinity)) continue;
+      if (family === "ft-in") feetAndInches.push(unit);
+      while (line < spans.length - 1 && start >= (spans[line]?.end ?? 0)) line++;
+      spans[line]?.here.push(unit);
+    }
+  }
+  // Start at this measurement's last digit, where IMPERIAL matched it.
+  // Its material may wrap onto the next line. A later trade size in the
+  // same cell must not turn an earlier length into a name.
+  const sizeAt = new RegExp(NOMINAL.source, "iy");
+  const nominal = (u: ImperialUnit) => {
+    sizeAt.lastIndex = u.start;
+    return u.family === "inches" && sizeAt.test(whole);
+  };
+  return spans.map(({ start, end, here }) => {
+    const first = here.find((u) => !nominal(u)) ?? here[0];
+    // A tight table can split `10` itself, so start at the whole word.
+    return first && { family: first.family, nominal: nominal(first), text: whole.slice(whole.lastIndexOf(" ", start - 1) + 1, Math.max(end, ...here.map((u) => u.end))) };
+  });
 }
 
 function elementOf(model: ModelState, id: string | null): BimElement | undefined {
@@ -425,6 +493,21 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
   const sheetItems = printedSheetItems(model, sheet, scene);
   const area = sheetDrawingBounds(sheet);
+  if (!opts.labelsOnly) {
+    // sheetViewports skips missing views when printing. Check the original references too:
+    // a legacy sheet can retain the id after losing both the viewport and its view.
+    const placements = new Map((index.viewportsBySheet.get(sheet.id) ?? []).map(vp => [vp.viewId, vp]));
+    for (const viewId of new Set([...sheet.viewIds, ...placements.keys()])) {
+      const view = model.elements[viewId];
+      if (view?.kind === "view" && !view.deleted) continue;
+      const vp = placements.get(viewId);
+      findings.push({
+        kind: "missing_view", viewId, ids: vp ? [sheet.id, viewId, vp.id] : [sheet.id, viewId],
+        at: round(vp?.center ?? area.min),
+        message: `Sheet ${sheet.number} refers to missing view ${viewId}. It will not print. Restore the view or remove the reference before issue.`,
+      });
+    }
+  }
   const overhangs = opts.labelsOnly ? [] : sheetViewportOverhangs(model, sheetId);
   // A frame already reported by Print Proof needs no second warning for its contents.
   const pastBorder = new Set(overhangs.filter(o => !o.at).map(o => o.viewportId));
@@ -546,8 +629,10 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
         if (block && !block.text) sheetInk.push(printed(p, p.noteId, "sheet_block", null, -1));
       }
     }
-    if (viewTextKeys.has(key(p.text, p.at))) continue;
-    allTexts.push({ ...printed(p, null, "view", null, -1), cellLines: tableCellLinesAt.get(p.at) });
+    // A table on the sheet is never a view's text, even where a tag prints the same words in the same place.
+    const cellLine = tableCellLineAt.get(p.at);
+    if (!cellLine && viewTextKeys.has(key(p.text, p.at))) continue;
+    allTexts.push({ ...printed(p, null, "view", null, -1), cellLine });
   }
   const viewNotes = new Map<string | null, PrintedText>();
   for (const l of labels) if (l.ownerKind === "note") viewNotes.set(l.owner, l);
@@ -588,12 +673,24 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   }
   if (!opts.labelsOnly && unitSystemOf(model) === "metric") {
     const authored = authoredTagTexts(model);
+    const cells = new Map<TableCell, Array<ImperialLeak | undefined>>();
+    const prose = new Map<string, boolean>();
+    const leakOf = (t: PrintedText): ImperialLeak | undefined => {
+      if (!t.cellLine) {
+        const family = imperialUnitIn(t.text);
+        return family ? { family, text: t.text, nominal: isNominalSize(t.text) } : undefined;
+      }
+      const { cell, index } = t.cellLine;
+      const leaks = cells.get(cell) ?? cellLeaks(cell);
+      cells.set(cell, leaks);
+      return leaks[index];
+    };
     for (const t of allTexts) {
-      const family = imperialUnitIn(t.text);
-      if (!family) continue;
+      const leak = leakOf(t);
+      if (!leak) continue;
       const ids = t.rowIds && t.rowIds.length > 0 ? [...t.rowIds.slice(0, 3), t.viewId ?? sheetId] : [t.owner ?? t.viewId ?? sheetId];
-      const source = leakSource(t, authored);
-      findings.push({ kind: "unit_leak", ids, at: round(t.center), message: `metric model prints ${family} (${source}): ${describe(t)}`, source });
+      const source = leak.nominal ? "nominal" : leakSource(t, authored, prose);
+      findings.push({ kind: "unit_leak", ids, at: round(t.center), message: `metric model prints ${leak.family} (${source}): ${describe({ ...t, text: leak.text })}`, source });
     }
   }
 
@@ -666,7 +763,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     }
   }
 
-  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0 };
+  const counts = emptySheetProofCounts();
   for (const f of findings) counts[f.kind] += 1;
   return { sheetId, sheetNumber: sheet.number, findings, counts, crowdedLabels: crowded.size, views, ...(opts.callouts ? { callouts } : {}) };
 }
@@ -1036,16 +1133,17 @@ function authoredTagTexts(model: ModelState): Set<string> {
  * live diagram's labels and a field block's lines included) counts as generated
  * when the measurement is nearly all it says (at most 8 other letters).
  */
-function leakSource(t: PrintedText, authored: ReadonlySet<string>): UnitLeakSource {
-  if (isNominalSize(t.text)) return "nominal";
+function leakSource(t: PrintedText, authored: ReadonlySet<string>, prose: Map<string, boolean>): UnitLeakSource {
   if (t.ownerKind === "space_label" || t.ownerKind === "note") return "typed";
   if (t.ownerKind === "element_tag" && authored.has(`${t.owner}|${t.text}`)) return "typed";
   if (t.ownerKind === "dimension" || t.ownerKind === "part_mark" || t.ownerKind === "tag" || t.ownerKind === "element_tag" || t.ownerKind === "grid") return "generated";
-  if (/^\s*SCALE:/i.test(t.text)) return "generated";
   // A wrap can put the last measurement in a sentence on its own line.
   // Classify the whole cell, while still reporting each leak at its printed position.
-  const rest = (t.cellLines?.join(" ") ?? t.text).replace(/\d[\d\s'′"″/.,+×x-]*(?:ft²|ft2|sq\.?\s*ft|SF|LF|FT|ft|feet|in\.?|inch(?:es)?)?/gi, " ").replace(/[^A-Za-z]/g, "");
-  return rest.length <= 8 ? "generated" : "typed";
+  const text = t.cellLine?.cell.text ?? t.text;
+  if (/^\s*SCALE:/i.test(text)) return "generated";
+  const typed = prose.get(text) ?? text.replace(/\d[\d\s'′"″/.,+×x-]*(?:ft²|ft2|sq\.?\s*ft|SF|LF|FT|ft|feet|in\.?|inch(?:es)?)?/gi, " ").replace(/[^A-Za-z]/g, "").length > 8;
+  prose.set(text, typed);
+  return typed ? "typed" : "generated";
 }
 
 /** A space or room label printed outside its own outline (a leadered tag may sit outside on purpose). */

@@ -8115,6 +8115,12 @@ export default defineScript({
     thermal.importVelocityFrames(ctx, plan, { spaceId, solver: "Synthetic", runId: "test-A", ranAt: "2026-01-01T00:00:00Z",
       unit: "m/s", grid: { x0Mm: 500, y0Mm: 500, dxMm: 1000, dyMm: 1000, nx: 10, ny: 6, zMm: [3900, 4800] },
       frames, printFrame: 1, printLayer: 0 });
+    thermal.attachTemperatureCloud(ctx, plan, {
+      runId: "test-A",
+      edgesMm: [Array.from({ length: 11 }, (_, i) => i * 1000), Array.from({ length: 7 }, (_, i) => i * 1000), [3000, 4350, 4800]],
+      frames: frames.map(({seconds, vectors}) => ({ seconds, temperaturesK: vectors.map((v,i) =>
+        v ? 295 - seconds * (1 - i % 10 / 10) : null) })),
+    });
     const sheet = documents.sheet(ctx, { number: "M-716", name: "Sample airflow only" });
     documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(200) });
     ctx.report("Airflow playback", { spaceId, plan, sheet, frames: frames.length });
@@ -16182,12 +16188,12 @@ export default defineScript({
 
 ## Effective device load
 
-Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override.
+Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override. Then list the motors on LP-U1 (E-205) whose typed load is counted instead of their horsepower, with both figures.
 
 Run it: `npm run example -- effective-device-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/effective-device-load.ts`](../../packages/bim-script/examples/effective-device-load.ts).
 
 ```ts
-/** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
+/** Read the load shown under Needs after choosing a connection type on Showcase R-01, and the motor loads panel LP-U1 set aside. */
 import { defineScript, electrical, units } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -16209,6 +16215,12 @@ export default defineScript({
       needsVa: load === null ? null : units.in_(load, "VA"),
       circuitId: circuit?.linkId ?? null,
       memberVa: member?.va ?? null,
+    });
+    // BP-U1 on E-205 gives 1/2 hp and a typed 500 W. The panel counts the 500 W and keeps the other figure beside it.
+    const unit = ctx.read<{ links: { members: { name: string; va: number; motorSetAside?: { hp: number; va?: number } }[] }[]; demand: { notes: string[] } }>("electrical.loads", { panel: "lp-u1", nec_edition: "2023" });
+    ctx.report("Motor loads set aside on LP-U1", {
+      motors: unit.links.flatMap((l) => l.members).filter((m) => m.motorSetAside).map((m) => ({ name: m.name, countedVa: m.va, setAside: m.motorSetAside })),
+      notes: unit.demand.notes.filter((n) => n.includes("typed load")),
     });
   },
 });
@@ -23497,15 +23509,93 @@ export default defineScript({
 });
 ```
 
+## See whether a vehicle can pull a trailer up a slope
+
+Reads the wheels of the site dumper on G-481 and asks whether it can pull, hold and lower a small trailer on a 10% slope: with no trailer, then with the front axle, the rear axle and both driving. Gives the grip needed, the slopes it is sure to climb and sure not to, and what happens once the wheels spin. Weights, drag and grip are samples typed in the script. Changes nothing.
+
+Run it: `npm run example -- check-hill-tow --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-hill-tow.ts`](../../packages/bim-script/examples/check-hill-tow.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Whether the site dumper on Showcase sheet G-481 can pull a trailer up a 10% slope, hold it there and bring it down.
+ *
+ * The wheels' places are read from the modeled dumper. The weights, centers of mass, drag and grip are samples typed
+ * here, no maker's: replace them with your own. Grip is a share of the load on the wheel. Needs and slopes are rounded to
+ * the safe side. Only the driving axle changes from row to row. It changes nothing.
+ *
+ * Run it: `npm run example -- check-hill-tow`.
+ */
+import { checks, defineScript, units, type HillTowSpec } from "@permitzip/bim-script";
+
+const meters = (low: number, high: number) => [units.m(low), units.m(high)] as const;
+const kg = (low: number, high: number) => [units.of("mass", low, "kg"), units.of("mass", high, "kg")] as const;
+const percent = (value: number) => units.of("slope", value, "%");
+const tires = { holding: [0.45, 0.55], spinning: [0.25, 0.3] } as const;
+const drag = [0.02, 0.03] as const;
+
+const dumper: Omit<HillTowSpec, "part" | "drives"> = {
+  axles: [
+    { id: "front", wheels: ["front_wheel_left", "front_wheel_right"] },
+    { id: "rear", wheels: ["rear_wheel_left", "rear_wheel_right"] },
+  ],
+  weight: kg(4200, 4600),
+  // From the part's own middle: x to the right, y ahead, z up from the ground.
+  center: { x: meters(0, 0), y: meters(0.2, 0.35), z: meters(0.85, 1) },
+  ground: { grade: percent(10), crossSlope: percent(0) },
+  drag,
+  brakes: { axles: ["front", "rear"], between: "locked" },
+  // The tire's whole push, before any drag is taken off.
+  grip: { counts: "before_drag", axles: { front: tires, rear: tires } },
+};
+const trailer: NonNullable<HillTowSpec["tow"]> = {
+  weight: kg(1800, 2000),
+  center: { fromHitch: meters(2, 2.2), up: meters(0.7, 0.9) },
+  axles: [units.m(2.3)],
+  drag,
+  hitch: { x: meters(0, 0), y: meters(-1.6, -1.5), z: meters(0.45, 0.55) },
+};
+const cases: readonly { readonly label: string; readonly more: Pick<HillTowSpec, "drives" | "tow"> }[] = [
+  { label: "Front axle drives, no trailer", more: { drives: { axles: ["front"] } } },
+  { label: "Front axle drives, trailer", more: { drives: { axles: ["front"] }, tow: trailer } },
+  { label: "Rear axle drives, trailer", more: { drives: { axles: ["rear"] }, tow: trailer } },
+  { label: "Both drive, locked, trailer", more: { drives: { axles: ["front", "rear"], between: "locked" }, tow: trailer } },
+];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Worked out whether a dumper can pull a trailer up a slope." },
+  reads: { kinds: ["part"] },
+  parameters: {},
+  async run(ctx) {
+    const part = ctx.model.ofKind("part").find((p) => p.mark === "HILL-2");
+    if (!part) {
+      ctx.report("Open Showcase", "Use the dumper on G-481 for this check.");
+      return;
+    }
+    for (const { label, more } of cases) {
+      const { up, hold, down, slopes, spinning } = await checks.hillTow(ctx, { ...dumper, ...more, part });
+      const { sureUpTo, sureNotAt } = slopes.up;
+      ctx.report(label, {
+        up: up.verdict, hold: hold.verdict, down: down.verdict, spinning: spinning.outcome,
+        grip: up.gripNeeded && [Math.floor(up.gripNeeded[0] * 100) / 100, Math.ceil(up.gripNeeded[1] * 100) / 100],
+        sureUpToPct: sureUpTo && Math.floor(units.in_(sureUpTo, "%") * 10) / 10, sureNotAtPct: sureNotAt && Math.ceil(units.in_(sureNotAt, "%") * 10) / 10,
+        reasons: [...up.reasons, ...hold.reasons, ...down.reasons],
+      });
+    }
+  },
+});
+```
+
 ## Check how far a trailer folds when it backs up
 
-Replays the three declarations charted on G-477. Pulling forward stays within the limit. Backing up 12 m passes it, and pulling forward again doesn't undo that. Starting exactly at the limit is not proven. Checks the hitch angle only, not what the trailer sweeps, and changes nothing.
+Replays the declarations charted on G-477. Pulling forward stays within the limit. Backing up 12 m passes it, and pulling forward again doesn't undo that. Starting exactly at the limit is not proven. In a tight turn, a hitch 2.2 m behind the axle swings past a limit that a hitch over the axle keeps within. Backing up a wagon folds both its joints, and the second passes its limit. Checks the angles only, not what the trailer sweeps, and changes nothing.
 
 Run it: `npm run example -- check-trailer-hitch`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/check-trailer-hitch.ts`](../../packages/bim-script/examples/check-trailer-hitch.ts).
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-/** The declared paths on G-477: how far a centered trailer folds at its hitch. The angle only, not what the trailer sweeps. */
+/** The declared paths on G-477: how far a trailer folds at its hitch, and a wagon at both its joints. The angles only, not what the trailer sweeps. */
 import { checks, defineScript, type TrailerHitchInput } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -23518,15 +23608,26 @@ export default defineScript({
       trailerAxleDistanceM: 8, initialAngleRad: [0.1, 0.1], limitRad: 0.3,
       segments: [{ signedLengthM: 10, curvaturePerM: 0 }],
     };
+    // 2.8 m around a 4 m radius is 40 degrees of turn.
+    const turn: TrailerHitchInput = { trailerAxleDistanceM: 4.5, initialAngleRad: [0, 0], limitRad: 0.6, segments: [{ signedLengthM: 2.8, curvaturePerM: 0.25 }] };
+    const wagon: TrailerHitchInput = {
+      trailerAxleDistanceM: 2, hitchSetBackM: 1, initialAngleRad: [0.05, 0.05], limitRad: 0.6,
+      secondJoint: { axleDistanceM: 3, initialAngleRad: [-0.05, -0.05], limitRad: 0.6 },
+      segments: [{ signedLengthM: -4.5, curvaturePerM: 0 }],
+    };
     const cases: readonly (readonly [string, TrailerHitchInput])[] = [
       ["Pull forward", forward],
       ["Back up, then pull forward", { ...forward, segments: [{ signedLengthM: -12, curvaturePerM: 0 }, { signedLengthM: 12, curvaturePerM: 0 }] }],
       ["Start at the limit", { ...forward, initialAngleRad: [0.3, 0.3] }],
+      ["Tight turn, hitch over the axle", turn],
+      ["Tight turn, hitch 2.2 m behind it", { ...turn, hitchSetBackM: 2.2 }],
+      ["Back up a wagon", wagon],
     ];
     for (const [name, input] of cases) {
       const { witness } = await checks.trailerHitch(input);
       const { check } = await checks.trailerHitch(input, { witness });
       ctx.report(name, check.status === "accepted" ? check.verdict : check.reason);
+      if (check.status === "accepted" && check.secondJoint) ctx.report(`${name}, second joint`, check.secondJoint.verdict);
     }
   },
 });
@@ -23699,6 +23800,135 @@ export default defineScript({
         }),
       });
     }
+  },
+});
+```
+
+## Take a pump skid apart and plan how it goes back
+
+Places a made-up pump skid of fourteen parts, finds an order that takes it apart along straight lines, and checks it backwards. Puts the order on two install sheets for a person to review, and shows where the order read from connections can't work: it fits the controller, which stands on the cover, before the motor under that cover.
+
+Run it: `npm run example -- take-apart-skid`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/take-apart-skid.ts`](../../packages/bim-script/examples/take-apart-skid.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A made-up pump skid of fourteen parts, taken apart along straight lines.
+ *
+ * `checks.takeApart` tries each piece five ways: up, and both ways along x and
+ * y. A piece comes off only when nothing left rests on it and one way is
+ * proven clear. Anything stuck is listed with what stops it. Reading the order
+ * backwards gives an order the pieces can go in, which is asked again.
+ *
+ * The order goes on two install sheets, because one holds eight steps. Beside
+ * it is the order `documents.proposeInstallSequence` reads from what is
+ * mounted on and wired to what. That one puts the controller in before the motor it runs,
+ * and stops there, because the controller sits on the cover and the cover isn't in yet.
+ * With the cover put in first, the controller fits and the motor is shut out.
+ *
+ * It is an order the geometry allows, for a person to review. It says nothing
+ * about strength, balance, lifting or room for hands and tools. The script
+ * applies no order to the parts.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"). `npm run example -- take-apart-skid` has no list of linked
+ * models to read, so there it stops at not proven and makes no sheets.
+ */
+import { building, checks, controls, defineScript, documents, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+/** `on` records what a piece is mounted on. The rest just stand there. Boxes run from the middle of the skid, and up from the floor, in mm: x, then y, then z. */
+type Box = readonly [x0: number, x1: number, y0: number, y1: number, z0: number, z1: number];
+const SKID: readonly { readonly id: string; readonly name: string; readonly boxes: readonly Box[]; readonly on?: string }[] = [
+  { id: "skid-frame", name: "Frame", boxes: [[-1200, 1200, -600, 600, 0, 150]] },
+  { id: "skid-pump-plinth", name: "Pump plinth", boxes: [[-800, -250, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-motor-plinth", name: "Motor plinth", boxes: [[150, 700, -250, 250, 150, 250]], on: "skid-frame" },
+  { id: "skid-pump", name: "Pump", boxes: [[-780, -260, -200, 200, 250, 650]] },
+  { id: "skid-motor", name: "Motor", boxes: [[160, 680, -200, 200, 250, 600]] },
+  { id: "skid-bearing", name: "Bearing stand", boxes: [[-200, 100, -120, 120, 150, 500]] },
+  { id: "skid-guard", name: "Shaft guard", boxes: [[-240, 140, -200, -180, 150, 560], [-240, 140, 180, 200, 150, 560], [-240, 140, -180, 180, 540, 560]] },
+  { id: "skid-tray", name: "Strainer tray", boxes: [[-1150, -850, -200, 200, 150, 180]], on: "skid-frame" },
+  { id: "skid-cartridge", name: "Strainer cartridge", boxes: [[-1130, -880, -150, 150, 180, 480]] },
+  { id: "skid-hood", name: "Strainer hood", boxes: [[-1150, -850, -200, -180, 180, 500], [-1150, -850, 180, 200, 180, 500], [-870, -850, -180, 180, 180, 500], [-1150, -850, -200, 200, 500, 520]] },
+  { id: "skid-valve", name: "Valve", boxes: [[-620, -420, -100, 100, 650, 950]] },
+  { id: "skid-actuator", name: "Valve actuator", boxes: [[-600, -440, -80, 80, 950, 1150]] },
+  { id: "skid-cover", name: "Cover", boxes: [[-840, -820, -420, 420, 150, 1230], [740, 760, -420, 420, 150, 1230], [-820, 740, -420, -400, 150, 1230], [-820, 740, 400, 420, 150, 1230], [-840, 760, -420, 420, 1230, 1250]], on: "skid-frame" },
+  { id: "skid-controller", name: "Motor controller", boxes: [[0, 400, -150, 150, 1250, 1650]] },
+];
+const NAME = new Map(SKID.map((p) => [p.id, p.name]));
+const named = (ids: readonly string[]) => ids.map((id) => NAME.get(id) ?? id).join(", ");
+const PER_SHEET = 8;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: take a made-up pump skid apart along straight lines, check the order backwards, and put it on install sheets for a person to review." },
+  async run(ctx) {
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // Clear of the Showcase campus.
+    const at = (x: number, y: number) => ({ x: mm(700_000 + x), y: mm(620_000 + y) });
+    building.floor(ctx, { level, points: [at(-3000, -3000), at(3000, -3000), at(3000, 3000), at(-3000, 3000)], thickness: mm(150) });
+    ctx.edit({ type: "save_part_types", label: "Pump skid pieces", types: SKID.map(({ id, name, boxes }) => {
+      const type = parts.part(name, { type: "Made up", category: "generic" });
+      for (const [x0, x1, y0, y1, z0, z1] of boxes) type.box({ length: mm(x1 - x0), width: mm(y1 - y0), height: mm(z1 - z0) }, { x: mm((x0 + x1) / 2), y: mm((y0 + y1) / 2), base: mm(z0) });
+      return { typeId: `example.${id}`, definition: type.build() };
+    }) });
+    for (const { id, name, on } of SKID) equipment.place(ctx, { id, level, type: `example.${id}`, at: at(0, 0), mark: name, ...(on ? { onPart: on } : {}) });
+    controls.link(ctx, { id: "skid-motor-control", controller: "skid-controller", devices: ["skid-motor"], description: "Motor control" });
+
+    const members = SKID.map((p) => p.id);
+    const apart = await checks.takeApart(ctx, { pieces: members });
+    ctx.report("Taken apart", {
+      answer: apart.state,
+      rounds: apart.off.map((p) => `${p.round}: ${named([p.partId])}, ${p.direction}`),
+      // Free only this far past the skid. What comes after that on the same line is for a person to look at.
+      furtherOn: apart.off.flatMap((p) => (p.beyond ? [`${named([p.partId])}: ${p.beyond.id} at ${Math.round(p.beyond.atMm)} mm`] : [])),
+      stuck: apart.stuck.map((s) => `${named([s.partId])}: ${s.says}`),
+      notHeld: apart.supports.filter((s) => s.state !== "held").map((s) => `${named([s.partId])}: ${s.state}`),
+      movesAsked: apart.checks,
+    });
+    // Nothing short of a whole order that also fits backwards goes on a sheet.
+    if (apart.state !== "order-found") return;
+
+    const order = [...apart.off].reverse();
+    const titleOf = (id: string) => NAME.get(id) ?? id;
+    const note = (direction: string) => (direction === "up" ? "Straight down. Review before use." : `Straight in from ${direction}. Review before use.`);
+    for (let from = 0, n = 1; from < order.length; n++) {
+      const before = order.slice(0, from).map((p) => p.partId);
+      const now = order.slice(from, from + PER_SHEET - (before.length ? 1 : 0));
+      const steps = [
+        ...(before.length ? [{ title: "Already in place", elements: before, note: "From the sheet before." }] : []),
+        ...now.map((p) => ({ title: titleOf(p.partId), elements: [p.partId], note: note(p.direction) })),
+      ];
+      from += now.length;
+      const sheet = documents.installSheet(ctx, { assembly: `Pump skid, part ${n}`, members: [...before, ...now.map((p) => p.partId)], steps, number: `M-74${n}`, name: `PUMP SKID: ORDER FOR REVIEW ${n}` });
+      ctx.report(`Sheet M-74${n}`, { steps: steps.map((s) => s.title), complete: sheet.sequence.complete });
+    }
+
+    // The order read from connections, asked the same question. Pieces it can't place go last, in the order found above.
+    const proposal = documents.proposeInstallSequence(ctx, { assembly: "Pump skid", members });
+    const connected = proposal.steps.flatMap((s) => s.elements);
+    const rest = order.map((p) => p.partId).filter((id) => !connected.includes(id));
+    const asked = await checks.fitOrder(ctx, { order: [...connected, ...rest].map((partId) => ({ partId })) });
+    const stopsAt = (a: typeof asked) => {
+      const step = a.refusedAt === null ? undefined : a.steps[a.refusedAt];
+      return step ? `${titleOf(step.partId)}: ${step.why}, ${named(step.by)}` : null;
+    };
+    const place = new Map(order.map((p, i) => [p.partId, i]));
+    ctx.report("Order from connections", {
+      order: connected.map(titleOf),
+      notPlaced: proposal.disconnected.map(titleOf),
+      // Something it puts first that the geometry needs later.
+      disagrees: proposal.edges.filter((e) => (place.get(e.from) ?? 0) > (place.get(e.to) ?? 0)).map((e) => `${titleOf(e.from)} before ${titleOf(e.to)} (${e.reason})`),
+      asked: asked.state,
+      stopsAt: stopsAt(asked),
+      reviewRequired: proposal.reviewRequired,
+    });
+    // The controller still goes in before the motor it runs, but this time everything it stands on is there.
+    const motorLast = await checks.fitOrder(ctx, { order: [...order.filter((p) => p.partId !== "skid-motor"), { partId: "skid-motor" }].map(({ partId }) => ({ partId })) });
+    ctx.report("Motor after the controller", { asked: motorLast.state, stopsAt: stopsAt(motorLast) });
+    ctx.label("An order the geometry allows, for a person to review");
   },
 });
 ```
@@ -30242,7 +30472,8 @@ export default defineScript({
     const note = drafting.note(ctx, { view: detail, at: pt(0, 0), width: units.mm(65), text: "DOOR NOTES" });
     documents.place(ctx, sheet, detail, pt(610, 545));
     drafting.editNote(ctx, { note, append: Array.from({ length: 16 }, (_, i) => ({ runs: [{ text: `CHECK CLEARANCE AT DOOR ${i + 1}` }] })) });
-    const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang"] });
+    // Also catch stale references on older sheets, where a missing view would silently disappear from print.
+    const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang", "missing_view"] });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s), ${proof.counts.note_overhang} note overhang(s)`, proof);
     // The hash covers the native drawing. Check linked backgrounds, host-supplied pictures and the finished PDF separately.
     const first = documents.pageRevisionSet([], [proof]);
@@ -45745,6 +45976,44 @@ export default defineScript({
 });
 ```
 
+## Move a receptacle to another circuit
+
+On E-101, move R-01 from LP-1 circuit 3 to spare circuit 24. The move checks both circuits before it changes either. One undo puts the device back.
+
+Run it: `npm run example -- move-to-circuit --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/move-to-circuit.ts`](../../packages/bim-script/examples/move-to-circuit.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: { publicNote: "Move the reception receptacle to the spare 20 A circuit on LP-1 for the Showcase circuiting example." },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    const panel = ctx.model.find("lp-1");
+    if (device?.kind !== "part" || device.mark !== "R-01" || panel?.kind !== "part") {
+      ctx.report("No move", "Run this example on a fresh Showcase to move R-01 on panel LP-1.");
+      return;
+    }
+    type Circuit = { linkId: string; positions: number[]; ratingA: number | null; members: { elementId: string }[] };
+    const { links } = ctx.read<{ links: Circuit[] }>("electrical.loads", { panel: panel.id });
+    const branch = links.find(link => link.linkId === "ckt-lp-rec");
+    const spare = links.find(link => link.linkId === "ckt-lp-spare");
+    if (branch?.positions[0] !== 3 || !branch.members.some(m => m.elementId === device.id) ||
+        spare?.positions[0] !== 24 || spare.ratingA !== 20 || spare.members.length !== 0) {
+      ctx.report("No move", "Expected R-01 on LP-1 circuit 3 and an unused 20 A breaker at circuit 24.");
+      return;
+    }
+    const summary = electrical.moveToCircuit(ctx, spare.linkId, [device.id]);
+    ctx.report("Destination on E-101", summary);
+    ctx.label("Move R-01 from LP-1 circuit 3 to circuit 24");
+  },
+});
+```
+
 ## Compare conduit costs for splitting EMT or upsizing conductors
 
 Use E-104 geometry and synthetic rates to compare installed cost. Reject an inexpensive bundle on ampacity, then rank split runs and larger copper.
@@ -55740,8 +56009,12 @@ export default defineScript({
     const l1 = building.level(ctx, { name: "HS Level 1", elevation: ft(0) });
     const l2 = building.level(ctx, { name: "HS Level 2", elevation: ft(10) });
     const at = (x: number, y: number) => ({ x: inch(X0 + x), y: inch(Y0 + y) });
-    const wall = (level: string, from: [number, number], to: [number, number], height: number, thickness = 5.5) =>
-      building.wall(ctx, { level, from: at(...from), to: at(...to), thickness: inch(thickness), height: inch(height) });
+    const walls: string[] = [];
+    const wall = (level: string, from: [number, number], to: [number, number], height: number, thickness = 5.5) => {
+      const id = building.wall(ctx, { level, from: at(...from), to: at(...to), thickness: inch(thickness), height: inch(height) });
+      walls.push(id);
+      return id;
+    };
     for (const [level, height] of [[l1, LOWER], [l2, UPPER]] as const) {
       wall(level, [E, E], [L - E, E], height);
       wall(level, [E, W - E], [L - E, W - E], height);
@@ -55752,25 +56025,31 @@ export default defineScript({
     const closet = wall(l1, [300, 220], [360, 220], LOWER, 3.5);
     const floor = building.floor(ctx, { level: l2, thickness: inch(0.75), points: [at(0, 0), at(L, 0), at(L, W), at(0, W)] });
     // 2x8 at 6/12: a 2 in. heel at the walls' outer face, 12 in. in from the eave edge.
-    building.roof(ctx, { level: l2, form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(UPPER + 7.25 * Math.sqrt(1.25) - 2 - 6), points: [at(0, -12), at(L, -12), at(L, W + 12), at(0, W + 12)] });
+    const roof = building.roof(ctx, { level: l2, form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(UPPER + 7.25 * Math.sqrt(1.25) - 2 - 6), points: [at(0, -12), at(L, -12), at(L, W + 12), at(0, W + 12)] });
 
     // The engineer's choices: stock, spacing, and the longest spans to accept.
     const spec = {
+      only: [...walls, floor, roof],
       floors: { joistSize: "2x10", spacing: inch(16), maxSpan: ft(13), headerPlies: 2, trimmerPlies: 2 },
       roofs: { rafterSize: "2x8", spacing: inch(16), ridge: { kind: "beam", size: "3-2x12", postSize: "6x6", maxPostSpacing: ft(14) } },
       walls: { studSize: "2x6", studSpacing: inch(16), topPlates: 2, headerSize: "2-2x10", jacksPerSide: 1, kingsPerSide: 1, others: "non_bearing" },
     } as const;
+    // Before the floor is framed, both walls underneath it wait for a decision.
+    const pending = structural.proposeHouseFraming(ctx, { only: [middle, closet], walls: spec.walls });
+    ctx.report("Before framing the floor", pending.map((i) => ({ wall: i.key, action: i.action, possibleLoads: i.possibleLoads })));
     const items = structural.proposeHouseFraming(ctx, spec);
     const words = (i: (typeof items)[number]) => ({ item: i.key, action: i.action, pieces: i.members, because: i.because, findings: i.findings.map((f) => `${f.severity}: ${f.message}`) });
     ctx.report("1. Proposed", items.filter((i) => i.kind !== "wall" || i.elementIds[0] === middle || i.elementIds[0] === closet).map(words));
 
-    // The closet is 2x4: leave it out here and frame it on its own.
+    // The closet uses 2x4s. Check it on its own once the joists are in.
+    // If the floor is still undecided, its walls must wait, including the closet.
     const made = structural.applyHouseFraming(ctx, items, { skip: [`wall:${closet}`] });
-    structural.frameWall(ctx, { wall: closet, studSize: "2x4", studSpacing: inch(16), topPlates: 2, bearing: "non_bearing", headerSize: "2-2x6", jacksPerSide: 1, kingsPerSide: 1 });
+    const closetItems = structural.proposeHouseFraming(ctx, { only: [closet], walls: { ...spec.walls, studSize: "2x4", headerSize: "2-2x6" } });
+    const closetSets = structural.applyHouseFraming(ctx, closetItems);
     const floorId = made[`floor:${floor}`];
-    ctx.report("2. Applied", { sets: Object.keys(made).length, floor: floorId ? structural.floorFraming(ctx, floorId).schedule.map((r) => `${r.count} ${r.role.replace(/_/g, " ")} ${r.size}`) : [] });
+    ctx.report("2. Applied", { sets: Object.keys(made).length + Object.keys(closetSets).length, closet: closetItems.map(words), floor: floorId ? structural.floorFraming(ctx, floorId).schedule.map((r) => `${r.count} ${r.role.replace(/_/g, " ")} ${r.size}`) : [] });
 
-    // Again: everything is kept.
+    // The second proposal keeps every set we placed.
     ctx.report("3. Proposed again", structural.proposeHouseFraming(ctx, spec).map((i) => `${i.key}: ${i.action}`));
     ctx.label("House framing set up from stated lumber. SAMPLE sizes; not a design.");
   },
@@ -57423,10 +57702,19 @@ export default defineScript({
       findings: r.findings.filter((f) => f.severity !== "info").map((f) => `${f.severity}: ${f.message}`),
     });
 
-    // 3. A rigid roof with accidental torsion.
+    // 3. A rigid roof whose lines' stiffness the engineer states: the north wall three times the south one.
+    const stiffness: Readonly<Record<string, number>> = { RA: 1, RB: 3, R1: 1, R2: 1 };
+    const plain = spec("rigid");
+    const stated = { ...plain, id: system, lines: plain.lines.map((l) => { const relative = stiffness[l.id]; return relative ? { ...l, rigidity: { relative, source: "SAMPLE: deflection of each wall under one load" } } : l; }) };
+    structural.lateralSystem(ctx, stated);
+    ctx.report("3. Rigid roof, stiffness stated", {
+      roofLines: structural.lateralSystemOf(ctx, system).lines.filter((l) => l.id.startsWith("R")).map((l) => `${l.id} (k ${l.rigidity}): ${Object.entries(l.forces).filter(([c]) => c.startsWith("x-wind")).map(([c, f]) => `${c} ${lbf(f)}`).join(", ")} lb`),
+    });
+
+    // 4. The same roof with each line as stiff as its length, and accidental torsion.
     structural.lateralSystem(ctx, { ...spec("rigid"), id: system });
     const rigid = structural.lateralSystemOf(ctx, system);
-    ctx.report("3. Rigid roof", {
+    ctx.report("4. Rigid roof, by length", {
       cases: rigid.cases.filter((c) => c.includes("e")),
       // One centre of rigidity: the same lines in every case. The roof lines' forces carry the torsion, both ways.
       torsion: [...new Set(rigid.torsion.map((t) => `${t.diaphragm}: centre of rigidity ${t.rigidityX ? Math.round((t.rigidityX.value / 0.3048 - X0 / 12) * 10) / 10 : "-"} ft from the west face, ${t.rigidityY ? Math.round((t.rigidityY.value / 0.3048 - Y0 / 12) * 10) / 10 : "-"} ft from the south face`))],
@@ -79838,7 +80126,7 @@ export default defineScript({
 });
 ```
 
-## Check straight runs through linked roofs and slabs
+## Check straight runs and fittings through linked roofs and slabs
 
 Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.
 
@@ -83668,7 +83956,7 @@ export default defineScript({
 
 ## Check a 3D scan overlay
 
-Reports the Showcase room's synthetic point count, sample bounds and first XYZ point in model millimetres for comparison with the 3D overlay and the bounds printed on G-928. Leaves the model unchanged.
+Reports the Showcase room's synthetic point count, sample bounds and first XYZ point in model millimetres with its RGB color for comparison with the 3D overlay and the bounds printed on G-928. Leaves the model unchanged.
 
 Run it: `npm run example -- scan-overlay`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/scan-overlay.ts`](../../packages/bim-script/examples/scan-overlay.ts).
 
@@ -83693,6 +83981,7 @@ export default defineScript({
       link: overlay.link, synthetic: overlay.synthetic, sourceUnits: overlay.units,
       sourcePoints: overlay.pointCount, samplePoints: overlay.samplePoints,
       boundsMm: overlay.boundsMm, firstPointMm: overlay.pointsMm.slice(0, 3),
+      firstColorRgb: overlay.colorsRgb?.slice(0, 3) ?? null,
     });
   },
 });

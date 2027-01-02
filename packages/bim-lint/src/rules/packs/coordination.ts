@@ -237,7 +237,7 @@ function rooftopPortContact(ctx: RuleContext, run: BimElement, pair: PairResult)
 }
 
 function linkedDeckRun(el: BimElement, other: BodyRecord): boolean {
-  return el.kind === "run_segment" && !el.flex && (other.linkedKind === "roof" || other.linkedKind === "slab");
+  return (el.kind === "run_fitting" || (el.kind === "run_segment" && !el.flex)) && (other.linkedKind === "roof" || other.linkedKind === "slab");
 }
 
 function systemOf(el: BimElement | undefined): string | null {
@@ -801,7 +801,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // A surface can have zero thickness. Clip it against the inset run before
     // the solids-only depth and clearance tests discard a flat or thin deck.
     const linkedFace = gap === 0 && other.trianglesMm && linkedDeckRun(el, other)
-      ? linkedFaceCrossing(body.pieces(), other.box, other.trianglesMm, ctx.config.tolerance_in * MM_PER_IN)
+      ? linkedFaceCrossing(body.pieces(), other.box, other.trianglesMm, ctx.config.tolerance_in * MM_PER_IN, el.kind === "run_fitting" ? "fitting" : "run")
       : undefined;
     let leastMm: number | undefined;
     if (!linkedFace && measure.kind === "gap" && measure.gapMm >= clearanceMm) {

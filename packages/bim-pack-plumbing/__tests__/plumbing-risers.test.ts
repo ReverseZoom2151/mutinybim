@@ -48,17 +48,17 @@ const svgOf = (b: Building, viewId: string) => sceneToSvg(buildViewScene(b.head,
 const count = (words: readonly string[], w: string) => words.filter((x) => x === w).length;
 
 describe("Sample Market (7492) risers from the model", () => {
-  it("P2 sanitary riser: the main falls right to the sewer at 20 → 26 → 59 → 88 DFU, every fixture on its branch, the vent dashed through the roof", () => {
+  it("P2 sanitary riser: the main falls right to an open end at 20 → 26 → 59 → 88 DFU, every fixture on its branch, the vent dashed through the roof", () => {
     const b = sampleMarketModel();
     const ev = evaluateDiagram(b.head.elements, view(b, "v-san"), "imperial");
     const words = texts(ev);
     for (const leg of SAN_LEGS) for (const mark of leg) expect(words).toContain(mark);
-    expect(words).toEqual(expect.arrayContaining(["20 DFU", "26 DFU", "59 DFU", "88 DFU", "TO SEWER", '4"', '2"', '1/8"/FT', "THRU ROOF", "VENT"]));
+    expect(words).toEqual(expect.arrayContaining(["20 DFU", "26 DFU", "59 DFU", "88 DFU", "NO OUTFALL CONNECTED", '4"', '2"', '1/8"/FT', "THRU ROOF", "VENT"]));
     expect(count(words, "CO")).toBe(2);
     // The running loads read left to right towards the outfall, as on the sheet.
     const xs = ["20 DFU", "26 DFU", "59 DFU", "88 DFU"].map((t) => textAt(ev, t).x);
     expect([...xs].sort((a, c) => a - c)).toEqual(xs);
-    expect(textAt(ev, "TO SEWER").x).toBeGreaterThan(xs[3] as number);
+    expect(textAt(ev, "NO OUTFALL CONNECTED").x).toBeGreaterThan(xs[3] as number);
     // Each fixture prints its own DFU (FS3-1 is 5, though the pipe it sits on carries the 20 of its leg).
     expect(words[words.indexOf("FS3-1") + 1]).toBe("5 DFU");
     // Vent dashed in print; the sanitary pipe solid (the vent is the only dashed linework, and there's more sanitary than vent).

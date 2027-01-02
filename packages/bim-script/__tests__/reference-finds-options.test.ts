@@ -223,6 +223,16 @@ describe("reference-finds-options", () => {
     expect(steps).toContain("extract it first");
   });
 
+  it.each(["convert linked IFC to native objects", "make IFC walls editable", "open IFC as my branch"])('"%s" finds the app action for an existing link', (query) => {
+    const hit = searchReference(query, 3).find((r) => r.name === "IFC import (app step)");
+    expect(summaryOf(hit)).toContain("editable");
+    const steps = KIT_RECIPES.find((r) => r.name === hit?.name)?.steps.join(" ");
+    expect(steps).toContain("Propose changes to this model");
+    expect(steps).toContain("Preview what converts");
+    expect(steps).toContain("Open as my branch");
+    expect(steps).toContain("ifc.imports");
+  });
+
   // #802: the runner refuses `reads: { kinds: "all" }` (kinds is a list); the whole model is `reads: { all: true }`.
   it("no recipe tells an agent to read kinds: \"all\"", () => {
     const naming = KIT_RECIPES.filter((r) => /kinds: "all"/.test([...r.steps, r.example].join(" "))).map((r) => r.name);

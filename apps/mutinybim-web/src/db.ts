@@ -584,6 +584,8 @@ export interface WebStore {
   deleteAssistantGrantsOf(userId: string): Promise<void>;
   revokeAssistantToken(tokenHash: string): Promise<string | null>;
   assistantGrantExists(id: string): Promise<boolean>;
+  /** Optional shortcut for cleanup only. Confirm missing rows separately in case the store capped the response. */
+  existingAssistantGrantIds?(ids: readonly string[]): Promise<ReadonlySet<string>>;
 
   saveAssistantApproval(row: AssistantApprovalRow): Promise<void>;
   /** Change an approval only if its state and any supplied prior outcome still match. */

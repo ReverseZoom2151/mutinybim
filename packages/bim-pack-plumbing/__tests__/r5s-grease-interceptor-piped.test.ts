@@ -14,6 +14,7 @@
 import { builtinPartType, resolveConnectors, withUpgradePolicy, PARTS_CONNECTOR_VALUES_FEATURE, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { placeCalcSheet } from "@permitzip/bim-kernel/calc-sheets";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { greaseRouteOf } from "../src/plumbing/grease";
 import { greaseFixturesPipedTo } from "../src/calc/plumbing/grease-fixtures";
 import { DrainageBuilding, FT } from "../../bim-kernel/__tests__/drainage-fixtures";
 
@@ -149,6 +150,62 @@ describe("bowl dimensions from the fixture's drain connector values (parts:conne
     b.ok({ type: "create_load", loads: [{ id: "lp-sk3", mark: "SK3-P", anchor: { kind: "part", partId: "sk3-p", connector: "w" }, values: { dfu: 3 }, servedBy: "gi-1" }] });
     expect(greaseFixturesPipedTo(b.head, "gi-1")?.fixtures).toEqual([{ label: "SK3-P", quantity: 1, length_in: 28, width_in: 20, depth_in: 14, compartments: 3 }]);
     expect(size(b.head, 1).detail).toMatchObject({ requiredGpm: expect.closeTo(76.36, 2) });
+  });
+
+  function multipleDrains(withSheet = false) {
+    const b = new DrainageBuilding();
+    const gi = builtinPartType("builtin:plumbing-grease-interceptor@1");
+    const waste = SINK.connectors[0];
+    if (!gi || !waste) throw new Error("fixture connectors");
+    const inlet = resolveConnectors(gi.definition, {}, "in")[0];
+    if (!inlet) throw new Error("GI inlet");
+    // Place the fixture outlet on a 1/8 in. per ft. slope.
+    const height = inlet.position[2] + (inlet.position[0] + 20 * FT - 1067) / 96;
+    b.ok({ type: "place_part", partId: "gi-1", typeId: gi.id, partType: gi.definition, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "GI-1" });
+    const sheet = { bowl_length_in: 28, bowl_width_in: 20, bowl_depth_in: 14, bowl_count: 3 };
+    const partType: PartTypeDefinition = {
+      ...SINK,
+      typeParams: withSheet ? Object.keys(sheet).map(name => ({ name, label: name, kind: "number" })) : [],
+      typeValues: withSheet ? sheet : {},
+      connectors: [
+        { ...waste, position: [1067, 0, height], direction: [1, 0, 0], diameter: 101.6, flowDirection: "out" },
+        { ...waste, id: "prep", label: "Prep", position: [-800, 0, 0], values: { "plumb.compartment_volume": 8 } },
+        { ...waste, id: "spare", label: "Spare", position: [-200, 0, 0], values: undefined },
+      ],
+    };
+    withUpgradePolicy((f) => f === PARTS_CONNECTOR_VALUES_FEATURE, () => b.ok({ ...place, partType }));
+    b.ok({ type: "route_run", idPrefix: "sk", levelId: "lvl-1", domain: "pipe", size: PVC4, system: SAN, points: [],
+      from: { kind: "part", partId: "sk3-p", connectorId: "w" }, to: { kind: "part", partId: "gi-1", connectorId: "in" } });
+    return b;
+  }
+
+  it("only counts the connected drain and uses its bowls, even when a sibling has a volume", () => {
+    const b = multipleDrains();
+    b.ok({ type: "create_load", loads: ["w", "prep"].map(connector => ({
+      id: connector, mark: connector, anchor: { kind: "part" as const, partId: "sk3-p", connector }, values: { dfu: 2 },
+    })) });
+    const prep = b.head.elements.prep;
+    if (prep?.kind !== "load_point") throw new Error("prep load");
+    expect(greaseRouteOf(b.head.elements, prep)).toEqual({ kind: "not_routed" });
+    expect(greaseFixturesPipedTo(b.head, "gi-1")?.loadIds).toEqual(["w"]);
+    expect(size(b.head, 2, 20).detail).toMatchObject({ requiredGpm: expect.closeTo(38.18, 2) });
+    expect(size(b.head, 2, 20).values.find(v => v.key === "pass")?.value).toBe(false);
+  });
+
+  it.each([true, false])("keeps named drains independent of sibling bowls and whole-fixture fields (sheet fields: %s)", withSheet => {
+    const b = multipleDrains(withSheet);
+    b.ok({ type: "create_load", loads: [{ id: "prep", mark: "Prep", anchor: { kind: "part", partId: "sk3-p", connector: "prep" }, values: { dfu: 2 }, servedBy: "gi-1" }] });
+    expect(size(b.head, 2).detail).toMatchObject({ requiredGpm: 3 });
+    b.ok({ type: "create_load", loads: [{ id: "spare", mark: "Spare", anchor: { kind: "part", partId: "sk3-p", connector: "spare" }, values: { dfu: 2 }, servedBy: "gi-1" }] });
+    expect(greaseFixturesPipedTo(b.head, "gi-1")?.missing).toEqual(["Spare"]);
+    expect(size(b.head, 2).values).toEqual([]);
+  });
+
+  it("accepts load-specific quantities for an otherwise unsized spare drain", () => {
+    const b = multipleDrains(true);
+    b.ok({ type: "create_load", loads: [{ id: "spare", mark: "Spare", anchor: { kind: "part", partId: "sk3-p", connector: "spare" },
+      values: { dfu: 2, custom: [{ name: "Compartment volume", unit: "gal", value: 12 }] }, servedBy: "gi-1" }] });
+    expect(size(b.head, 2).detail).toMatchObject({ requiredGpm: 4.5 });
   });
 
   function sinkWithSheetFields({ lengthUnit = "none", custom = [], depthIn = 14, count = 3, countUnit = "none", legacyLabel = false }: {

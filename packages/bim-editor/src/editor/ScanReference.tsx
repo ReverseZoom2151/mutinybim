@@ -44,6 +44,7 @@ export function ScanReference({ viewer, surface }: { viewer: ScanViewer | null; 
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [shown, setShown] = useState(true)
+  const [scanColors, setScanColors] = useState(true)
   const [xray, setXray] = useState(false)
   const [sizePx, setSize] = useState(4)
   const [opacity, setOpacity] = useState(85)
@@ -52,8 +53,9 @@ export function ScanReference({ viewer, surface }: { viewer: ScanViewer | null; 
   useEffect(() => () => { seq.current++ }, [])
   useEffect(() => {
     if (!viewer || !cloud || !shown) return
-    viewer.setScanOverlay({ pointsMm: cloud.points, sizePx, opacity: opacity / 100, xray })
-  }, [viewer, cloud, shown, sizePx, opacity, xray])
+    viewer.setScanOverlay({ pointsMm: cloud.points, sizePx, opacity: opacity / 100, xray,
+      ...(scanColors && cloud.colorsRgb ? { colorsRgb: cloud.colorsRgb } : {}) })
+  }, [viewer, cloud, shown, sizePx, opacity, xray, scanColors])
   const visible = !!cloud && shown
   useEffect(() => {
     if (!viewer || !visible) return
@@ -67,6 +69,7 @@ export function ScanReference({ viewer, surface }: { viewer: ScanViewer | null; 
     setCloud(null)
     setError('')
     setShown(true)
+    setScanColors(true)
     setUnits('')
     setPlacement(origin)
     if (!next && input.current) input.current.value = ''
@@ -120,6 +123,7 @@ export function ScanReference({ viewer, surface }: { viewer: ScanViewer | null; 
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {cloud && <>
           <p role="status">{cloud.points.length / 3} of {cloud.pointCount} points · {cloud.voxelMm} mm sample grid</p>
+          {cloud.colorsRgb && <label className="flex items-center gap-2"><Checkbox checked={scanColors} onCheckedChange={v => setScanColors(v === true)} />Use scan colors</label>}
           <label>Point size · {sizePx} px
             <Input type="range" min={1} max={12} value={sizePx} onChange={e => setSize(Number(e.target.value))} />
           </label>

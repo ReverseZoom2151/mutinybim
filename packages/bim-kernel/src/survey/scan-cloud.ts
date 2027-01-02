@@ -83,8 +83,12 @@ export interface ScanCloud {
   readonly boundsMm: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
   /** The sample, x y z in model mm, three numbers a point. */
   readonly points: readonly number[];
+  /** Optional sRGB bytes, one red, green, blue triple per point in sample order. */
+  readonly colorsRgb?: readonly number[];
 }
 
+// Byte offset of the first little-endian RGB channel within each LAS point format.
+const RGB_OFFSET: Partial<Record<number, number>> = { 2: 20, 3: 28, 5: 28, 7: 30, 8: 30, 10: 30 };
 const MIN_RECORD = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67];
 
 /** Why a link can't be read, in words for the person. */
@@ -195,11 +199,13 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
   const tz = basis.kind === "stated" ? basis.translationMm.z : 0;
   const cap = Math.max(100, Math.min(SCAN_LIMITS.samplePoints, Math.floor(limits.samplePoints ?? SCAN_LIMITS.samplePoints)));
   let voxel = Math.max(SCAN_LIMITS.minVoxelMm, limits.voxelMm ?? 20);
-  let kept = new Map<string, [number, number, number]>();
+  // Retain the record offset through every grid change. Only the final representatives need colour decoding.
+  type Sample = [x: number, y: number, z: number, record: number];
+  let kept = new Map<string, Sample>();
   const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / voxel)},${Math.floor(y / voxel)},${Math.floor(z / voxel)}`;
   const rebucket = () => {
     voxel *= 2;
-    const next = new Map<string, [number, number, number]>();
+    const next = new Map<string, Sample>();
     for (const p of kept.values()) {
       const k = keyOf(p[0], p[1], p[2]);
       if (!next.has(k)) next.set(k, p);
@@ -218,14 +224,21 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     }
     const k = keyOf(x, y, z);
     if (!kept.has(k)) {
-      kept.set(k, [x, y, z]);
+      kept.set(k, [x, y, z, at]);
       while (kept.size > cap) rebucket();
     }
   }
+  const rgbAt = RGB_OFFSET[rawFormat];
+  const colorsRgb: number[] = [];
   const points: number[] = [];
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (const p of kept.values()) {
+    if (rgbAt !== undefined) {
+      // Use the high byte of each 16-bit channel. Leave near infrared and extra bytes alone.
+      const at = p[3] + rgbAt;
+      colorsRgb.push(h.getUint8(at + 1), h.getUint8(at + 3), h.getUint8(at + 5));
+    }
     for (let axis = 0; axis < 3; axis++) {
       const v = Math.round((p[axis] ?? 0) * 10) / 10;
       points.push(v);
@@ -238,16 +251,21 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     units: link.units, basis: link.basis, synthetic: link.synthetic === true,
     crs: { records, wkt, interpreted: false },
     pointCount, headerBounds: { min: headerMin, max: headerMax }, voxelMm: voxel, boundsMm: { min, max }, points,
+    ...(rgbAt !== undefined ? { colorsRgb } : {}),
   };
 }
 
 /**
- * Writes a LAS 1.2 file (point format 0) from points in metres: for tests and the Showcase's synthetic scan. The
+ * Writes a LAS 1.2 file (point format 0 or 2 with sRGB bytes) from points in metres: for tests and the Showcase's synthetic scan. The
  * coordinates are kept to the millimetre (scale 0.001). No coordinate system record is written.
  */
-export function writeLas12(pointsM: readonly (readonly [number, number, number])[], options: { readonly generator?: string } = {}): Uint8Array {
+export function writeLas12(pointsM: readonly (readonly [number, number, number])[], options: { readonly generator?: string; readonly colorsRgb?: readonly number[] } = {}): Uint8Array {
   const header = 227;
-  const record = 20;
+  const { colorsRgb } = options;
+  if (colorsRgb && (colorsRgb.length !== pointsM.length * 3 || colorsRgb.some(c => !Number.isInteger(c) || c < 0 || c > 255))) {
+    throw new RangeError("Supply one RGB triple of bytes per point.");
+  }
+  const record = colorsRgb ? 26 : 20;
   const out = new Uint8Array(header + pointsM.length * record);
   const v = new DataView(out.buffer);
   out.set([76, 65, 83, 70], 0); // LASF
@@ -259,7 +277,7 @@ export function writeLas12(pointsM: readonly (readonly [number, number, number])
   v.setUint16(94, header, true);
   v.setUint32(96, header, true);
   v.setUint32(100, 0, true);
-  v.setUint8(104, 0);
+  v.setUint8(104, colorsRgb ? 2 : 0);
   v.setUint16(105, record, true);
   v.setUint32(107, pointsM.length, true);
   v.setUint32(111, pointsM.length, true);
@@ -277,6 +295,9 @@ export function writeLas12(pointsM: readonly (readonly [number, number, number])
     v.setInt32(at, Math.round(p[0] * 1000), true);
     v.setInt32(at + 4, Math.round(p[1] * 1000), true);
     v.setInt32(at + 8, Math.round(p[2] * 1000), true);
+    if (colorsRgb) {
+      for (let c = 0; c < 3; c++) v.setUint16(at + 20 + 2 * c, (colorsRgb[i * 3 + c] ?? 0) * 257, true);
+    }
   });
   return out;
 }

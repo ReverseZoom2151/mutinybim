@@ -53,7 +53,7 @@ export const WATER_METER_REFERENCES: readonly CalcReferenceCase[] = [
 export const GREASE_INTERCEPTOR_REFERENCES: readonly CalcReferenceCase[] = [
   {
     calc: "plumbing.grease_interceptor",
-    version: "1.1.1",
+    version: "1.1.2",
     label: "3-compartment 18×18×12 in sink, 75% fill, 1 min drain-down",
     editions: { ipc: "2021" },
     inputs: {
@@ -80,7 +80,7 @@ export const GREASE_INTERCEPTOR_REFERENCES: readonly CalcReferenceCase[] = [
   },
   {
     calc: "plumbing.grease_interceptor",
-    version: "1.1.1",
+    version: "1.1.2",
     label: "160 gal load (>100 gpm note a: 2× retention, undersized 100 gpm unit fails)",
     edge: true,
     editions: { ipc: "2021" },

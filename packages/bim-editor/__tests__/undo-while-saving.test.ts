@@ -11,6 +11,7 @@ import * as kernel from '@permitzip/bim-kernel'
 import * as sync from '@permitzip/bim-sync'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
+import { TYPES } from '../../bim-kernel/__tests__/fixtures/electrical-building'
 import { describeCommand, ModelSession, type SessionEvents } from '../src/editor/model-session'
 
 /** A busy computer can take a while. */
@@ -130,6 +131,34 @@ async function open() {
 }
 
 describe('while a newer edit is still saving', () => {
+  it('announces a local placement once, before save, without counting a collaborator or a replay', async () => {
+    const p = await open()
+    const placed = jest.fn()
+    const unsubscribe = p.sam.onLocalPlacement(placed)
+    const placement = (partId: string): kernel.Command => ({
+      type: 'place_part', partId, typeId: 'receptacle', levelId: 'L1', position: { x: 1000, y: 2000 },
+      ...(partId === 'remote' ? { partType: TYPES.receptacle } : {}),
+    })
+    await p.alex(placement('remote'))
+    await p.saved()
+    expect(p.sam.confirmedModel()?.elements.remote).toBeDefined()
+    expect(placed).not.toHaveBeenCalled()
+    p.slow(true)
+    const result = p.sam.submitAndHear(placement('local'))
+    await waitFor(() => expect(placed).toHaveBeenCalledWith('local', 'receptacle'))
+    p.slow(false)
+    expect(await result).toBeNull()
+    await p.saved()
+    expect(p.sam.undo()).toBeNull()
+    await p.saved()
+    expect(p.sam.redo()).toBeNull()
+    await p.saved()
+    expect(placed).toHaveBeenCalledTimes(1)
+    unsubscribe()
+    expect(await p.sam.submitAndHear(placement('later'))).toBeNull()
+    expect(placed).toHaveBeenCalledTimes(1)
+  })
+
   it('Undo never takes the edit before it, and says why; once saved it takes the newer one', async () => {
     const p = await open()
     p.move('a')
@@ -143,6 +172,23 @@ describe('while a newer edit is still saving', () => {
     expect(p.sam.undo()).toBeNull()
     await p.saved()
     expect(p.now()).toBe('a Plan 0')
+  })
+
+  it('keeps a revision-bound edit out of the queue until the earlier save finishes', async () => {
+    const p = await open()
+    const save = () => p.sam.submitCommand({
+      type: 'batch_edits', expectedHeadRevision: p.sam.confirmedModel()!.revision, label: 'Rename plan',
+      commands: [{ type: 'rename_view', viewId: 'v', name: 'Revised' }],
+    })
+    p.slow(true)
+    p.move('a')
+    expect(save()).toBe(SAVING)
+    expect(p.now()).toBe('a Plan 0')
+    p.slow(false)
+    await p.saved()
+    expect(save()).toBeNull()
+    await p.saved()
+    expect(p.now()).toBe('a Revised')
   })
 
   it('so does the very first edit, with nothing to undo before it', async () => {

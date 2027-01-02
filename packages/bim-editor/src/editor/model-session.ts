@@ -10,6 +10,7 @@ import { gridArcOf, isReadonlyArray, branchApprovalsOf, coordinationPolicyEquals
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
+import { editorTiming } from './editor-timing'
 import { askExample } from './meet/ask-example'
 import type { Shown } from './meet/proposed'
 import { WalkLine } from './walk/walk-line'
@@ -339,6 +340,7 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return command.segmentIds.length === 1 ? 'resize' : `resize ${command.segmentIds.length} pieces`
     case 'drag_run':
       return `drag ${name(command.elementId)}`
+    case 'batch_service_links':
     case 'batch_edits':
       return command.label ? command.label.charAt(0).toLowerCase() + command.label.slice(1) : `${command.commands.length} edits`
     default:
@@ -738,7 +740,7 @@ export class ModelSession {
   /** Those of `undoing` the server has no record of: their entries are back on the list they came from. */
   private readonly putBack = new Set<string>()
   /** Your edits not answered yet, by request key, each with its place in the order they were sent. `other`: joins no list when saved. */
-  private readonly unsaved = new Map<string, { readonly seq: number; readonly kind: 'edit' | 'undo' | 'redo' | 'other' }>()
+  private readonly unsaved = new Map<string, { readonly seq: number; readonly kind: 'edit' | 'undo' | 'redo' | 'other'; timingAttempted?: true }>()
   /** What `step` is sending right now. */
   private stepping: 'undo' | 'redo' | null = null
   /** The keys of your edits that had a note (`onEditNote`). */
@@ -790,6 +792,7 @@ export class ModelSession {
   private planPick: { readonly at: Vec2; readonly view: ModelState; readonly id: string; readonly hint: string } | null = null
   /** Who wants to know what the pointer is over (a proposer previewing the room under it). */
   private readonly hoverListeners = new Set<(ids: readonly string[] | null) => void>()
+  private readonly placementListeners = new Set<(id: string, typeId: string) => void>()
   private clickHandler: ClickHandler | null = null
   private groupIds: readonly string[] | null = null
   private runDrag: {
@@ -1533,6 +1536,7 @@ export class ModelSession {
   }
 
   private connect(sync: SyncModule, authority: { url: string; modelId: string }) {
+    const timing = editorTiming()
     this.copyCanWrite = undefined
     this.copyCanManage = undefined
     this.authority = authority
@@ -1553,6 +1557,7 @@ export class ModelSession {
       this.accepted = client.confirmedModel()
       if (firstModel && this.loadingRefIds.size > 0) this.events.onPhase('')
       this.redraw()
+      timing?.redraw()
       this.askStarterLevel()
     }
     const arrive = async (viewer: ModelViewer3D) => {
@@ -1573,7 +1578,10 @@ export class ModelSession {
           this.socket.send(data)
           if (this.askedSince === null && expectsAnswer(data)) this.askedSince = Date.now()
           const key = sentCommandKey(data)
-          if (key) this.unanswered.push(key)
+          if (key) {
+            this.unanswered.push(key)
+            timing?.sent(key, this.unsaved.get(key))
+          }
         },
         close: () => this.socket?.close(),
       },
@@ -1602,6 +1610,7 @@ export class ModelSession {
           if (!waits) void arrive(this.viewer)
         },
         onStatus: (status) => {
+          timing?.status(status)
           this.status = status
           if (status === 'offline') {
             // Someone who can only view still can't edit while the line is down. The next welcome says it again.
@@ -1643,8 +1652,12 @@ export class ModelSession {
         onSaveUnfound: (request) => {
           if (client === this.client) this.returnEntry(request.idempotencyKey)
         },
-        onOutcome: (request, outcome, recovered) => this.settleOutcome(request, outcome, recovered),
+        onOutcome: (request, outcome, recovered) => {
+          timing?.outcome(request.idempotencyKey, outcome.status)
+          this.settleOutcome(request, outcome, recovered)
+        },
         onModelReset: (info) => {
+          timing?.resetCommands()
           // The client dropped every unsaved edit without answering them one by one.
           this.predictedIds.clear()
           this.unsaved.clear()
@@ -2201,6 +2214,15 @@ export class ModelSession {
           else hearer.hear(answer)
         }
         const after = client.view()
+        if (command.type === 'place_part' && after?.elements[command.partId]?.kind === 'part' && !before?.elements[command.partId]) {
+          for (const listener of this.placementListeners) {
+            try {
+              listener(command.partId, command.typeId)
+            } catch (err) {
+              console.error('[model-session] a placement listener failed', err)
+            }
+          }
+        }
         if (before && after && ids) this.noteEffects(before, after, ids, command, res.request.idempotencyKey, step ? { step } : { label })
       } else if (
         res.error.code === 'forbidden' &&
@@ -2547,6 +2569,12 @@ export class ModelSession {
       this.notifyHover()
     }
     return tabHint(next)
+  }
+
+  /** Placements predicted by this client only, including placements on a printed drawing. */
+  onLocalPlacement(listener: (id: string, typeId: string) => void): () => void {
+    this.placementListeners.add(listener)
+    return () => { this.placementListeners.delete(listener) }
   }
 
   /** Hear what the pointer is over (the pre-highlight's ids, null when nothing); returns the unsubscribe. */
@@ -6212,6 +6240,12 @@ export class ModelSession {
     const client = this.client
     if (!client || !kernel) return "Live editing isn't connected, so changes can't be saved."
     const before = client.view()
+    // Pending changes are visible at the last confirmed revision. A batch
+    // pinned to it would arrive behind them and be refused after the form closed.
+    if (command.type === 'batch_edits' && command.expectedHeadRevision !== undefined) {
+      if (client.saveState().pending !== 0) return STILL_SAVING
+      if (before?.revision !== command.expectedHeadRevision) return 'The model changed. Review your changes before saving again.'
+    }
     const predicted = before ? this.decideLikeServer(kernel, before, command) : null
     const previous = this.hearNext
     this.hearNext = hear ? { hearer: { hear, tells }, early: new Map() } : null

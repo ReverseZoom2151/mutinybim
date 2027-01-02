@@ -142,3 +142,27 @@ test("a full sample shares its buffer across display changes and detaches even w
     display.dispose();
   }
 });
+
+test("source RGB survives the theme and opacity changes and can be switched off", () => {
+  const { viewer, points, dispose } = fixture();
+  const colorsRgb = [128, 0, 255, 0, 0, 0];
+  try {
+    viewer.setScanOverlay({ ...sample, colorsRgb });
+    const cloud = points();
+    expect(cloud.material).toMatchObject({ vertexColors: true, color: { r: 1, g: 1, b: 1 } });
+    const rgb = cloud.geometry.getAttribute("color");
+    expect(rgb.getX(0)).toBeCloseTo(0.21586, 4);
+    expect(Array.from(rgb.array).slice(1)).toEqual([0, 1, 0, 0, 0]);
+    viewer.setScanOverlay({ ...sample, colorsRgb, opacity: 1 });
+    expect(points()).toBe(cloud);
+    for (const bad of [[0, 0, 0], [0, 0, 0, 1, 1, 256], [NaN, 0, 0, 1, 1, 1]]) {
+      expect(() => viewer.setScanOverlay({ ...sample, colorsRgb: bad })).toThrow(RangeError);
+    }
+    expect(points()).toBe(cloud);
+    viewer.setScanOverlay(sample);
+    expect(points().geometry.hasAttribute("color")).toBe(false);
+    expect(points().material).toMatchObject({ vertexColors: false });
+  } finally {
+    dispose();
+  }
+});

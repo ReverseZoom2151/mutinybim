@@ -88,6 +88,8 @@ export interface ScanLinkRead {
 export interface ScanOverlay extends ScanLinkRead {
   /** Flat x, y, z triples in model millimetres, in the host's sample order. */
   readonly pointsMm: readonly number[];
+  /** Optional sRGB bytes, one red, green, blue triple per point in sample order. */
+  readonly colorsRgb?: readonly number[];
 }
 
 /** A horizontal cut through a linked cloud, as `building.scanSlice` returns it. Pass it to `building.fitWalls`. */
@@ -228,7 +230,10 @@ export function scanOverlay(ctx: ScriptContext, spec: { readonly link: string })
     throw new ScriptRunError("building.scanOverlay requires a link id from building.scanLinks.");
   }
   const cloud = cloudOf(ctx, spec.link);
-  return { ...scanLinkRead(cloud), pointsMm: cloud.points.slice() };
+  return {
+    ...scanLinkRead(cloud), pointsMm: cloud.points.slice(),
+    ...(cloud.colorsRgb ? { colorsRgb: cloud.colorsRgb.slice() } : {}),
+  };
 }
 
 /**

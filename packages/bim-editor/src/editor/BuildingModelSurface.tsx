@@ -135,6 +135,7 @@ const TextStylesDialog = dynamic(() => import('./organization/TextStylesDialog')
 const ManageGroupsDialog = dynamic(() => import('./organization/ManageGroupsDialog').then((m) => m.ManageGroupsDialog), { ssr: false })
 const ManageMembersDialog = dynamic(() => import('./membership/ManageMembersDialog').then((m) => m.ManageMembersDialog), { ssr: false })
 const NewListScheduleDialog = dynamic(() => import('./schedules/NewListScheduleDialog').then((m) => m.NewScheduleWindow), { ssr: false })
+const ChartViewDialog = dynamic(() => import('./views-sheets/ChartViewDialog').then((m) => m.ChartViewDialog), { ssr: false })
 const SheetPdfDialog = dynamic(() => import('./views-sheets/SheetPdf').then(m => m.SheetPdfDialog), { ssr: false })
 const SheetFigureDialog = dynamic(() => import('./views-sheets/SheetFigureDialog').then((m) => m.SheetFigureDialog), { ssr: false })
 const DetailRevisionDialog = dynamic(() => import('./views-sheets/DetailRevisionDialog').then((m) => m.DetailRevisionDialog), { ssr: false })
@@ -645,6 +646,12 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
   const { router, pathname, searchParams } = useEditorNavigation()
   /** New list schedule dialog, open on this category; null: closed. */
   const [listScheduleFor, setListScheduleFor] = useState<ScheduleCategory | null>(null)
+  /** Create or edit chart dialog (#2505); null: closed. */
+  const [chartDialog, setChartDialog] = useState<
+    | { readonly mode: 'create' }
+    | { readonly mode: 'edit'; readonly view: ViewElement }
+    | null
+  >(null)
   // The one New schedule window's starting pick when a trade's button opened it (`form:<kind>`); undefined: what it lists by category.
   const [schedulePick, setSchedulePick] = useState<string | undefined>(undefined)
   const [equipmentListFor, setEquipmentListFor] = useState<EquipmentListTrade | null>(null)
@@ -2318,6 +2325,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
         const refusal = openDiagram(r.diagramKind, true)
         if (refusal) toast.error(refusal)
       } else if (r.kind === 'new_schedule') setListScheduleFor('mechanical_equipment')
+      else if (r.kind === 'new_chart') setChartDialog({ mode: 'create' })
       else if (r.kind === 'project_info') setProjectInfoOpen(true)
       else if (r.kind === 'new_view' && (r.viewType === 'section' || r.viewType === 'elevation')) startVerticalView(r.viewType)
       else if (r.kind === 'duplicate_view') {
@@ -3944,6 +3952,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
     setLightingPreset: viewLight.setPreset,
     lightingPreset: viewLight.value.preset,
     subscribeHover: (listener) => sessionRef.current?.onHoverChange(listener) ?? (() => undefined),
+    subscribePlacement: (listener) => sessionRef.current?.onLocalPlacement(listener) ?? (() => undefined),
     setClickHandler: (claimer) => {
       clickClaimerRef.current = claimer
       const unregister = sessionRef.current?.setClickHandler(claimer) ?? (() => undefined)
@@ -5861,6 +5870,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                         elements={shownModel.elements}
                         selectedElementIds={selectedIds}
                         onSelectElement={(id) => modelEdit?.select(id)}
+                        onEditChart={(chartView) => setChartDialog({ mode: 'edit', view: chartView })}
                         schedule={extra}
                         diagram={
                           view.props?.diagram ? (
@@ -5901,6 +5911,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                       levelName={canonicalViewLevel(shownModel, inspectedView.props?.level) ?? null}
                       phaseFields={viewPhaseFields(inspectedView)}
                       onOpenTextStyles={() => setTextStylesOpen(true)}
+                      onEditChart={(chartView) => setChartDialog({ mode: 'edit', view: chartView })}
                       elements={shownModel.elements}
                       selectedElementIds={selectedIds}
                       onSelectElement={(id) => modelEdit?.select(id)}
@@ -6590,6 +6601,7 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                     elements={model?.elements}
                     selectedElementIds={selectedIds}
                     onSelectElement={(id) => void sessionRef.current?.selectElement(id)}
+                    onEditChart={(chartView) => setChartDialog({ mode: 'edit', view: chartView })}
                     schedule={workflows.viewProperties(inspectedView)}
                   />
                 )
@@ -7297,6 +7309,30 @@ function EditorSurfaceContent({ projectId, projectName, projectNumber, userName,
                   setSchedulePick(undefined)
                   // The new view (and its sheet) is already in this tab's model (the edit applies here before it saves).
                   openItem(sheetId ? { kind: 'sheet', id: sheetId } : { kind: 'view', id: viewId })
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
+      {chartDialog && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <ChartViewDialog
+                model={shown}
+                units={unitSystem}
+                mode={chartDialog.mode}
+                view={chartDialog.mode === 'edit' ? chartDialog.view : null}
+                activeSheet={open.kind === 'sheet' ? (shown.elements[open.id]?.kind === 'sheet' ? (shown.elements[open.id] as Sheet) : null) : null}
+                canEdit={canEdit}
+                blockedReason={blockedReason}
+                submit={submitWithUndo}
+                onClose={() => setChartDialog(null)}
+                onSaved={(viewId, sheetId) => {
+                  const wasCreate = chartDialog.mode === 'create'
+                  setChartDialog(null)
+                  if (wasCreate) openItem(sheetId ? { kind: 'sheet', id: sheetId } : { kind: 'view', id: viewId })
                 }}
               />
             )

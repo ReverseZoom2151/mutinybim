@@ -178,7 +178,27 @@ function forkArgs(pin: ForkPin) {
 }
 
 export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
-  const { request, selectRows, selectOne, countRows, rpc } = webRest(options);
+  const rest = webRest(options);
+  return {
+    ...hostedStore(rest),
+    // Only the PostgREST transport needs to understand the list filter.
+    async existingAssistantGrantIds(ids) {
+      if (!ids.length) return new Set<string>();
+      const rows = await selectData(rest.request, "assistant_grants", {
+        select: "id", id: `in.(${ids.map(id => JSON.stringify(id)).join(",")})`,
+      });
+      if (!isReadonlyArray(rows)) throw new Error("Invalid assistant grant list");
+      const present = new Set<string>();
+      for (const row of rows) {
+        if (!isRecord(row) || typeof row.id !== "string") throw new Error("Invalid assistant grant row");
+        present.add(row.id);
+      }
+      return present;
+    },
+  };
+}
+
+function hostedStore({ request, selectRows, selectOne, countRows, rpc }: WebRest): WebStore {
   const userById = async (id: string) => toUser(await selectOne("users", { select: "*", id: eq(id) }));
 
   // Earlier installations can still list their models before the optional fork and review RPCs are installed.

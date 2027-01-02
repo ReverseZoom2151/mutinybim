@@ -1,10 +1,13 @@
-import { declaredConnectionType, drawingCaps, endHasLoadPoint, gravityOutfallNode, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { declaredConnectionType, drawingCaps, endHasLoadPoint, gravityOutfallNode, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, fittingFamily, resolveFitting } from "@permitzip/bim-kernel";
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { drainOutfallOf, outfallDestinationText } from "../drainage/read";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
 import { directWaterFlow, pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
 import type { UnitSystem, MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
+
+/** An open pipe or an interceptor alone doesn't establish the downstream destination. */
+export const NO_OUTFALL = "NO OUTFALL CONNECTED";
 
 /** Semantic device classification propagated from model part types / fitting families to diagram renderers. */
 export type PlumbingDeviceKind =
@@ -22,6 +25,7 @@ export type PlumbingDeviceKind =
   | "balancing_valve"
   | "recirc_pump"
   | "drip_leg"
+  | "fixture_trap"
   | "cleanout"
   | "backwater_valve"
   | "grease_interceptor"
@@ -902,6 +906,11 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
           if (!hidden.has(f.id)) stations.push(node(uniqueId(f.id), f.id, "terminal", word, [{ text: word }], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
           return stations;
         }
+        // Ordinary bends stay on the pipe edge. A trapped turn is a device in its own right.
+        if (f.fittingType === "elbow" && !hidden.has(f.id) && f.family && fittingFamily(f.family)?.pipe?.form === "trap") {
+          stations.push(node(uniqueId(f.id), f.id, "device", "P-trap", [{ text: "P-TRAP" }], f.levelId,
+            abs3(elements, f.levelId, f.position), edgeOf(close()), [], { deviceKind: "fixture_trap" }));
+        }
         if (f.fittingType === "transition" && cur !== root) {
           stations.push(node(uniqueId(f.id), f.id, "device", f.label, [], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
           piece.ids.push(f.id);
@@ -967,15 +976,9 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
   } else {
     const entryEnd = rootEl.kind === "run_segment" ? rootEntry(elements, rootEl, kind === "vent") : null;
     const main = line(root, null, entryEnd);
-    // Counted from an open end: where the pipe leaves the building (or enters it). Otherwise the report had nowhere to start; say so.
+    // A gravity report may start at the lowest open pipe, even with no outfall modeled.
     const open = rootEl.kind === "run_segment" && entryEnd !== null && !adj.endLink(rootEl, entryEnd);
-    const word = !open
-      ? (drain ? "NO OUTFALL CONNECTED" : "NO SOURCE CONNECTED")
-      : drain
-        ? (kind === "storm" ? "TO STORM" : kind === "condensate" ? "TO RECEPTOR" : "TO SEWER")
-        : kind === "vent"
-          ? "THRU ROOF"
-          : "SERVICE";
+    const word = drain ? NO_OUTFALL : !open ? "NO SOURCE CONNECTED" : kind === "vent" ? "THRU ROOF" : "SERVICE";
     const at = rootEl.kind === "run_segment" && entryEnd ? abs3(elements, rootEl.levelId, rootEl[entryEnd]) : rootEl.kind === "run_fitting" ? abs3(elements, rootEl.levelId, rootEl.position) : undefined;
     const levelId = rootEl.kind === "run_segment" || rootEl.kind === "run_fitting" ? rootEl.levelId : null;
     head = node(uniqueId(`root:${system.id}`), rootEl.id, "source", word, [{ text: drawingCaps(system.name), bold: true }, { text: word }, ...gasTotalLine], levelId, at, undefined, main, gasSourceMeta ? { gasSource: gasSourceMeta } : undefined);

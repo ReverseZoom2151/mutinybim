@@ -274,6 +274,7 @@ import { showcaseSkinsSheet, withSkinFiles } from "./showcase-skins";
 import { EXCLUDE_WALK_GAME, showcaseWalkGameSheet } from "./showcase-walk-game";
 import { showcaseDoorHardwareSheet } from "./showcase-door-hardware";
 import { showcaseMovesSheet } from "./showcase-moves";
+import { showcaseSkid, showcaseTakeApartSheet } from "./showcase-take-apart";
 import { showcaseCarrySheet } from "./showcase-carry";
 import { showcaseTimedVehiclePairSheet } from "./showcase-timed-vehicle-pair";
 import { showcaseServiceSheet } from "./showcase-service";
@@ -281,6 +282,7 @@ import { showcaseLadderSheet } from "./showcase-ladder";
 import { showcaseServiceCallSheet } from "./showcase-service-call";
 import { SEE_INSIDE_AIR_SYSTEM, SEE_INSIDE_WATER_SYSTEM, showcaseSeeInsideSheet } from "./showcase-see-inside";
 import { showcaseWheelLoadsSheet } from "./showcase-wheel-loads";
+import { showcaseHillTowSheet } from "./showcase-hill-tow";
 import { showcaseYardSheet } from "./showcase-yard";
 import { showcaseDiggerSheet } from "./showcase-digger";
 import { showcaseHollowMetalSheet } from "./showcase-hollow-metal";
@@ -5468,7 +5470,7 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "ROOF SUPPORT   /   RTU-1", bold: true }] },
         { runs: [{ text: "Run export-sheet-set-pdf or sheet-sets to print this roof plan and M-101 together in one PDF from the saved Mechanical Review Set." }] },
-        { runs: [{ text: "Run linked-roof-seats for deck height and linked-clearance for service access. Linked depths measure bounds overlap. Verify in section." }] },
+        { runs: [{ text: "Run linked-roof-seats for height, linked-clearance for access and linked-run-crossings for runs and fittings. Check bounds in section." }] },
       ],
     },
     {
@@ -5872,7 +5874,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "R-17 / DEDICATED BRANCH REMAP", bold: true }] },
         { runs: [{ text: "Run storey-wall-face-part-copy with showcase=true to review LP-1 position 17 to 19. Only the receptacle and its branch copy to Level 2." }] },
         { runs: [{ text: "WALL RECESSES / R-01 50 mm, R-02 AND GFCI-M1 20 mm", bold: true }] },
-        { runs: [{ text: "Preview wall-recess with showcase=true and the Studio IFC. Check the linked wall in section even when the box fits its native recess." }] },
+        { runs: [{ text: "Preview wall-recess with showcase=true and the Studio IFC. Check the linked wall in section even when the box fits its native recess. On Web, preview ifc-unlink for Studio and check which wall would disappear." }] },
       ] },
     // The wall-symbol-under-run example reuses R-01 from this plan for
     // a side-by-side proof with and without a double-line overhead run.
@@ -9738,6 +9740,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseYardSheet());
   // G-480: how hard each wheel of that same dumper presses, skip down and raised, checked by the check-wheel-loads script.
   m = runCmds(m, showcaseWheelLoadsSheet());
+  // G-481: whether that dumper can pull a trailer up a slope, by which wheels drive, checked by the check-hill-tow script.
+  m = runCmds(m, showcaseHillTowSheet());
   // G-453: a digger to drive in a walk: boom, stick, bucket and slew on keys, rams that stay on their pins, and a test weight that hangs plumb.
   m = runCmds(m, showcaseDiggerSheet());
   // G-454: a hangar door, a counterweight bridge, a gantry crane and a jib crane to walk up to and work.
@@ -11267,7 +11271,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLinkedTradesSheet());
   // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());
-  // Sheet G-928: a made-up point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the
+  // Sheet G-928: a synthetic RGB point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the
   // cut and how far each would sit from the scan. Nothing is placed.
   m = runCmds(m, showcaseScanToWallsSheet());
   // Sheet G-924 (#1933): a linked stair's code check at each stage: linked, brought in, and the link updated after that.
@@ -11564,6 +11568,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBidsPerPackageSheet(m));
   // M-730 (#2288): RTU-1's install sheet, three steps a person wrote, each step's parts read live from the model.
   m = runCmds(m, showcaseInstallSheet(m));
+  // M-740: a made-up pump skid and an order it goes together in, found by the take-apart check and put up for review.
+  m = runCmds(m, showcaseSkid());
+  m = runCmds(m, showcaseTakeApartSheet(m));
   // P-118 (#2388): straight pipes read from a synthetic PCF as reference linework, live through a hidden linked drawing's frame.
   m = runCmds(m, showcasePcfLineworkSheet());
   // Sheet G-945: Level 1 grid intersections and sleeves named and in site coordinates, as the layout point file has them.

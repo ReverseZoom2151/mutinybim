@@ -72,7 +72,10 @@ export function syntheticScanPoints(): [number, number, number][] {
 
 /** The synthetic room written as a LAS 1.2 file: the fixture's bytes. */
 export function syntheticScanLas(): Uint8Array {
-  return writeLas12(syntheticScanPoints(), { generator: "MutinyBIM synthetic scan" });
+  const points = syntheticScanPoints();
+  // Make the wall, floor and ceiling samples easy to distinguish in the live overlay.
+  const colorsRgb = points.flatMap(([, , z]) => z < 0.1 ? [46, 163, 101] : z > 2.6 ? [238, 152, 33] : [51, 117, 211]);
+  return writeLas12(points, { generator: "MutinyBIM synthetic scan", colorsRgb });
 }
 
 /**
@@ -82,7 +85,7 @@ export function syntheticScanLas(): Uint8Array {
 export const SCAN_SHOWCASE_LINK: ScanLink = {
   id: "showcase-scan",
   label: "Synthetic room scan (made up)",
-  digest: "sha384:97071df87f512c5b7dedd6832a410a93eba387a348de3e7ebb66ed65f5cce038fdd0aa79581d8bccfb73a08feaae04fc",
+  digest: "sha384:f8ec32857f791819da1d4ab42fb8e99b7cda686aeb5696ac59bf56b0b61670051aeccce954f698b08fc96301d7b9d43c",
   format: "las",
   units: "m",
   basis: { kind: "stated", translationMm: { x: -60000, y: 92000, z: 0 }, rotationDeg: 0 },
@@ -205,7 +208,7 @@ export function showcaseScanToWallsSheet(): Command[] {
       type: "create_text_note", itemId: "note-g928-scan-to-walls", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "A LINKED POINT CLOUD, FITTED BEFORE ANY WALL IS PLACED. THE CLOUD IS MADE UP, NOT A REAL SCAN.", bold: true }] },
-        { runs: [{ text: "The LAS link records the digest, metres and stated placement. Compare the 3D overlay with this sample before accepting any wall." }] },
+        { runs: [{ text: "Check the 3D overlay in metres. Scan colors show blue walls, a green floor and an orange ceiling. The wall fit uses coordinates only." }] },
         { runs: [{ text: `3D sample bounds in model mm (X, Y, Z) from (${cloud.boundsMm.min.map(Math.round).join(", ")}) to (${cloud.boundsMm.max.map(Math.round).join(", ")}). Run scan-overlay to check the same coordinates.` }] },
       ],
     },

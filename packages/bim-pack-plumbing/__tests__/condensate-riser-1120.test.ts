@@ -47,7 +47,7 @@ describe("#1120 where a condensate riser starts", () => {
   it.each([["source"], [undefined]] as const)("starts at the drain and ends at every unit, with a connector role of %s", (role) => {
     const b = twoUnits(role);
     const { roots } = plumbingDiagramGraph(b.head.elements, HINTS);
-    expect(roots.map((r) => r.name)).toEqual(["TO RECEPTOR"]);
+    expect(roots.map((r) => r.name)).toEqual(["NO OUTFALL CONNECTED"]);
     const [root] = roots as [DiagramNode];
     const drain = root.elementId ? b.head.elements[root.elementId] : undefined;
     if (drain?.kind !== "run_segment") throw new Error("the riser doesn't start on a pipe");

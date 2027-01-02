@@ -3,7 +3,7 @@ import { packFittingDefault, packFittingFamilies, packFittingFamily, packFitting
 import type { FittingFamily } from "../fittings/library";
 import type { FittingChoice, FittingSlot, FittingType, PipeMaterial, RunSize } from "../types";
 import { serviceOf, type DirectionRule, type PipeServiceOf } from "./design";
-import { PIPE_JOINT_END_TYPE_PARAM, endTypeOfStoredJoint, pipeJointEndType, pipeJointLabel, pipeProductTable, specOfSize, storedJointName } from "./specs";
+import { type PipeProduct, PIPE_JOINT_END_TYPE_PARAM, endTypeOfStoredJoint, pipeJointEndType, pipeJointLabel, pipeProductTable, specOfSize, storedJointName } from "./specs";
 
 /**
  * Pipe fitting families as the kernel reads them. Which families exist,
@@ -26,6 +26,8 @@ export interface PipeFamilyInfo {
   readonly materials: readonly PipeMaterial[];
   /** The joints it is made with, by the stored name a fitting keeps (`params.joint`; an end type's `stored` name). Frozen once stored. */
   readonly joints: readonly string[];
+  /** Product-specific fittings require a declared joint instead of accepting a generic material match. */
+  readonly requiresMatchingJoint?: boolean;
   readonly form: PipeForm;
   /** A continuous length of tube bent in the field, with no joints or hubs at its tangents. */
   readonly continuousBend?: boolean;
@@ -61,6 +63,14 @@ export interface PipeFamilyInfo {
   readonly joinsMaterials?: readonly (readonly [string, string])[];
   /** Made in these nominal sizes only (inches). */
   readonly sizesIn?: { readonly min?: number; readonly max?: number };
+  /** Two-port trap. Horizontal inlet centreline to outlet face and outlet centreline to dip centreline. */
+  readonly trapDimensions?: readonly {
+    readonly nominalMm: number;
+    readonly reachMm: number;
+    readonly dipMm: number;
+    /** Height of the inlet seat above the lowest centreline. A socket can sit below the arm. */
+    readonly inletAboveDipMm?: number;
+  }[];
   readonly accessory?: AccessoryKind;
   /** Inline accessories: only on level pipe, or only on vertical pipe. */
   readonly placement?: "horizontal" | "vertical";
@@ -175,10 +185,10 @@ export function jointIssue(family: FittingFamily, params: Readonly<Record<string
     return `This fitting's joint (${byId}) comes from ${dot > 0 ? `the ${byId.slice(0, dot)} add-on` : "an add-on"}, which isn't on for this model. It is kept as stored, but nothing checks it until that add-on is turned on`;
   }
   // A transition coupling can join unlike plain ends. Its own declared end types still apply.
-  if (family.pipe.joinsMaterials) {
+  if (family.pipe.joinsMaterials || family.pipe.requiresMatchingJoint) {
     const joint = endType ? storedJointName(endType) : stored;
-    if (typeof joint === "string" && family.pipe.joints.includes(joint)) return null;
-    return `${family.name} does not support the selected joint`;
+    if (typeof joint !== "string" || !family.pipe.joints.includes(joint)) return `${family.name} does not support the selected joint`;
+    if (family.pipe.joinsMaterials) return null;
   }
   const product = table.ofSize(size);
   if (!product || (endType !== undefined && table.makes(product, endType))) return null;
@@ -186,11 +196,26 @@ export function jointIssue(family: FittingFamily, params: Readonly<Record<string
   return `${pipeJointLabel(said) ?? (typeof stored === "string" ? stored : said)} joints aren't made for ${product.name}; use ${product.endTypes.map((j) => (pipeJointLabel(j) ?? j).toLowerCase()).join(" or ")}`;
 }
 
+/** Select a shared stored joint, preferring the product default. */
+export function matchingPipeJoint(offered: readonly string[], product: PipeProduct): string | undefined {
+  const usual = storedJointName(product.defaultEndType);
+  if (usual !== undefined && offered.includes(usual)) return usual;
+  return offered.find((joint) => {
+    const end = endTypeOfStoredJoint(joint);
+    return end !== undefined && product.endTypes.includes(end);
+  });
+}
+
+/** The nominal size used by both the catalogue check and the generated body. */
+export function pipeTrapDimensions(info: PipeFamilyInfo | undefined, nominalMm: number) {
+  return info?.trapDimensions?.find(row => Math.abs(row.nominalMm - nominalMm) < 0.01);
+}
+
 /**
  * Parameters for a pipe fitting: the given values, with the joint defaulted
  * to the pipe product's usual one when the family offers it, else the first
  * joint the family offers that the product is made with. When a family made
- * in the pipe's material offers none of the product's joints by stored name
+ * in the pipe's material accepts generic joints but offers none of the product's joints by stored name
  * (an add-on's product), the fitting keeps the product's usual joint by end
  * type.
  */
@@ -199,17 +224,9 @@ export function pipeParams(family: FittingFamily, size: RunSize | undefined, giv
   if (!family.pipe || family.pipe.continuousBend || size?.shape !== "pipe" || out.joint !== undefined || out[PIPE_JOINT_END_TYPE_PARAM] !== undefined) return out;
   const product = specOfSize(size);
   if (!product) return out;
-  const offered = family.pipe.joints;
-  const usual = storedJointName(product.defaultEndType);
-  const pick =
-    usual !== undefined && offered.includes(usual)
-      ? usual
-      : offered.find((j) => {
-          const e = endTypeOfStoredJoint(j);
-          return e !== undefined && product.endTypes.includes(e);
-        });
+  const pick = matchingPipeJoint(family.pipe.joints, product);
   if (pick !== undefined) out.joint = pick;
-  else if (family.pipe.materials.includes(size.material)) out[PIPE_JOINT_END_TYPE_PARAM] = product.defaultEndType;
+  else if (!family.pipe.requiresMatchingJoint && family.pipe.materials.includes(size.material)) out[PIPE_JOINT_END_TYPE_PARAM] = product.defaultEndType;
   return out;
 }
 

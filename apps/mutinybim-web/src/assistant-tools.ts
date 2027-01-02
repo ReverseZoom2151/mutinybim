@@ -69,7 +69,7 @@ import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
 import { linkedScriptCheck } from "./linked-script-check";
 import { startToolCall } from "./loop-delay";
 import { OpenCalls } from "./open-calls";
-import { callsIn, SessionWork } from "./session-work";
+import { callsIn, SessionWork, sweepSessions } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
@@ -77,7 +77,8 @@ import { reconciliationScript, type ReconciliationHost } from "./reconciliation-
 import { uploadFolderScript, uploadFolderHelp, type UploadFolderHost } from "./upload-folder-script";
 import { coverUploadScript, coverHelp } from "./cover-upload-script";
 import { privateEstimateHelp, privateEstimateScript } from "./private-estimate-script";
-import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
+import { withPdfUploadHint } from "./pdf-upload-reference";
+import { pdfUploads, pdfHelp, cadHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { ifcLinks, ifcLinkHelp, type IfcLinkHost } from "./ifc-link-script";
 import { ModelAccessRefusal, type modelAccessActions } from "./model-access-actions";
@@ -553,14 +554,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return { model: { ...found.model, name: `${found.model.name} · ${copy.name}` }, access: copy.canWrite ? "edit" : "view" };
   }
 
+  let sweeping = false;
   const sweep = setInterval(() => {
-    if (closing) return;
+    if (closing || sweeping) return;
+    sweeping = true;
     void track((async () => {
-      const cutoff = Date.now() - SESSION_IDLE_MS;
-      for (const [id, s] of sessions) {
-        if ((s.lastSeen < cutoff && !work.busy(s.server)) || !(await db.assistantGrantExists(s.grantId))) await closeSession(id);
+      try {
+        await sweepSessions(sessions, work, Date.now() - SESSION_IDLE_MS, db, closeSession);
+        if (!closing) await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
+      } finally {
+        sweeping = false;
       }
-      await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
     })().catch((err: unknown) => console.error("[mutinybim-web] assistant session sweep failed", { err })));
   }, 60_000);
   sweep.unref();
@@ -583,6 +587,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       const modelId = new URL(url).searchParams.get("model");
       const onWelcome = handlers.onWelcome?.bind(handlers);
       let closed = false;
+      let opening = true;
       let queue: Promise<void> = Promise.resolve();
       function leave(reason: string): void {
         if (closed) return;
@@ -600,7 +605,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return {
         send: (data) => {
           if (closed) return;
-          queue = track(queue.then(() => attachment.receive(data)).catch((err: unknown) => console.error("[mutinybim-web] an assistant's model message failed", { err })));
+          const hello = opening;
+          opening = false;
+          queue = track(queue.then(() => attachment.receive(data)).catch((err: unknown) => {
+            console.error("[mutinybim-web] an assistant's model message failed", { err });
+            // The initial hello cannot produce a welcome after a failed receive.
+            // Wake the waiting client without exposing the underlying server error.
+            if (hello) leave("Could not open the model.");
+          }));
         },
         close: () => leave("closed"),
       };
@@ -1048,7 +1060,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         if (asked.saved) return { approved: false, message: `Not applied a second time. ${asked.item.outcome ?? "A newer preview of the same script was already saved."} Nothing changed from this request. Read the model before previewing it again.` };
         if (asked.outdated) return { approved: false, outdated: true, message: "Not applied: the model changed while this waited for approval, so this preview can't be approved any more. Nothing changed. Run bim_run_script again and show the person the new preview." };
-        return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
+        const pendingApprovalUrl = `${origin}/approvals/${asked.item.id}`;
+        return { approved: false, pendingApprovalUrl, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${pendingApprovalUrl}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
     });
     const approvalsGate = makeApprovalsGate();
@@ -1487,6 +1500,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     fileName: artifact.fileName,
                     mime: artifact.mime,
                     bytes: artifact.bytes,
+                    // The store checks the bytes against `digest` first (#3581); `sha256` stays for one transition release.
+                    digest: artifact.digest,
                     sha256: artifact.sha256,
                     revision: artifact.revision,
                     approvedWrite: context?.approvedWrite === true,
@@ -1675,7 +1690,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return main?.modelId === model && (rule === "none" || rule === "none_including_merges") && await db.assistantGrantExists(grant.grantId);
       },
     }) : undefined;
-    const hostedHelp = [estimate && privateEstimateHelp, folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, coverUpload && coverHelp].filter(Boolean).join(" ");
+    const hostedHelp = [estimate && privateEstimateHelp, folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, upload && options.pdfUpload?.saveCad && cadHelp, coverUpload && coverHelp].filter(Boolean).join(" ");
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
@@ -1738,6 +1753,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           const info = permissionReference(args, origin, person.id, grant.grantId, options.standingPermission);
           if (info) return info;
         }
+        if (name === "bim_script_reference" && upload) return withPdfUploadHint(args, await inner(args, extra), !!options.pdfUpload?.saveCad);
         const asked = given && typeof given.model_id === "string" ? given.model_id.trim().toLowerCase() : null;
         if (asked !== LIST_MODELS_WORD) {
           const more = name === "bim_model_summary" && asked?.match(/^list:([1-9][0-9]*)$/);
@@ -1771,6 +1787,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }
       const ext = mime === "image/png" ? ".png" : ".pdf";
       const fileName = safeDrawingFileName(meta.fileName, ext);
+      const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const saved = await options.saveExport({
         personId: person.id,
@@ -1780,6 +1797,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         fileName,
         mime,
         bytes,
+        digest,
         sha256,
         revision: meta.revision,
         approvedWrite: false,

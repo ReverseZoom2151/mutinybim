@@ -45,6 +45,9 @@ it("preserves newer cloud metadata through the runner schema without relaxing kn
     headerBounds: { ...cloud.headerBounds, exact: false },
     boundsMm: { ...cloud.boundsMm, sampled: true },
   };
+  for (const colorsRgb of [[0], [0, 1, 256], [0, -1, 2], [3, 0, 0.5]]) {
+    expect(modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...enriched, points: [1, 2, 3], colorsRgb }] }).success).toBe(false);
+  }
   expect(modelSliceSchema.parse({ ...slice, pointClouds: [enriched] }).pointClouds?.[0]).toEqual(enriched);
   expect(modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...enriched, points: [1, 2] }] }).success).toBe(false);
 });
@@ -57,7 +60,10 @@ it("returns the exact bounded 3D sample in placed model millimetres, isolated fr
   const spec = { link: cloud.linkId };
   await run({ pointClouds: [spec.link] }, (ctx) => {
     const overlay = building.scanOverlay(ctx, spec);
-    expect(overlay).toEqual({ ...building.scanLinks(ctx)[0], pointsMm: cloud.points });
+    expect(overlay).toEqual({ ...building.scanLinks(ctx)[0], pointsMm: cloud.points, colorsRgb: cloud.colorsRgb });
+    expect(overlay.colorsRgb?.slice(0, 3)).toEqual([51, 117, 211]);
+    expect(overlay.colorsRgb).toHaveLength(overlay.pointsMm.length);
+    expect(building.scanOverlay(ctx, spec).colorsRgb).not.toBe(overlay.colorsRgb);
     expect(overlay.boundsMm).toEqual(cloud.boundsMm);
     expect(overlay.pointsMm.length).toBe(3 * overlay.samplePoints);
     // The synthetic source is in metres. The host has already applied the stated (-60 m, 92 m, 0) placement.

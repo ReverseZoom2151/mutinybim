@@ -296,9 +296,10 @@ function drainage(): ModelState {
 
 describe("a fixture trap replaces the turn below the tailpiece", () => {
   const family = "dwv.fixture_p_trap";
-  function turn(inches: number, flat = false) {
-    const m = commit(emptyModel(), { type: "route_run", idPrefix: "tail", levelId: "lvl-1", domain: "pipe", size: pvc(inches), elevationMm: 700, system: SAN,
-      points: [{ x: 0, y: 0 }, flat ? { x: 0, y: 430 } : { x: 0, y: 0, elevationMm: 430 }, { x: 800, y: flat ? 430 : 0, elevationMm: flat ? 700 : 430 }] });
+  function turn(inches: number, flat = false, size: RunSize = pvc(inches)) {
+    const height = inches >= 4 ? 1000 : 700;
+    const m = commit(emptyModel(), { type: "route_run", idPrefix: "tail", levelId: "lvl-1", domain: "pipe", size, elevationMm: height, system: SAN,
+      points: [{ x: 0, y: 0 }, flat ? { x: 0, y: 430 } : { x: 0, y: 0, elevationMm: 430 }, { x: 800, y: flat ? 430 : 0, elevationMm: flat ? height : 430 }] });
     const elbow = fittingsOf(m, SAN.id).find(f => f.fittingType === "elbow");
     if (!elbow) throw new Error("Missing turn");
     return { m, elbow };
@@ -324,6 +325,111 @@ describe("a fixture trap replaces the turn below the tailpiece", () => {
     expect(fittingMesh(body).indices.length).toBeGreaterThan(100);
     expect(fittingBody(after.elements, { ...trap, ports: [...trap.ports].reverse() })).toEqual(body);
     expect(validateModel(after)).toEqual([]);
+  });
+  const noHub = "dwv.no_hub_p_trap";
+  const iron = (n: number, spec = "no_hub"): RunSize => ({ shape: "pipe", material: "cast_iron", nominalMm: n * IN, spec });
+  it("checks each product against the declared joints, independent of the trap name", () => {
+    const trap = fittingFamily(noHub)!;
+    const gasket = { ...trap, pipe: { ...trap.pipe!, joints: ["hub_gasket"] } };
+    const hub = iron(2, "service_weight");
+    for (const sizes of [[hub, iron(2)], [iron(2), hub]]) {
+      expect(pipeFamilyMismatch(trap, { fittingType: "elbow", sizes })).toMatch(/joint/i);
+    }
+    expect(pipeFamilyMismatch(gasket, { fittingType: "elbow", sizes: [hub, hub] })).toBeNull();
+    expect(pipeFamilyMismatch(gasket, { fittingType: "elbow", sizes: [iron(2), iron(2)] })).toMatch(/joint/i);
+  });
+  // Charlotte Pipe DC-CI, p. 21, NH 42 standard pattern. D is horizontal, J is centre to centre.
+  it.each([[2, 7.5, 4], [3, 9, 5.5], [4, 10.5, 6.5]])("fits the %s inch no-hub turn on a falling arm", (n, d, j) => {
+    const { m, elbow } = turn(n, false, iron(n));
+    expect(elbow.family).toBe("dwv.quarter_bend_long_sweep");
+    const swap = { type: "swap_fitting", fittingId: elbow.id, family: noHub } as const;
+    expect(refusal(m, { ...swap, family })).toMatch(/cast iron/i);
+    const after = commit(m, swap);
+    const trap = fit(after, elbow.id);
+    expect(trap.ports).toEqual(elbow.ports);
+    expect(trap.params?.joint).toBe("no_hub");
+    const body = fittingBody(after.elements, trap);
+    const outlet = trap.ports.find(p => p.direction.z < 0)!;
+    const face = body.faces[outlet.id]!;
+    expect(face.center.x - trap.position.x).toBeCloseTo(d * IN, 5);
+    expect(face.normal).toEqual(outlet.direction);
+    const path = body.tubes[0]!.rings;
+    expect(path[path.length - 1]!.center).toEqual(face.center);
+    const tangent = path[path.length - 2]!.center;
+    expect(face.center.x).toBeGreaterThan(tangent.x);
+    expect((face.center.z - tangent.z) / (face.center.x - tangent.x)).toBeCloseTo(outlet.direction.z / outlet.direction.x, 8);
+    expect(face.center.z - Math.min(...path.map(r => r.center.z))).toBeCloseTo(j * IN, 5);
+    // Stored port vectors are rounded. Use their slope, without assuming unit length.
+    const expectedCut = Math.hypot(d * IN, d * IN * outlet.direction.z / outlet.direction.x);
+    expect(straightPiece(after.elements, seg(after, "tail-s2")).cutStart).toBeCloseTo(expectedCut, 5);
+    expect(body.outletCrest!.alongMm).toBeLessThan(expectedCut);
+    expect(body.outletCrest!.alongMm).toBeGreaterThan(0);
+    expect(fittingMesh(body).indices.length).toBeGreaterThan(100);
+    expect(validateModel(after)).toEqual([]);
+  });
+  const pvcTrap = "dwv.pvc_p_trap";
+  // Charlotte Pipe DC-DWV, p. 57: 706 X hub x hub, A/B/C in inches.
+  it.each([[2, 6 + 19/32, 4.75, 2.25], [3, 8 + 15/16, 6 + 27/32, 3 + 1/16], [4, 11 + 13/64, 8 + 3/16, 3 + 11/16]])(
+    "cuts the %s inch PVC tailpiece at the socket seat below the pitched outlet", (n, a, b, c) => {
+      const { m, elbow } = turn(n);
+      const after = commit(m, { type: "swap_fitting", fittingId: elbow.id, family: pvcTrap });
+      const trap = fit(after, elbow.id);
+      expect(trap.params?.joint).toBe("solvent_weld");
+      expect(trap.ports).toEqual(elbow.ports);
+      const body = fittingBody(after.elements, trap);
+      const arm = straightPiece(after.elements, seg(after, "tail-s2"));
+      const tail = straightPiece(after.elements, seg(after, "tail-s1"));
+      const path = body.tubes[0]!.rings;
+      const dip = Math.min(...path.map(r => r.center.z));
+      expect(arm.start.x - tail.end.x).toBeCloseTo(a * IN, 3);
+      expect(arm.start.z - dip).toBeCloseTo(b * IN, 3);
+      expect(tail.end.z - dip).toBeCloseTo(c * IN, 3);
+      expect(tail.end.z).toBeLessThan(arm.start.z);
+      for (let i = 1; i < path.length; i++) expect(path[i]!.center.x).toBeGreaterThanOrEqual(path[i - 1]!.center.x - 1e-6);
+      expect(validateModel(after)).toEqual([]);
+    },
+  );
+  it.each([2, 3, 4])("keeps a water seal when changing a %s inch no-hub trap to PVC and back", n => {
+    const { m, elbow } = turn(n, false, iron(n));
+    const trapped = commit(m, { type: "swap_fitting", fittingId: elbow.id, family: noHub });
+    const resize = (size: RunSize): Command => ({
+      type: "resize_stretch", idPrefix: "retype", segmentIds: ["tail-s1", "tail-s2"], size,
+      transition: { family: "dwv.transition_coupling" },
+    });
+    const plastic = commit(trapped, resize(pvc(n)));
+    expect(fit(plastic, elbow.id)).toMatchObject({ family: pvcTrap, params: { joint: "solvent_weld" } });
+    expect(seg(plastic, "tail-s2").end).toEqual(seg(trapped, "tail-s2").end);
+    expect(validateModel(plastic)).toEqual([]);
+    const restored = commit(plastic, resize(iron(n)));
+    expect(fit(restored, elbow.id)).toMatchObject({ family: noHub, params: { joint: "no_hub" } });
+    expect(validateModel(restored)).toEqual([]);
+    expect(refusal(trapped, resize(iron(5)))).toMatch(/trap/i);
+  });
+  it("accepts the default no-hub product by slot without offering a trap as a shortcut for a tight elbow", () => {
+    const route: Extract<Command, { type: "route_run" }> = {
+      type: "route_run", idPrefix: "tight", levelId: "lvl-1", domain: "pipe", system: SAN,
+      size: { shape: "pipe", material: "cast_iron", nominalMm: 4 * IN }, elevationMm: 1030,
+      points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 430 }, { x: 300, y: 0, elevationMm: 430 }],
+    };
+    const reason = refusal(emptyModel(), route);
+    expect(reason).toMatch(/leg 2/i);
+    expect(reason).not.toMatch(/trap/i);
+    const fittings = { drain_turn_vh: { family: noHub, params: { takeout_mm: 20 } } };
+    const shorter = { ...route, fittings, points: route.points.map(p => ({ ...p, x: Math.min(p.x, 250) })) };
+    const blocked = refusal(emptyModel(), shorter);
+    expect(blocked).toMatch(/no-hub cast iron P-trap/i);
+    expect(blocked).not.toMatch(/leaves room/i);
+    const after = commit(emptyModel(), { ...route, fittings });
+    expect(fittingsOf(after, SAN.id).map(f => f.family)).toEqual([noHub]);
+    expect(straightPiece(after.elements, seg(after, "tight-s1")).lengthMm).toBeCloseTo(580);
+    expect(validateModel(after)).toEqual([]);
+  });
+  it("keeps the no-hub turn off plastic, hub-and-spigot, unsupported sizes and flat bends", () => {
+    const message = ({ m, elbow }: ReturnType<typeof turn>) => refusal(m, { type: "swap_fitting", fittingId: elbow.id, family: noHub });
+    expect(message(turn(2))).toMatch(/pvc/i);
+    expect(message(turn(2, false, iron(2, "service_weight")))).toMatch(/joint|hub|gasket/i);
+    expect(message(turn(5, false, iron(5)))).toMatch(/size|4"/i);
+    expect(message(turn(2, true, iron(2)))).toMatch(/vertical/i);
   });
   it("retains the outlet pitch on a custom seal and inlet length", () => {
     const {m, elbow} = turn(1.5);
