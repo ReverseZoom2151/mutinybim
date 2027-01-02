@@ -327,6 +327,7 @@ export * from "./walk/body";
 export * from "./part-model/behaviors";
 export * from "./part-model/behavior-point";
 export * from "./part-model/drive";
+export * from "./part-model/cycle";
 export * from "./part-model/drive-follow";
 export * from "./part-model/lean";
 export * from "./part-model/load";

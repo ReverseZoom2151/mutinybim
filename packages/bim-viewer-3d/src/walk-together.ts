@@ -8,7 +8,7 @@ import type { GameWalkController } from "./game-walk";
 import type { Wardrobe } from "./walk-avatars";
 import { placeOf } from "./walk-climb";
 import { Dressing } from "./walk-dress";
-import { Reach, type Figure, type FigureHold } from "./walk-figure";
+import { driverHolds, Reach, sitOnCycle, type CyclePose, type Figure, type FigureHold } from "./walk-figure";
 import type { HandHold, Held } from "./walk-grip";
 import type { WalkPerson } from "./walk-play";
 import { PersonFigure } from "./walk-person";
@@ -90,7 +90,7 @@ export interface SharedDriving {
   /** They stopped walking or went quiet: what they drove stays where it is. */
   left(connection: string): void;
   /** Where the eyes of someone at the wheel are, and the height of the top of what they drive, as it is drawn. */
-  seatOf(connection: string): { readonly eyes: THREE.Vector3; readonly topM: number; /** They drive it on their feet. */ readonly standing: boolean; /** They walk with it, so they stride, and their feet are at the height they say. */ readonly onFoot?: boolean; /** What each of their hands is on. */ readonly hands: Held } | null;
+  seatOf(connection: string): { readonly eyes: THREE.Vector3; readonly topM: number; /** They drive it on their feet. */ readonly standing: boolean; /** They walk with it, so they stride, and their feet are at the height they say. */ readonly onFoot?: boolean; /** What each of their hands is on. */ readonly hands: Held; readonly cycle?: CyclePose } | null;
 }
 
 const MAX_UNSAID = 8;
@@ -323,15 +323,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe, crowd?:
         }
         if (aside.length() > 4) aside.set(0, 0, 0);
         root.position.addVectors(seat, aside.multiplyScalar(1 - alpha));
-        for (const side of [0, 1] as const) {
-          const hold = driver.hands[side];
-          if (!hold) driven[side] = null;
-          else {
-            const to = (driven[side] ??= { at: new THREE.Vector3(), out: new THREE.Vector3() });
-            to.at.copy(placeOf(hold));
-            to.out.copy(hold.grip.out).transformDirection(hold.frame.matrixWorld);
-          }
-        }
+        driverHolds(driver.hands, driven);
       } else {
         // Whoever goes fast is that much behind what they said without having jumped.
         const snap = root.position.distanceTo(p) > 4 + (2 * going.length()) / FOLLOW_RATE;
@@ -346,6 +338,8 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe, crowd?:
       root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * alpha;
       pitch += (p.pitch - pitch) * alpha;
       eye += (p.eyeHeight - eye) * alpha;
+      if (driver?.cycle) sitOnCycle(root, driver.eyes, eye, driver.cycle);
+      else root.rotation.x = 0;
       // The pose stream carries aim, not a hand target. Blend the reach into
       // the stride without sending extra samples or moving the walker.
       reach = hand.step(dt);
@@ -372,7 +366,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe, crowd?:
       const labelRadius = tag ? Math.hypot(h * tag.aspect / 2, topM / 2 + .2 + h * 1.1) : 0;
       const visible = otherView || inSight(root.position, topM, camera, labelRadius);
       if (visible && figure) {
-        const now = { headed: unseen.movedM > 1e-5 && !Number.isNaN(way) ? way - root.rotation.y : undefined, pitch, yaw: root.rotation.y, eyeHeightM: eye, crouched: p.stance === "crouch", airborne: p.stance === "air", seated: driver?.standing === false, reach, holds: driver ? driven : climbed ?? undefined, faces: carrying, awayM: distance };
+        const now = { headed: unseen.movedM > 1e-5 && !Number.isNaN(way) ? way - root.rotation.y : undefined, pitch: pitch - (driver?.cycle?.pitch ?? 0), cycle: driver?.cycle, yaw: root.rotation.y, eyeHeightM: eye, crouched: p.stance === "crouch", airborne: p.stance === "air", seated: driver?.standing === false, reach, holds: driver ? driven : climbed ?? undefined, faces: carrying, awayM: distance };
         const rising = (risenM: number) => (climbed && !driver ? { risenM } : undefined);
         if (unseen.seconds > SETTLE_SECONDS) {
           const movedM = Math.min(unseen.movedM, paceMPerS * SETTLE_SECONDS);

@@ -1478,6 +1478,8 @@ export interface PartDriveSpec {
   readonly turnDegPerSec: number;
   /** It turns where it stands, as tracks do. Default: it steers only while it rolls. */
   readonly turnsInPlace?: boolean;
+  /** Seated bicycle. W cruises, Shift+W sprints to topSpeed, X holds a wheelie and F hops. Omit standing, onFoot, forks and extra controls. */
+  readonly cycle?: boolean;
   /** False: it only goes forward. Default: it reverses, at half its top speed. */
   readonly reverses?: boolean;
   /** The body that goes in under a load (`load`) and lifts it, by id, and the most it lifts, in kilograms: heavier ones stay put. Default: it lifts nothing. */

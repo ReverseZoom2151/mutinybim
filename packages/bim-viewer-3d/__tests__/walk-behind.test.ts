@@ -392,3 +392,16 @@ it("turns their body to where they go without swinging past it", () => {
   expect(most).toBeGreaterThan(85);
   expect(most).toBeLessThan(93);
 });
+
+it("faces the handlebars during a wheelie even when looking aside, then dismounts upright", () => {
+  const { walk, camera, behind, body } = start();
+  press("Digit2");
+  const cycle = { yaw: 1.4, pitch: 0.4, phase: 0.5 };
+  behind.step(DT, walk, camera, { sizeM: 1.6, standing: false, cycle });
+  expect(body().rotation.y).toBeCloseTo(cycle.yaw);
+  expect(body().rotation.x).toBeCloseTo(cycle.pitch);
+  const eye = new THREE.Vector3(0, 1.65, 0).applyQuaternion(body().quaternion).add(body().position);
+  expect(eye.distanceTo(camera.position)).toBeCloseTo(0);
+  behind.step(DT, walk, camera, null);
+  expect(body().rotation.x).toBe(0);
+});

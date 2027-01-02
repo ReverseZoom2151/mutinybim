@@ -8,7 +8,7 @@ import type { PartTypeMesh, PartTypeSkin } from "./native-geometry";
 import { paintedGeometry } from "./paint-geometry";
 import { ensureBoxUVs } from "./procedural-textures";
 import { SkinShapes, type SkinFinish, type WornSkins } from "./skin-meshes";
-import type { Figure, FigureStep } from "./walk-figure";
+import { onPedals, type Figure, type FigureStep } from "./walk-figure";
 import { isLowPoly, LOW_POLY_LOOKS, lowPolyFor } from "./walk-low-poly";
 import { FootShadows, GONE_M as FOOT_SHADOW_REACH_M, spreadOf, type Spread } from "./walk-foot-shadows";
 import type { HandColors } from "./walk-hands";
@@ -393,7 +393,7 @@ class WornPart implements Figure {
     if (this.skins) this.root.add(this.skins.root);
   }
 
-  step({ seconds, movedM, headed = 0, pitch, yaw, crouched, airborne, seated, reach, holds, faces = false, climb, awayM = 0 }: FigureStep): void {
+  step({ seconds, movedM, headed = 0, pitch, yaw, eyeHeightM, crouched, airborne, seated, cycle, reach, holds, faces = false, climb, awayM = 0 }: FigureStep): void {
     if (!this.reach) return;
     const turn = yaw === undefined || this.yaw === null ? 0 : yaw - this.yaw;
     this.yaw = yaw ?? null;
@@ -405,7 +405,7 @@ class WornPart implements Figure {
     const settling = this.grounded !== stands;
     this.grounded += (stands - this.grounded) * (1 - Math.exp(-SETTLE_RATE * seconds));
     if (Math.abs(stands - this.grounded) < 1e-3) this.grounded = stands;
-    if (!settling && !this.gait.moving && !this.stance?.active && this.reach.resting(held)) {
+    if (!cycle && !settling && !this.gait.moving && !this.stance?.active && this.reach.resting(held)) {
       this.stance?.rest();
       return;
     }
@@ -421,16 +421,19 @@ class WornPart implements Figure {
       const { elements: m } = this.root.matrix;
       const up = [m[1] ?? 0, m[5] ?? 0, m[9] ?? 1] as const;
       let lift = this.footing.lift(posed, this.gait.settling, up);
+      // The saddle carries the full weight immediately, even while the walk pose settles.
+      const grounded = cycle ? 1 : this.grounded;
+      if (cycle) lift = 0;
       if (this.stance) {
         onGround.multiplyMatrices(WALKER_TO_PART, this.root.matrix).elements[14] = this.grounded * lift;
-        const stood = this.stance.step(posed, mat4Of(onGround.elements), { seconds, ahead: (movedM / MM) * Math.cos(headed), left: (movedM / MM) * Math.sin(headed), turned: turnedRad, facing, stands: stands === 1 && !crouched && !far });
+        const stood = this.stance.step(posed, mat4Of(onGround.elements), { seconds, seatedAt: onPedals(cycle, eyeHeightM), ahead: (movedM / MM) * Math.cos(headed), left: (movedM / MM) * Math.sin(headed), turned: turnedRad, facing, stands: stands === 1 && !crouched && !far });
         if (stood) {
           posed = stood.posed;
           lift -= stood.dropMm;
         }
       }
       this.skins?.place(posed);
-      this.liftM = this.grounded * lift * MM;
+      this.liftM = grounded * lift * MM;
       this.touches = this.grounded < 1 ? [] : this.footing.touches(posed, lift, up).map((touch) => this.underRoot(touch));
     }
     // Whatever it stands on stays on the ground, whoever made its poses.
