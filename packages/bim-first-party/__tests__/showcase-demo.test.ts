@@ -2116,6 +2116,7 @@ describe("createShowcaseDemoModel", () => {
       "G-958",
       "G-959",
       "G-960",
+      "G-961",
       "G-962",
       "G-963",
       "G-964",
@@ -3112,6 +3113,10 @@ describe("createShowcaseDemoModel", () => {
         // Two tables read from the linked scan (its wall candidates, then their deviation), plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("SCAN");
+      } else if (sh.number === "G-961") {
+        // Two tables read from the traced plan grid (its walls, then their junctions), plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("PLAN GRID");
       } else if (sh.number === "G-923") {
         // One table of what the advice for a linked element with no properties says, file by file, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);

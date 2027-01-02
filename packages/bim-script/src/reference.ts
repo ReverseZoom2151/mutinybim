@@ -8428,6 +8428,56 @@ export interface FitWallsSpec {
   readonly faceTolerance?: Measure;
   readonly gap?: Measure;
 }
+/** A colour-coded plan grid for building.tracePlanGrid: rows (top row first, read through legend) or cells codes 0 empty, 1 infill, 2 shear, 3 window, 4 door. */
+export interface PlanGridSpec {
+  readonly rows?: readonly string[];
+  readonly legend?: Readonly<Record<string, "empty" | "infill" | "shear" | "window" | "door">>;
+  readonly cells?: readonly number[];
+  readonly width?: number;
+  readonly height?: number;
+  /** Side of one square cell. */
+  readonly cell: Measure;
+  /** Model point of the grid's bottom-left corner (default 0, 0). */
+  readonly origin?: { readonly x: Measure; readonly y: Measure };
+  readonly minLength?: Measure;
+}
+/** A window or door on a traced wall: along and width go straight into building.window or building.door. */
+export interface PlanGridOpening {
+  readonly kind: "window" | "door";
+  readonly along: Measure;
+  readonly width: Measure;
+  readonly alongMm: number;
+  readonly widthMm: number;
+  readonly centre: { readonly x: Measure; readonly y: Measure };
+}
+/** A wall building.tracePlanGrid proposes: from, to and thickness go straight into building.wall. */
+export interface PlanGridWall {
+  readonly id: string;
+  readonly wallClass: "shear" | "infill";
+  readonly axis: "x" | "y";
+  readonly from: { readonly x: Measure; readonly y: Measure };
+  readonly to: { readonly x: Measure; readonly y: Measure };
+  readonly thickness: Measure;
+  readonly lengthMm: number;
+  readonly thicknessMm: number;
+  readonly thicknessCells: number;
+  readonly ends: readonly ["free" | "junction" | "meets_wall" | "class_change", "free" | "junction" | "meets_wall" | "class_change"];
+  readonly openings: readonly PlanGridOpening[];
+  readonly cellCount: number;
+}
+export interface PlanGridJunction {
+  readonly kind: "L" | "T" | "X" | "inline";
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  readonly walls: readonly string[];
+}
+export interface PlanGridTraceResult {
+  readonly walls: readonly PlanGridWall[];
+  readonly junctions: readonly PlanGridJunction[];
+  readonly ignoredCells: number;
+  readonly droppedWalls: number;
+  readonly unresolved: readonly { readonly cells: number; readonly row: number; readonly column: number; readonly rows: number; readonly columns: number; readonly why: "no_direction" | "isolated_junction" }[];
+  readonly grid: { readonly width: number; readonly height: number; readonly cellMm: number };
+}
 export type HorizontalPlaneRole = "floor" | "ceiling" | "horizontal";
 export interface FitHorizontalPlanesSpec {
   readonly link: string;

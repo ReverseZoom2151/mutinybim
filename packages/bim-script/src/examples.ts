@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "plan-grid-walls",
+    title: "Plan grid to walls",
+    builds: "Traces a made-up 6 m by 4 m colour-coded plan grid (200 mm cells) into six walls, three of them shear walls: the four outer walls, a partition and a cross wall, with two windows and three doors on their host walls. Reports the four L, four T and one X junctions, then places the walls on Level 1 at (200 m, 200 m) with the windows and doors in them.",
+    topics: ["plan grid", "colour-coded plan", "trace walls", "shear wall layout", "plan image", "raster plan", "class grid", "wall junctions", "building.tracePlanGrid", "structural layout"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",

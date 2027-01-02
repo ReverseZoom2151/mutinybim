@@ -71,6 +71,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.scanOverlay`](#buildingscanoverlay): Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
+- [`building.tracePlanGrid`](#buildingtraceplangrid): Wall candidates traced from a colour-coded plan grid, the form generative structural layout work exchanges plans in (He, Wang and Zhang, "Generative AIBIM", Information Fusion 114 (2025) 102654, arXiv:2311.04052; reference repository github.com/hzlbbfrog/Generative-BIM at 166c01a; written fresh from the paper, no code copied).
 - [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
 - [`building.fitWallOpenings`](#buildingfitwallopenings): Candidate door, window and cased openings fitted from voids in a wall's scan points.
 - [`building.scanDeviation`](#buildingscandeviation): How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points.
@@ -3172,6 +3173,83 @@ export default defineScript({
     const cut = building.scanSlice(ctx, { link: "showcase-scan", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
     const candidates = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
     ctx.report("Wall candidates", candidates.map((c) => ({ length: c.lengthMm, thickness: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face", confidence: c.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.tracePlanGrid
+
+Wall candidates traced from a colour-coded plan grid, the form generative structural layout work exchanges plans in (He, Wang and Zhang, "Generative AIBIM", Information Fusion 114 (2025) 102654, arXiv:2311.04052; reference repository github.com/hzlbbfrog/Generative-BIM at 166c01a; written fresh from the paper, no code copied). Give the grid as `rows`, one string per row with the top row first, read through `legend` (default `.` or space empty, `I` infill wall, `S` shear wall, `W` window, `D` door), or as `cells` class codes 0 to 4 with `width` and `height`, plus `cell`, the side of one square cell, and `origin`, the model point of the grid's bottom-left corner (default 0, 0). At most 4,194,304 cells; the grid is checked where it comes in. A run of wall cells is a wall where it is longer than the wall is thick; each wall gets `from`, `to` and `thickness` (the median cell count across it) ready for `building.wall`, `wallClass` shear or infill, `axis`, `lengthMm`, `ends` (how each end was found: free, junction, meets_wall or class_change) and `openings`, each window or door with `along` (from the wall's start to its centre) and `width` ready for `building.window` and `building.door`. Walls meet on centre lines: at an L both end at the corner, at a T the stem ends on the through wall, at an X both walls run through; a free end reaches the outer edge of its last cell, so no wall comes out one cell short and no two walls share a cell. `junctions` lists each L, T, X or inline meeting with its point and wall ids. Cells in no wall (a loose bump, a square blob) are counted in `ignoredCells` and boxed in `unresolved`; walls no longer than they are thick, or shorter than `minLength`, are left out and counted in `droppedWalls`. Deterministic. It proposes only and stores nothing, not even the shear or infill class: place the walls the person accepts with `building.wall`, through the normal preview and approval.
+
+```ts
+tracePlanGrid(ctx: ScriptContext, spec: PlanGridSpec): PlanGridTraceResult
+```
+
+Topics: plan grid, colour-coded plan, color-coded plan, class grid, trace walls, plan image, raster plan, shear wall layout, infill walls, wall junctions, windows and doors, structural layout, generative design
+
+Search phrases: walls from a plan image, trace walls from a colour plan, shear walls from a picture, convert a pixel plan to walls, StructGAN plan to walls, plan drawing grid to BIM walls
+
+<details><summary>Example script</summary>
+
+```ts
+/** Plan grid to walls: trace walls, windows and doors from a colour-coded plan grid, check the L, T and X junctions, and place what was traced. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+// A made-up 6 m by 4 m plan, one character per 200 mm cell, top row first: S shear wall, I infill wall, W window,
+// D door, . empty. It is the class set generative layout work exchanges plans in (arXiv:2311.04052), typed in by hand.
+const PLAN = [
+  "SIIIWWWWWIIIIISIIIIIWWWWWIIIIS",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............D..............S",
+  "S.............D..............S",
+  "S.............D..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "IIIIIIIIIIIIIIIIIIIIDDDIIIIIII",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "S.............S..............S",
+  "SIIIIIIIIIIIIISIIIIIDDDIIIIIIS",
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: { place: { type: "boolean", label: "Place the traced walls, windows and doors", default: true } },
+  run(ctx, { place }) {
+    // The grid's bottom-left corner goes at (200 m, 200 m), away from the rest of the model.
+    const traced = building.tracePlanGrid(ctx, { rows: PLAN, cell: units.mm(200), origin: { x: units.m(200), y: units.m(200) } });
+    ctx.report("Traced walls", traced.walls.map((w) => ({
+      id: w.id, class: w.wallClass, axis: w.axis, lengthMm: w.lengthMm, thicknessMm: w.thicknessMm, ends: w.ends.join(" / "),
+      openings: w.openings.map((o) => `${o.kind} ${o.widthMm} mm at ${o.alongMm} mm`).join(", ") || "none",
+    })));
+    ctx.report("Junctions", traced.junctions.map((j) => ({ kind: j.kind, xMm: units.in_(j.at.x, "mm"), yMm: units.in_(j.at.y, "mm"), walls: j.walls.join(", ") })));
+    ctx.report("Left out", { ignoredCells: traced.ignoredCells, droppedWalls: traced.droppedWalls, regions: traced.unresolved.length });
+    if (!place) return;
+    ctx.note({ publicNote: "Walls, windows and doors traced from a colour-coded plan grid. The shear or infill class is only in each wall's label." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    for (const w of traced.walls) {
+      const wall = building.wall(ctx, {
+        id: `plan-grid-${w.id}`, level, from: w.from, to: w.to, thickness: w.thickness, height: units.m(3),
+        label: w.wallClass === "shear" ? "Shear wall, traced from the plan grid" : "Infill wall, traced from the plan grid",
+      });
+      for (const o of w.openings) {
+        if (o.kind === "door") building.door(ctx, { wall, along: o.along, width: o.width });
+        else building.window(ctx, { wall, along: o.along, width: o.width });
+      }
+    }
+    const openings = traced.walls.reduce((n, w) => n + w.openings.length, 0);
+    ctx.label(`Place ${traced.walls.length} walls and ${openings} openings traced from a plan grid, with ${traced.junctions.length} junctions`);
   },
 });
 ```

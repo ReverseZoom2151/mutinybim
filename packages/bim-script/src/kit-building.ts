@@ -83,6 +83,7 @@ import {
   type WallCandidate,
   type WallOpeningsReport,
 } from "./kit-scan";
+import { tracePlanGrid as tracePlanGridImpl, type PlanGridSpec, type PlanGridTraceResult } from "./kit-plan-image";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
 import { footingStep as footingStepImpl, type FootingStepResult, type FootingStepSpec } from "./kit-footing-step";
 import { drawCountertop, reportCountertops, type CountertopReportSpec, type CountertopSpec } from "./kit-countertop";
@@ -3110,6 +3111,14 @@ export const building = {
    */
   fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[] {
     return fitWallsImpl(ctx, slice, spec);
+  },
+  /**
+   * Wall candidates traced from a colour-coded plan grid (empty, infill wall, shear wall, window, door): centre line,
+   * thickness from the cells across, class, and the windows and doors on each wall, with L, T and X junctions meeting
+   * on centre lines. Proposes only; place the ones the person accepts with `building.wall`.
+   */
+  tracePlanGrid(ctx: ScriptContext, spec: PlanGridSpec): PlanGridTraceResult {
+    return tracePlanGridImpl(ctx, spec);
   },
   /**
    * Candidate horizontal planes (floors, ceilings, horizontal slabs) fitted from a linked point cloud, lowest first.

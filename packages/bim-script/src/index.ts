@@ -177,6 +177,7 @@ export type {
   WallOpeningKind,
   WallOpeningsReport,
 } from "./kit-scan";
+export { PLAN_GRID_LEGEND, type PlanCellClass, type PlanGridJunction, type PlanGridOpening, type PlanGridSpec, type PlanGridTraceResult, type PlanGridWall } from "./kit-plan-image";
 export type { HollowMetalFrameInfo, HollowMetalFramePiece, HollowMetalFramePrep, HollowMetalFrameSizes, HollowMetalFrameSpec, HollowMetalWallFrameInfo } from "./kit-hollow-metal";
 export type { AnchorSpec, AnchorRead } from "./kit-foundation-anchors";
 export type { StoreyWallFacePartCopyBasis, StoreyWallFacePartCopySpec, StoreyWallFacePartCopyReview } from "./storey-wall-face-part-copy";
