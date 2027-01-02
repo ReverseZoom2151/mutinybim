@@ -2614,8 +2614,8 @@ describe("createShowcaseDemoModel", () => {
         expect(proof.findings).toEqual([]);
         expect(proof.counts).toEqual({
           collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0,
-          title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0,
-        });
+          title_block_overflow: 0, missing_view: 0, viewport_overhang: 0, viewport_overlap: 0, schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0,
+        } satisfies typeof proof.counts);
         const arm = model.elements["showcase-skins-arm-up"];
         const type = arm?.kind === "part" ? model.elements[arm.typeId] : undefined;
         const [hoses] = type?.kind === "part_type" ? partDrawnSkins(type.definition) : [];

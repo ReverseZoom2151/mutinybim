@@ -168,6 +168,46 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
     }
   }, 120_000);
 
+  it("explains when a part plan cannot fit even in a single-type preview", async () => {
+    const client = await connect();
+    try {
+      const preview = async (counts: number[]) => {
+        const source = `
+          import { defineScript, parts, units } from "@permitzip/bim-script";
+          export default defineScript({
+            kind: "part", reads: {}, parameters: {},
+            run(ctx) {
+              for (const [i, count] of [${counts.join(",")}].entries()) {
+                const part = parts.part("Rack", { type: String(i), category: "generic" });
+                for (let j = 0; j < count; j++) {
+                  part.cylinder({ diameter: units.mm(25), length: units.mm(60) },
+                    { x: units.mm((j % 8) * 30), y: units.mm(Math.floor(j / 8) * 30) });
+                }
+                ctx.parts.define("sample.rack." + i, part.build());
+              }
+            }
+          });
+        `;
+        return bodyOf(await client.callTool({ name: "bim_run_script", arguments: { script: { source, reads: {} } } }));
+      };
+      const dense = await preview([16]);
+      expect(dense).toMatchObject({ status: "previewed", types: [{ type_id: "sample.rack.0", plan_omitted: "picture_limit" }] });
+      expect(dense.types).toEqual([expect.not.objectContaining({ plan_svg: expect.any(String) })]);
+      expect(dense.notes).toEqual([expect.stringContaining("even on its own")]);
+
+      // Each smaller plan fits on its own. Together they exceed the shared limit.
+      const mixed = await preview([16, 2, 2]);
+      expect(mixed.types).toMatchObject([
+        { plan_omitted: "picture_limit" },
+        { plan_svg: expect.stringContaining("<svg") },
+        { plan_omitted: "combined_limit" },
+      ]);
+      expect(mixed.notes).toContainEqual(expect.stringContaining("only that type"));
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
+
   it("a part script previews part types and saves them to the library after the person approves", async () => {
     const client = await connect();
     const call = async (name: string, args: Body) => bodyOf(await client.callTool({ name, arguments: args }));

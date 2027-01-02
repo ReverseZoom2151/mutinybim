@@ -31,7 +31,6 @@ import {
   mergeIncludeIdsSchema,
   mergeIntoResolutionsInputSchema,
   MAX_MERGE_RESOLUTIONS,
-  undoneRevisions,
   type BranchApprovals,
   type QuantityDeltaEvidence,
   type ReaderParty,
@@ -47,7 +46,8 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import type { SliceBranchQuestions } from "./branch-questions";
 import type { SliceCoordination } from "./branch-coordination";
-import type { ScriptUndoHistory, SliceBranchInfo, SliceCompareToBase, SliceSavedVersionGuard, SliceVariantReview } from "./slice";
+import { ownSaveHistory } from "./own-save-history";
+import type { SliceBranchInfo, SliceCompareToBase, SliceSavedVersionGuard, SliceVariantReview } from "./slice";
 import { ScriptBuildError, onWorkingIfAny, recordBranchAction, recordCoordinationAction, workingSlice } from "./working";
 
 /**
@@ -209,7 +209,8 @@ export interface BranchApprovalsSpec {
    * on all verified development branches, including deletes, merges into
    * the active development branch and rebases. "none_including_merges" also
    * permits authorized proposals and approvals into Main from the active
-   * development branch, subject to all merge protections. Closure always asks.
+   * development branch, subject to all merge protections. "project" adds
+   * owner uploads of shared PDF, DWG and DXF files unless restricted in Connect. Closure always asks.
    */
   readonly approvals: BranchApprovals;
 }
@@ -923,11 +924,8 @@ export const branches = {
    * script declared with `reads: { undo: true }` (or `{ undo: <revision> }`).
    */
   ownRevisions(ctx: ScriptContext): readonly OwnRevision[] {
-    const read = undoRead(ctx, "branches.ownRevisions");
-    const undone = undoneRevisions(read.history);
-    return read.history
-      .filter((cs) => cs.actor.id === read.actorId)
-      .sort((a, b) => b.revision - a.revision)
+    const { own, undone } = ownSaveHistory(ctx, "branches.ownRevisions");
+    return own.reverse()
       .map((cs) => {
         const label = "label" in cs.command && typeof cs.command.label === "string" ? cs.command.label : undefined;
         return {
@@ -1020,7 +1018,7 @@ export const branches = {
    * (Main), the proposal goes there, compared from where this branch started: the parent's work is already there.
    * The author or owner can refresh a stale open pull request.
    * A proposal alone never applies the merge. Main's review rules or the
-   * "none_including_merges" option can permit unattended submission.
+   * "none_including_merges" and "project" options can permit unattended submission.
    * Read hosted preview findings in `proposal.check_results`. The checks saved on
    * `branches.current(ctx)?.proposal` may cover an older source revision.
    */
@@ -1049,7 +1047,7 @@ export const branches = {
    * Requests approving and executing a hosted branch merge into Main (or the branch's
    * parent branch, #850). Preview (`bim_run_script`) computes the live merge comparison,
    * checks, conflicts, and project approval/protection policy without mutating Main or
-   * any branch. With "none_including_merges", hosted agents can request an
+   * any branch. With "none_including_merges" or "project", hosted agents can request an
    * unattended merge from the current verified open development branch into
    * Main. Otherwise a person confirms execution. The host verifies actor identity,
    * merge permissions, policy blockers, clean conflict state, and non-stale pinned revisions.
@@ -1185,12 +1183,13 @@ export const branches = {
    * work. "none_including_merges" additionally allows explicit proposals
    * and approvals into Main from verified open development branches.
    * Merge permissions, required reviews and revision checks still apply.
+   * "project" also allows owner assistants to upload new shared PDF, DWG and DXF files unless restricted in Connect.
    * No change when the rule is already `approvals`.
    */
   setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void {
     const approvals = spec?.approvals;
     if (!isBranchApprovals(approvals)) {
-      throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step", "none" or "none_including_merges".');
+      throw new ScriptBuildError('branches.setApprovals: approvals must be "each_step", "none", "none_including_merges" or "project".');
     }
     if (workingSlice(ctx, "branches.setApprovals")?.branch) {
       throw new ScriptBuildError('branches.setApprovals: the rule is set on Main. Run this script with branch: "main".');
@@ -1512,13 +1511,3 @@ export const branches = {
     });
   },
 };
-
-/** The history `reads.undo` gave this run, or a build error saying what to declare. */
-function undoRead(ctx: ScriptContext, helper: string): Extract<ScriptUndoHistory, { readonly history: unknown }> {
-  const slice = workingSlice(ctx, helper);
-  if (slice?.reads.undo === undefined) throw new ScriptBuildError(`${helper}: declare reads: { undo: true } so the host reads this branch's recent history.`);
-  // An older host reads no history: nothing of yours is in it (an undo step then says so in words).
-  const read = slice.undo ?? { actorId: "", history: [] };
-  if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
-  return read;
-}

@@ -16,7 +16,7 @@
  */
 import { renderScriptRequests } from "../src/scripts/render-images";
 import { assertBudget, indexBudget } from "../scripts/budgets";
-import { compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, examplePage, FEATURED_EXAMPLES, fitReferenceIndex } from "../src/scripts/example-index";
+import { compactExampleGuide, compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, examplePage, FEATURED_EXAMPLES, fitReferenceIndex, withReferenceTopic } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -462,6 +462,26 @@ describe("script-sent-once", () => {
     expect(String(long.message)).toContain("more characters cut");
     expect(long.fix_with).toEqual(expect.stringContaining("replace"));
     await c.close();
+  });
+
+  it("adds one host topic without mutating the guide or accepting a topic list", () => {
+    const guide = Object.freeze({ read_more: "search|topic", examples: exampleIndex([]) });
+    for (const topic of ["search", "   ", "a|b"]) expect(withReferenceTopic(guide, topic)).toBe(guide);
+    expect(withReferenceTopic(guide, "files")).toEqual({ ...guide, read_more: "search|topic|files" });
+  });
+
+  it("keeps scoped reads and custom host instructions while fitting example hints", () => {
+    const examples = { ...exampleIndex(KIT_EXAMPLES), open: "Use the host editor" };
+    const index = { examples, addon_reads: [{ name: "openings.doors" }] };
+    const size = JSON.stringify(index).length;
+    expect(fitReferenceIndex(index, compactExampleGuide, size + 1)).toBe(index);
+    const short = fitReferenceIndex(index, compactExampleGuide, size);
+    expect(JSON.stringify(short).length).toBeLessThan(size);
+    expect(short.addon_reads).toBe(index.addon_reads);
+    expect(short.examples).toMatchObject({ open: examples.open, count: examples.count, featured: examples.featured });
+    expect(short.examples.list).toContain("next_offset");
+    const custom = { examples: { ...examples, list: "Local instructions" } };
+    expect(compactExampleGuide(custom)).toBe(custom);
   });
 
   it("features complete titles once and keeps other titles out of the index", () => {

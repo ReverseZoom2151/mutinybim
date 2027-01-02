@@ -577,7 +577,7 @@ export const RECENT_UNDO_CHANGESETS = 100;
  * actor's own revisions), or the host's reason it couldn't read them.
  */
 export type ScriptUndoHistory =
-  | { readonly actorId: string; readonly history: readonly Changeset[] }
+  | { readonly actorId: string; readonly history: readonly Changeset[]; readonly cancelledInWindow?: readonly number[] }
   | { readonly refused: string };
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -821,6 +821,7 @@ export const modelSliceSchema = z.object({
   undo: z.union([
     z.object({
       actorId: z.string().min(1).max(300),
+      cancelledInWindow: z.array(z.number().int().positive()).max(MAX_SLICE_UNDO_CHANGESETS).optional(),
       history: z.array(z.custom<Changeset>((v) => typeof v === "object" && v !== null && typeof (v as { revision?: unknown }).revision === "number")).max(MAX_SLICE_UNDO_CHANGESETS),
     }),
     z.object({ refused: z.string().min(1).max(2000) }),

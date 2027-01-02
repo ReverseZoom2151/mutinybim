@@ -49,6 +49,11 @@ export function moveTrimEnd(
   return { ...seg, start: at };
 }
 
+/** A pipe that can keep its fall when a free end moves in plan. */
+export function canDragAtGrade(run: RunSegment): boolean {
+  return run.domain === "pipe" && !run.flex && run.start.z !== run.end.z && isPitchedOrLevel(run) && gradeAwareDrag();
+}
+
 /**
  * A level pull on the free end of a sloped pipe, with the height that keeps the
  * pipe's grade. Only travel along the pipe changes its fall. Keep the command for any
@@ -57,8 +62,7 @@ export function moveTrimEnd(
  */
 export function dragAtGrade<T extends { readonly exactDelta?: boolean | undefined; readonly elementId: string; readonly delta: RunPoint; readonly grip?: "start" | "end" | undefined }>(model: ModelState, cmd: T, reader?: TrackedReader): T {
   const el = model.elements[asElementId(cmd.elementId)];
-  if (cmd.exactDelta || !cmd.grip || cmd.delta.z !== 0 || el?.kind !== "run_segment" || el.domain !== "pipe" || el.flex) return cmd;
-  if (el.start.z === el.end.z || !isPitchedOrLevel(el) || !gradeAwareDrag()) return cmd;
+  if (cmd.exactDelta || !cmd.grip || cmd.delta.z !== 0 || el?.kind !== "run_segment" || !canDragAtGrade(el)) return cmd;
   const link = el.links[cmd.grip];
   const joined = link ? model.elements[link.elementId] : undefined;
   if (link && !(joined?.kind === "run_fitting" && joined.fittingType === "cap")) return cmd;

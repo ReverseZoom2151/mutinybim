@@ -8,7 +8,7 @@
  * agentskills.io/specification) because neither schema may be fetched at
  * load time and no validator is installed here.
  */
-import { BIM_TOOL_PACKS, CORE_PACK_ID, bimPackEndpointPath, bimPackOfTool, type BimToolPack } from "./catalogue";
+import { BIM_TOOL_PACKS, CORE_PACK_ID, bimPack, bimPackEndpointPath, bimPackOfTool, type BimToolPack } from "./catalogue";
 import { SKILL_FILES } from "./skill-files";
 
 export const PLUGIN_SCHEMA_ID = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
@@ -205,6 +205,9 @@ export function syncSkill(pack: BimToolPack, current: string | undefined): strin
   return renderSkill(pack, guidance);
 }
 
+/** The folder, from the package root, that `.cursor-plugin/marketplace.json` installs. */
+const CURSOR_PLUGIN_DIR = "cursor";
+
 /**
  * Every file the package ships, by path from the package root, with each
  * skill's guidance taken from `current` (skill name → file text; by default
@@ -214,13 +217,20 @@ export function renderPackageFiles(baseUrl: string = DEFAULT_BIM_BASE_URL, curre
   const files = new Map<string, string>();
   const plugin = renderPluginJson();
   files.set("plugin.json", `${JSON.stringify(plugin, null, 2)}\n`);
-  // Cursor discovers each marketplace entry through this nested manifest.
-  // Its default skills/ and mcp.json are the same files the core package ships.
-  const { name, version, description, author, license, keywords } = plugin;
-  const cursor = { name, displayName: "MutinyBIM", version, description, author, license, keywords };
-  files.set(".cursor-plugin/plugin.json", `${JSON.stringify(cursor, null, 2)}\n`);
-  files.set("mcp.json", `${JSON.stringify(renderMcpJson(baseUrl), null, 2)}\n`);
+  const mcp = renderMcpJson(baseUrl);
+  files.set("mcp.json", `${JSON.stringify(mcp, null, 2)}\n`);
   for (const pack of BIM_TOOL_PACKS) files.set(`skills/${pack.skill}/SKILL.md`, syncSkill(pack, current[pack.skill]));
+  // Cursor gets a folder of its own holding the core skill alone. A client
+  // that reads every skill in a plugin's folder never finds the deprecated ones.
+  const { name, version, description, author, license, keywords } = plugin;
+  const cursor = { name, displayName: "MutinyBIM", version, description, author: { name: author.name }, license, keywords };
+  files.set(`${CURSOR_PLUGIN_DIR}/.cursor-plugin/plugin.json`, `${JSON.stringify(cursor, null, 2)}\n`);
+  const cursorServers = Object.fromEntries(Object.entries(mcp.mcpServers).map(([key, server]) => [key, { type: "http", url: server.url }]));
+  files.set(`${CURSOR_PLUGIN_DIR}/mcp.json`, `${JSON.stringify({ mcpServers: cursorServers }, null, 2)}\n`);
+  const core = bimPack(CORE_PACK_ID);
+  if (!core) throw new Error(`The catalogue has no "${CORE_PACK_ID}" pack`);
+  const corePath = `skills/${core.skill}/SKILL.md`;
+  files.set(`${CURSOR_PLUGIN_DIR}/${corePath}`, files.get(corePath) ?? syncSkill(core, current[core.skill]));
   return files;
 }
 

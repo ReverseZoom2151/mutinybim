@@ -703,3 +703,23 @@ it("requests redraw for moving peers only in the drawn lens when framing is defe
   expect(move(19, 600)).toBe(false);
   share.dispose();
 });
+
+it("keeps a peer aligned with the bike and following its cranks while their gaze stays still", () => {
+  const camera = new THREE.PerspectiveCamera(), controller = new GameWalkController();
+  const eyes = new THREE.Vector3(0, 1.65, -5);
+  const cycle = { yaw: 1.3, pitch: 0.35, phase: 0 };
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn(), undefined, undefined, undefined, undefined, undefined, undefined, {
+    said: () => undefined, left: jest.fn(), seatOf: () => ({ eyes, topM: 1, standing: false, hands: [null, null], cycle }),
+  });
+  share.receive("peer", { id: "a", name: "Avery", pose: { x: 0, y: 0, z: -5, yaw: 0, pitch: 0, eyeHeight: 1.65 } }, 0);
+  share.step(controller, camera, 0.1, 0);
+  const root = share.group.children[0];
+  expect(root?.rotation.x).toBeCloseTo(cycle.pitch);
+  expect(root?.rotation.y).toBeCloseTo(cycle.yaw);
+  const ankle = () => root?.getObjectByName("Right boot")?.getWorldPosition(new THREE.Vector3());
+  const from = ankle();
+  cycle.phase = Math.PI;
+  share.step(controller, camera, 0.1, 100);
+  expect(from && ankle()?.distanceTo(from)).toBeCloseTo(0.3, 3);
+  share.dispose();
+});

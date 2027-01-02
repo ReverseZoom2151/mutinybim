@@ -733,8 +733,7 @@
       "panel": 1
     },
     "packages/bim-kernel/src/routing/connect-commands.ts": {
-      "duct": 10,
-      "drainage": 2
+      "duct": 10
     },
     "packages/bim-kernel/src/routing/derive.ts": {
       "fixture": 3,

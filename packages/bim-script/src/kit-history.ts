@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { undoneRevisions, type Changeset } from "@permitzip/bim-kernel";
+import type { Changeset } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { ScriptBuildError, workingSlice } from "./working";
+import { ownSaveHistory } from "./own-save-history";
+import { ScriptBuildError } from "./working";
 
 /**
  * Learn from your own command history (#5283). Reads only the saves the
@@ -71,20 +72,6 @@ interface OwnSave {
   readonly session: string | undefined;
 }
 
-/** A string field of an object field of a row the host sent (the slice checks only each row's revision). */
-function nestedString(row: object, outer: "actor" | "command", inner: "id" | "type"): string | undefined {
-  if (!(outer in row)) return undefined;
-  const value: unknown = Reflect.get(row, outer);
-  if (typeof value !== "object" || value === null || !(inner in value)) return undefined;
-  const field: unknown = Reflect.get(value, inner);
-  return typeof field === "string" ? field : undefined;
-}
-
-/** A row with what the sequence reads: an actor id and a command type. */
-function readable(cs: Changeset): boolean {
-  return nestedString(cs, "actor", "id") !== undefined && nestedString(cs, "command", "type") !== undefined;
-}
-
 function labelOf(cs: Changeset): string | undefined {
   const label = "label" in cs.command && typeof cs.command.label === "string" ? cs.command.label.trim() : "";
   return label || undefined;
@@ -114,23 +101,14 @@ export const history = {
     if (typeof gapMinutes !== "number" || !Number.isFinite(gapMinutes) || gapMinutes <= 0 || gapMinutes > MAX_GAP_MINUTES) {
       throw new ScriptBuildError(`${helper}: gapMinutes must be a number of minutes above 0 and at most ${MAX_GAP_MINUTES} (a week).`);
     }
-    const slice = workingSlice(ctx, helper);
-    if (slice?.reads.undo === undefined) throw new ScriptBuildError(`${helper}: declare reads: { undo: true } so the host reads this branch's recent history.`);
-    // An older host reads no history: nothing of yours is in it.
-    const read = slice.undo ?? { actorId: "", history: [] };
-    if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
-
-    const rows = [...read.history].sort((a, b) => a.revision - b.revision);
-    const usable = rows.filter(readable);
-    const undone = undoneRevisions(usable);
-    const mine = (cs: Changeset) => read.actorId !== "" && cs.actor.id === read.actorId;
+    const { rows, own, undone, unreadable } = ownSaveHistory(ctx, helper);
     const leftOut = {
-      undo: usable.filter((cs) => mine(cs) && cs.command.type === "undo").length,
-      undone: usable.filter((cs) => mine(cs) && cs.command.type !== "undo" && undone.has(cs.revision)).length,
-      unreadable: rows.filter((cs) => !readable(cs) && read.actorId !== "" && nestedString(cs, "actor", "id") === read.actorId).length,
+      undo: own.filter(cs => cs.command.type === "undo").length,
+      undone: own.filter(cs => cs.command.type !== "undo" && undone.has(cs.revision)).length,
+      unreadable,
     };
-    const saves: OwnSave[] = usable
-      .filter((cs) => mine(cs) && cs.command.type !== "undo" && !undone.has(cs.revision))
+    const saves: OwnSave[] = own
+      .filter((cs) => cs.command.type !== "undo" && !undone.has(cs.revision))
       .map((cs) => {
         const label = labelOf(cs);
         return {

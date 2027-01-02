@@ -21,6 +21,8 @@ export interface LibraryEntry {
    * every copy a model already has, and placing the type sends nothing an older server can't store.
    */
   readonly hosting?: PartHostingMode;
+  /** Local face that meets the finished floor. Readers of older placed copies use partFloorContact. */
+  readonly floorContact?: "top" | "bottom";
 }
 
 const p = (name: string): Dim => ({ param: name });

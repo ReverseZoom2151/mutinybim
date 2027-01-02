@@ -936,7 +936,10 @@ remains in Files even if conversion fails. The converter runs in a separate
 process with a ten-minute timeout, one conversion at a time. Only successful
 conversions update the shared reference. A model can have 50 references and
 50 versions per reference. All branches see the same references. Unlinking
-clears converted views while retaining the uploaded sources.
+clears converted views. Managed uploads remain in Files. Default disk storage
+deletes sources no other link uses. Save every original IFC version
+you need before unlinking. A native branch shares the same links and cannot
+restore their history.
 
 Hosted floor and reflected ceiling plans use the current IFC source at its
 saved placement. Choose a linked storey in **View properties → Linked models**
@@ -1093,8 +1096,31 @@ through the same service as **Link a model** and `mutiny files ifc-link` (one
 conversion at a time, up to 10 minutes). Long conversions return
 `status: "pending"` (`waiting_for: "converting"`) so the assistant can poll
 with the exact same `apply_with.args` or list files again; concurrent
-conversions and invalid IFC files return clear refusals. Adding a new version
-to an existing link and unlinking stay in **Linked models** and the CLI.
+conversions and invalid IFC files return clear refusals. Use **Linked models** or the CLI to
+add a new version to an existing link.
+
+To unlink one shared reference, open `bim_script_reference({topic:"ifc-unlink"})`.
+On a disposable Web copy of Showcase, link the Studio IFC used on E-101. Check
+the list for the exact reference ID and compare the preview with Linked models.
+
+```ts
+const target = { model_id, branch: "main", script: { key: "host.ifc-unlink", version: "1" } };
+await bim_check_output(target);
+const { references } = await bim_run_script(target);
+const ref = references.find(r => r.referenceId === selectedReferenceId);
+if (!ref) throw new Error("List links again and select a current reference.");
+const preview = await bim_run_script({ ...target, values: {
+  referenceId: ref.referenceId, expectedVersionId: ref.currentVersionId,
+  expectedReferenceRevision: ref.referenceRevision,
+} });
+```
+
+Check the label, version count and source retention warning with the person.
+Unlinking affects **all branches** and removes every version of the selected
+link. Native elements remain. With edit access, pass `preview.apply_with.args`
+unchanged to `bim_apply_output` for human approval. List again and reload
+Linked models to verify that the other references remain. If the model or link
+has changed, get a fresh preview and decision.
 
 For personal storage, configure the linked-host encryption key. Under
 **Settings → Storage → Bring your own bucket**, connect a private AWS S3,
@@ -2107,6 +2133,58 @@ and 16 per host. Restarting the host clears these previews. A reconnect using
 the same grant can still use the file ID. The approval page loads the picture
 through an authenticated route. Applying checks the grant, release, permissions
 and current versions again, then saves the approved image beside the walk.
+
+### Share an original DWG or DXF through hosted MCP
+
+On a native model with file storage enabled, ask for
+`bim_script_reference({topic:"cad-upload"})`. The hosted script stores an
+original drawing in Files. It checks framing, verifies the complete digest and
+reads back the stored bytes before committing. It does not parse drawing
+entities, follow external references, create an underlay or modify geometry.
+
+Use Main with edit access. Files span all branches. Explicitly select
+`editors` for owners and editors or `all` to include viewers. Review the
+source file for private layers and metadata before sharing. A PDF-only grant is insufficient.
+On Main, an owner can approve `branches.setApprovals(ctx, { approvals: "project" })`
+once to cover branch work, authorized Main merges and new PDF, DWG and DXF
+uploads for this model. All current and future owner assistants inherit the
+rule unless set to ask in Connect. Use the preview’s `standingApproval` flag
+to decide whether to apply without another prompt.
+The returned asset reference identifies the stored file.
+
+The following client helper takes an original Node Buffer up to 32 MiB.
+Use the same account, grant, model, name, audience and digest if reconnecting.
+Complete the transfer within ten minutes. Here `call` returns the JSON body of
+each tool response.
+
+```js
+import { createHash } from "node:crypto";
+
+async function previewCad(call, model_id, name, bytes, audience = "editors") {
+  const script = { key: "host.cad-upload", version: "1" };
+  const target = { model_id, branch: "main", script };
+  const check = await call("bim_check_output", target);
+  if (!check.ok) throw new Error(check.message);
+  const expectedDigest = "sha384:" + createHash("sha384").update(bytes).digest("hex");
+  const shared = { name, audience, totalBytes: String(bytes.length), expectedDigest };
+  let progress = {};
+  for (let n = 0; n < bytes.length; n += 2 * 1024 ** 2) {
+    const chunk = bytes.subarray(n, n + 2 * 1024 ** 2);
+    const values = { ...shared, ...progress };
+    chunk.toString("base64").match(/.{1,400}/g).forEach((part, i) => { values["part" + i] = part });
+    const reply = await call("bim_run_script", { ...target, values });
+    if (reply.status === "preview") return reply;
+    if (reply.status !== "receiving") throw new Error(reply.message);
+    progress = { upload: reply.upload, offset: reply.offset };
+  }
+  throw new Error("No completed preview");
+}
+```
+
+Show the file name, audience, byte count and digest. Request approval for
+that exact preview and send its unchanged `apply_with.args` to
+`bim_apply_output` within 30 minutes. A receipt marked `saved` confirms
+storage. A pending or unconfirmed response requires checking Files first.
 
 ### Share a PDF through hosted MCP
 

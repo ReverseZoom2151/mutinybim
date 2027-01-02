@@ -22,18 +22,24 @@ export type CalcBlockContext = CalcSheetContext;
 
 const NO_LIBRARY: CalcBlockContext = { tables: { table: () => null }, limits: {} };
 
-export function renderCalcBlock(model: Pick<ModelState, "elements">, calc: CalcBlockSpec, subjectId: ElementId | undefined, ctx: CalcBlockContext = NO_LIBRARY): RenderedBlock {
+/** Placed calculation and its read set for printed blocks and live charts, including failed evaluations. */
+export function evaluateCalcBlock(model: Pick<ModelState, "elements">, calc: CalcBlockSpec, subjectId: ElementId | undefined, ctx: CalcBlockContext = NO_LIBRARY) {
   // Hosts pass whole model states; a caller with only elements gets an empty network and default settings.
   const full: ModelState = { modelId: "", revision: asRevision(0), connections: [], settings: DEFAULT_SETTINGS, ...model };
   const placed = placeCalcSheet(full, calc.template, { ...(subjectId !== undefined ? { subjectId } : {}), ...(calc.options ? { options: calc.options } : {}) }, ctx);
   // A refusal can be fixed by changing a dependency without editing the subject.
   const deps = new Set<ElementId>();
   if (subjectId !== undefined) addDependencies(full.elements, subjectId, deps, calc.template);
+  if (!("refused" in placed)) for (const id of placed.evaluation.dependsOn) deps.add(id);
+  return { placed, dependsOn: [...deps].sort() };
+}
+
+export function renderCalcBlock(model: Pick<ModelState, "elements">, calc: CalcBlockSpec, subjectId: ElementId | undefined, ctx: CalcBlockContext = NO_LIBRARY): RenderedBlock {
+  const { placed, dependsOn } = evaluateCalcBlock(model, calc, subjectId, ctx);
   if ("refused" in placed) {
     console.error("[bim-kernel/blocks] a calculation block can't be worked out", { template: calc.template, refused: placed.refused });
-    return { text: placed.refused, unresolved: [calc.template], dependsOn: [...deps].sort() };
+    return { text: placed.refused, unresolved: [calc.template], dependsOn };
   }
   const rendered = renderCalcSheet(placed.spec, placed.evaluation, { withTitle: false });
-  for (const id of rendered.dependsOn) deps.add(id);
-  return { ...rendered, dependsOn: [...deps].sort() };
+  return { ...rendered, dependsOn };
 }

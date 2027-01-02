@@ -1,5 +1,5 @@
 import {
-  canonicalJson, fineLengthText, isLiveElement, lengthText, lineLengthsMm, normalizeAngleDeg, parseLengthText, rigidPlanTurnDeg, unitSystemOf, withoutImportCheckValue, withoutPrivateNote,
+  canonicalJson, fineLengthText, isFittingLength, isLiveElement, lengthText, lineLengthsMm, normalizeAngleDeg, parseLengthText, rigidPlanTurnDeg, unitSystemOf, withoutImportCheckValue, withoutPrivateNote,
   type BimElement, type ModelState, type UnitSystem,
 } from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "./output";
@@ -276,7 +276,15 @@ function hasPoint(value: unknown, depth = 0): boolean {
 
 type ElementFamily = "signoff" | "geometry" | "property";
 
-function fieldFamily(field: string, before: unknown, after: unknown): ElementFamily {
+function fieldFamily({ field, before, after }: FieldChange, old: BimElement, current: BimElement): ElementFamily {
+  // A physical dimension can contain a word such as “seal”. Check the active
+  // family on every populated side, including a swap that removes a dimension.
+  if (field.startsWith("params.") && old.kind === "run_fitting" && current.kind === "run_fitting") {
+    const key = field.slice("params.".length);
+    if ((before !== undefined || after !== undefined)
+      && (before === undefined || isFittingLength(old.family, key, before))
+      && (after === undefined || isFittingLength(current.family, key, after))) return "geometry";
+  }
   if (isSignoffField(field)) return "signoff";
   // The element's own field decides (`placement` for `placement.start`); an add-on value is read by its key (`values.widthMm`).
   const [first = field, second] = field.split(".");
@@ -618,7 +626,7 @@ export function applyConsequences(input: ConsequenceInput): ApplyConsequences {
       // rendering any value, even on a host with private script reads.
       const publicBefore = withoutPrivateNote(before);
       const publicAfter = withoutPrivateNote(after);
-      const fields = changedFields(publicBefore, publicAfter).map((f) => ({ ...f, family: fieldFamily(f.field, f.before, f.after) }));
+      const fields = changedFields(publicBefore, publicAfter).map((f) => ({ ...f, family: fieldFamily(f, publicBefore, publicAfter) }));
       if (fields.length === 0) {
         if ((publicBefore !== before || publicAfter !== after) && changedFields(before, after).length) {
           changed++;

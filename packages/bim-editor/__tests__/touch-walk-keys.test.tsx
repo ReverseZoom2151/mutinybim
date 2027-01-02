@@ -81,3 +81,17 @@ test('keyboard and assistive clicks on the touch pad activate a key once without
     window.removeEventListener('keyup', capture)
   }
 })
+
+test('only cycles have sprint, wheelie and hop keys', () => {
+  const { rerender } = render(<TouchWalkKeys light={false} driving={{ ...truck, controls: [], cycle: true }} />)
+  const down = jest.fn()
+  window.addEventListener('keydown', down)
+  try {
+    for (const label of ['Sprint', 'Wheelie', 'Hop']) fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(down.mock.calls.map(([event]) => event.code)).toEqual(['ShiftLeft', 'KeyX', 'KeyF'])
+    rerender(<TouchWalkKeys light={false} driving={truck} />)
+    expect(screen.queryByRole('group', { name: 'Cycle controls' })).toBeNull()
+  } finally {
+    window.removeEventListener('keydown', down)
+  }
+})

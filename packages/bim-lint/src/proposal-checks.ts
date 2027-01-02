@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import { MODEL_SETTINGS_MERGE_ID, partShapeSources, elementEntries, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModelSteps, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, partShapeSources, documentIndex, elementEntries, elementsOfKind, evaluateRoutingZones, isLiveElement, kindRowOf, sheetProof, validateModelSteps, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { LintEngine } from "./engine";
 import { activeLintRules } from "./rules";
@@ -197,6 +197,7 @@ export const SHEET_PROOF_SEVERITY: Readonly<Record<SheetProofKind, Severity>> = 
   collision: "warning",
   label_off_host: "warning",
   unit_leak: "warning",
+  missing_view: "error",
   viewport_overhang: "warning",
   viewport_overlap: "warning",
   schedule_overflow: "warning",
@@ -385,9 +386,16 @@ export function changedSheets(model: ModelState, changedIds: readonly string[]):
   }
   const touches = (id: string) => changed.has(id) || owners.has(id);
   const out: string[] = [];
+  // Branch checks also size their worker from this list. A partial model
+  // can carry sheets without document partitions, so count by kind. Read
+  // placements from the same index as Print Proof when ids alone don't match.
+  const { viewportsBySheet } = documentIndex(model);
   for (const sheet of elementsOfKind(model.elements, "sheet")) {
     if (sheet.deleted) continue;
-    if (touches(sheet.id) || sheet.viewIds.some(touches)) out.push(sheet.id);
+    // A legacy sheet may have only a view id or only its surviving placement.
+    if (touches(sheet.id) || sheet.viewIds.some(touches) || viewportsBySheet.get(sheet.id)?.some(vp => touches(vp.viewId))) {
+      out.push(sheet.id);
+    }
   }
   return out.sort();
 }
@@ -414,8 +422,12 @@ function wordsFor(counts: MergeCheckCounts, by: Readonly<Record<MergeCheckKind, 
   const limited = MERGE_CHECK_KINDS.flatMap((k) => by[k].ran && by[k].note ? [by[k].note] : []);
   const tail = (notRun.length > 0 ? ` The ${notRun.join(" and ")} check${notRun.length === 1 ? "" : "s"} couldn't run.` : "") +
     (limited.length ? ` ${limited.join(" ")}` : "");
-  const subjects = [checked || !hosts ? plural(checked, "changed element") : "", hosts ? plural(hosts, "host of a removed opening", "hosts of removed openings") : ""].filter(Boolean).join(" and ");
-  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${subjects}${sheets > 0 ? ` and ${plural(sheets, "sheet")}` : ""}`;
+  const subjects = [
+    checked || (!hosts && !sheets) ? plural(checked, "changed element") : "",
+    hosts ? plural(hosts, "host of a removed opening", "hosts of removed openings") : "",
+    sheets ? plural(sheets, "sheet") : "",
+  ].filter(Boolean).join(" and ");
+  const scope = `${tail ? "Checks incomplete for" : "Checked"} ${subjects}`;
   const total = counts.error + counts.warning + counts.info;
   if (total === 0) return tail ? `${scope}.${tail}` : `${scope}: no findings.`;
   const sev = [counts.error ? plural(counts.error, "error") : "", counts.warning ? plural(counts.warning, "warning") : "", counts.info ? plural(counts.info, "note") : ""].filter(Boolean).join(", ");
@@ -575,7 +587,9 @@ function* sourceSteps(model: ModelState, changedIds: readonly string[] | null, o
 
   const numbers: string[] = [];
   try {
-    const ids = present.length ? changedSheets(model, present) : [];
+    // A removed view can leave a live sheet with a blank viewport even
+    // when neither the sheet nor the placement was itself edited.
+    const ids = unique.length ? changedSheets(model, unique) : [];
     const limit = options.maxSheets === undefined ? ids.length : Math.max(0, Math.round(options.maxSheets) || 0);
     const selected = ids.slice(0, limit);
     for (const id of selected) {
@@ -594,7 +608,7 @@ function* sourceSteps(model: ModelState, changedIds: readonly string[] | null, o
   let words = wordsFor(totals.counts, summary, present.length, numbers.length, hosts.length);
   if (removed > 0) {
     const note = mergeCheckRemovalWords(removed);
-    words = present.length || hosts.length ? `${words} ${note}` : note;
+    words = present.length || hosts.length || numbers.length || !totals.complete ? `${words} ${note}` : note;
   }
   return {
     version: MERGE_CHECKS_VERSION,

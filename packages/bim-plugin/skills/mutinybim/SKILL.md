@@ -226,10 +226,15 @@ the person on every apply, whatever `approval` says), `host_decides` (your
 host's own approval step) or `not_asked` (`--approve auto`, a local demo).
 On a branch, `lands_without_approval: true` means the model's branch rule
 lets it land without asking, whatever `approval_asks` says (the owner sets it on Main with
-`branches.setApprovals`). Direct Main edits always ask. Only the separate
-`none_including_merges` option allows authorized agents to submit and land
+`branches.setApprovals`). Direct Main edits always ask. The
+`none_including_merges` and `project` options allow authorized agents to submit and land
 merges into Main from an eligible development branch without another prompt.
 The host rechecks the plan and merge permissions on apply.
+For one project approval use `branches.setApprovals(ctx, { approvals: "project" })`
+on Main. This adds new shared PDF, DWG and DXF uploads for all current and future owner
+assistants using owner storage. Files span branches. Check the CAD audience and private layers.
+Explicit Connect restrictions still apply. Check `standingApproval` on each
+`host.pdf-upload` or `host.cad-upload` preview and send the exact apply arguments.
 
 Saving to the firm library always asks. Never change `approval` in
 `apply_with.args`. A saved script version may be run by other agents only

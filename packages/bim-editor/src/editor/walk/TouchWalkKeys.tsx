@@ -77,7 +77,7 @@ function TouchKey({ code, label, className, children }: { readonly code: string;
 /** Machine selection changes reset the held keys, even if the next machine
  * has the same name and controls. A stop message alone never remounts them. */
 export function TouchWalkKeys({ light, driving }: { readonly light: boolean; readonly driving?: WalkDriving | undefined }) {
-  const scope = JSON.stringify([driving?.partId, driving?.travels, driving?.controls.map(({ keys }) => keys)])
+  const scope = JSON.stringify([driving?.partId, driving?.cycle, driving?.travels, driving?.controls.map(({ keys }) => keys)])
   return <KeyDock key={scope} light={light} driving={driving} />
 }
 
@@ -106,6 +106,11 @@ function KeyDock({ light, driving }: { readonly light: boolean; readonly driving
       </div>
       <div className="flex items-end justify-between gap-2">
         <div className="pointer-events-auto shrink-0">{buttons}</div>
+        {driving.cycle && <div role="group" aria-label="Cycle controls" className="pointer-events-auto flex flex-col gap-1">
+          <TouchKey code="ShiftLeft" label="Sprint" className="h-11">Sprint</TouchKey>
+          <TouchKey code="KeyX" label="Wheelie" className="h-11">Wheelie</TouchKey>
+          <TouchKey code="KeyF" label="Hop" className="h-11">Hop</TouchKey>
+        </div>}
         {driving.controls.length > 0 && <div role="group" aria-label={`${driving.name} controls`} className="pointer-events-auto grid max-h-[40dvh] min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1 gap-y-1 overflow-y-auto overscroll-contain rounded-(--mutiny-radius) bg-(--mutiny-panel)/90 text-(--mutiny-text) p-1" data-testid="walk-touch-drive">
           {driving.controls.map(({ name, keys: [increase, decrease] }) => <Fragment key={increase}>
             <span className="min-w-0 break-words text-right text-xs font-medium leading-tight">{name}</span>

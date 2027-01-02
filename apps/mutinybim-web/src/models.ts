@@ -422,12 +422,20 @@ export class ModelStore {
   private async load(modelId: string): Promise<SavedModel> {
     const askedAt = performance.now();
     const { size } = await stat(this.file(modelId));
+    elapsedWebTime("model file stat", askedAt);
     this.makeRoom();
     const line = size >= this.limits.largeFileBytes ? "large" : "small";
+    const queuedAt = performance.now();
     const turn = this.reading[line].then(async () => {
+      elapsedWebTime(line === "large" ? "model queue large" : "model queue small", queuedAt);
       // The guess alone would refuse the largest files for good, though records that share what didn't change take far less.
       const { largestShare, readPerFileByte } = this.limits;
-      if (line === "large") await this.roomToRead(Math.min(size * readPerFileByte, this.limits.heap().limit * largestShare), size, askedAt);
+      if (line === "large") {
+        // Include refusals here. The existing total wait only counts reads that went ahead.
+        const admission = performance.now();
+        try { await this.roomToRead(Math.min(size * readPerFileByte, this.limits.heap().limit * largestShare), size, askedAt); }
+        finally { elapsedWebTime("model read admission", admission); }
+      }
       elapsedWebTime("model read wait", askedAt);
       const reading = performance.now();
       try { return await this.readSaved(modelId, line); }

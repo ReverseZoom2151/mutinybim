@@ -1,6 +1,8 @@
-import type { ChartData, ChartKind, ModelState } from "@permitzip/bim-kernel";
+import { defineChartSource, type ChartColumn, type ChartData, type ChartKind, type ChartSource, type ModelState } from "@permitzip/bim-kernel";
+import { toSI } from "@permitzip/bim-units";
+import { z } from "zod";
 import { ASHRAE_CURVES, type CurvePoint } from "../packs/hunter/curves";
-import { FRICTION_LOSS_CHART_KIND } from "./friction-chart";
+import { FRICTION_LOSS_CHART_KIND, FRICTION_LOSS_CHART_SOURCE } from "./friction-chart";
 import { waterDesignPoints } from "./system-sizing";
 
 /**
@@ -94,3 +96,86 @@ export const HUNTER_CHART_KIND: ChartKind = {
  * server, scripts).
  */
 export const BIM_CALC_CHART_KINDS: readonly ChartKind[] = [HUNTER_CHART_KIND, FRICTION_LOSS_CHART_KIND];
+
+export const HUNTER_CHART_SOURCE_ID = "plumbing.hunter_curve";
+
+const HUNTER_SOURCE_PARAMS = z.strictObject({
+  mode: z.enum(["curves", "points"]).optional(),
+  curves: z.array(z.string().trim().min(1)).max(12).optional(),
+});
+
+const HUNTER_READS = { kinds: ["mep_system", "run_segment", "part", "load_point"], connections: true } as const;
+
+/**
+ * Live chart-view source (`kernel.chart_source`): ASHRAE modified Hunter demand
+ * curves (WSFU vs flow) or each modeled domestic water system's design point.
+ */
+export const HUNTER_CHART_SOURCE = defineChartSource({
+  id: HUNTER_CHART_SOURCE_ID,
+  label: "Hunter curve (water demand)",
+  params: HUNTER_SOURCE_PARAMS,
+  choices: () => [
+    { label: "All Hunter curves (ASHRAE A–D)", params: { mode: "curves" as const } },
+    { label: "Modeled water systems (design points)", params: { mode: "points" as const } },
+  ],
+  read: (model, params) => {
+    const chart = hunterChart(model);
+    if (params.curves && params.curves.length > 0) {
+      const validIds = new Set(chart.curves.map((c) => c.id));
+      const unknown = params.curves.filter((id) => !validIds.has(id));
+      if (unknown.length > 0) {
+        return {
+          refused: `No demand curve ${unknown.join(", ")}; available curves are ${chart.curves.map((c) => c.id).join(", ")}.`,
+          reads: HUNTER_READS,
+        };
+      }
+    }
+    const shownCurves = params.curves && params.curves.length > 0 ? chart.curves.filter((c) => params.curves?.includes(c.id)) : chart.curves;
+    const shownIds = new Set(shownCurves.map((c) => c.id));
+
+    if (params.mode === "points") {
+      const pts = chart.points.filter((p) => shownIds.has(p.curveId));
+      if (pts.length === 0) {
+        return {
+          refused: "No modeled domestic water systems with fixture units and a demand curve yet. Size a water system or pick the reference curves instead.",
+          reads: HUNTER_READS,
+        };
+      }
+      const columns: ChartColumn[] = [
+        { id: "wsfu", label: "Fixture units (WSFU)", values: { type: "quantity", kind: "dimensionless", values: Float64Array.from(pts, (p) => p.wsfu) } },
+        { id: "flow", label: "Peak demand flow", unit: "gpm", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(pts, (p) => toSI(p.gpm, "gpm")) } },
+        { id: "curve", label: "Demand curve", values: { type: "text", values: pts.map((p) => p.curveId) } },
+        { id: "system", label: "System", values: { type: "text", values: pts.map((p) => p.systemName) } },
+      ];
+      return {
+        rowCount: pts.length,
+        rowsAre: "water systems",
+        elementIds: pts.map((p) => p.systemId),
+        columns,
+        notes: [chart.source],
+        status: { kind: "live" },
+        reads: HUNTER_READS,
+      };
+    }
+
+    const rows: Array<{ readonly wsfu: number; readonly gpm: number; readonly curve: string }> = [];
+    for (const c of shownCurves) {
+      for (const p of c.points) rows.push({ wsfu: p.wsfu, gpm: p.gpm, curve: c.label });
+    }
+    const columns: ChartColumn[] = [
+      { id: "wsfu", label: "Fixture units (WSFU)", values: { type: "quantity", kind: "dimensionless", values: Float64Array.from(rows, (r) => r.wsfu) } },
+      { id: "flow", label: "Estimated demand", unit: "gpm", values: { type: "quantity", kind: "flow_liquid", values: Float64Array.from(rows, (r) => toSI(r.gpm, "gpm")) } },
+      { id: "curve", label: "Curve", values: { type: "text", values: rows.map((r) => r.curve) } },
+    ];
+    return {
+      rowCount: rows.length,
+      rowsAre: "curve points",
+      columns,
+      notes: [chart.source],
+      status: { kind: "live" },
+      reads: HUNTER_READS,
+    };
+  },
+});
+
+export const BIM_CALC_CHART_SOURCES: readonly ChartSource[] = [HUNTER_CHART_SOURCE, FRICTION_LOSS_CHART_SOURCE];

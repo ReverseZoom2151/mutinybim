@@ -594,7 +594,14 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const b = current(ctx, bid);
         if (b.kind !== "run_fitting") continue;
         const branch = b.ports[0];
-        if (!branch) continue;
+        if (!branch) {
+          // A hosted accessory takes its joint from the pipe it sits on.
+          if (b.fittingType === "accessory" && b.host?.segmentId === seg.id) {
+            const refit = follow(b, size);
+            if (refit !== b) put(ctx, refit);
+          }
+          continue;
+        }
         // A selected branch checks and refits its own port against the resized
         // host above. Its old port size can still be here in host-first order.
         if (TAKEOFFS.has(b.fittingType) && b.host && inStretch(branch.link?.elementId)) continue;

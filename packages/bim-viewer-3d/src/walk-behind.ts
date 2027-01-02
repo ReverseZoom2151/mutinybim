@@ -5,7 +5,8 @@ import { POINT_REACH_M, type GameWalkController } from "./game-walk";
 import type { WalkAvatars } from "./walk-avatars";
 import { walkerAccent } from "./walk-colors";
 import { Dressing } from "./walk-dress";
-import { Reach, type Figure } from "./walk-figure";
+import type { Held } from "./walk-grip";
+import { driverHolds, Reach, sitOnCycle, type CyclePose, type Figure, type FigureHold } from "./walk-figure";
 import { isTyping } from "./walk-keys";
 
 /** Behind the eyes and above them, metres, for a standing adult. */
@@ -71,6 +72,8 @@ const MIDDLE: WalkAim = { x: 0, y: 0, seen: true };
 export interface Riding {
   readonly sizeM: number;
   readonly standing: boolean;
+  readonly cycle?: CyclePose;
+  readonly hands?: Held;
 }
 
 /** A soft round shadow, which also shows where a jump comes down. */
@@ -135,6 +138,7 @@ export class WalkBehind {
   private still = 0;
   private switched = false;
   private reach = new Reach();
+  private readonly driven: [FigureHold | null, FigureHold | null] = [null, null];
   private used = -1;
   private reaching = false;
 
@@ -286,7 +290,7 @@ export class WalkBehind {
     camera.getWorldDirection(this.look);
     // Small avatars still need room beyond the head. Keep a tall profile's camera local.
     const size = THREE.MathUtils.clamp(pose.eyeHeight / 1.65, 0.5, 2.5);
-    const back = riding ? BACK_M + riding.sizeM * 1.1 : BACK_M * size;
+    const back = riding?.cycle ? BACK_M : riding ? BACK_M + riding.sizeM * 1.1 : BACK_M * size;
     const up = riding ? UP_M + riding.sizeM * 0.28 : UP_M * size;
     this.side.set(Math.cos(pose.yaw), 0, -Math.sin(pose.yaw));
     /** How far out there is room, with the view this much higher. Leaves the way there in `out`. */
@@ -311,7 +315,9 @@ export class WalkBehind {
 
     const ahead = walker.firstHit(this.look, AIM_M)?.distance ?? AIM_M;
     this.aim += (ahead - this.aim) * (calm ? 1 : eased(AIM_RATE, seconds));
-    this.out.copy(eye).addScaledVector(this.look, this.aim);
+    // A cyclist has no cab. Keep the saddle and crank above the control strip.
+    this.out.copy(eye).addScaledVector(this.look, riding?.cycle ? Math.min(this.aim, 3) : this.aim);
+    if (riding?.cycle) this.out.y -= 0.85;
     this.turn.setFromRotationMatrix(this.matrix.lookAt(this.spot, this.out, UP));
     // Climbing over something close behind would leave them under the picture, so the view tips down to keep them in it.
     if (far * this.room > NEAREST_M) {
@@ -343,17 +349,22 @@ export class WalkBehind {
     this.used = using?.seq ?? -1;
     const reach = this.reach.step(seconds);
     this.reaching = reach > 0;
-    const facing = riding || walker.isClimbing() || reach > 0 ? pose.yaw : speed > STANDING_MPS ? Math.atan2(-dx, -dz) : this.yaw;
+    const cycle = riding?.cycle;
+    const facing = cycle?.yaw ?? (riding || walker.isClimbing() || reach > 0 ? pose.yaw : speed > STANDING_MPS ? Math.atan2(-dx, -dz) : this.yaw);
     const turned = angle(this.yaw, facing) * (riding ? 1 : eased(TURN_RATE, seconds));
     this.yaw += turned;
     const lean = riding || calm ? 0 : THREE.MathUtils.clamp((turned / seconds) * speed * LEAN, -MAX_LEAN, MAX_LEAN);
     this.lean += (lean - this.lean) * eased(LEAN_RATE, seconds);
-    this.root.position.set(this.last.x, pose.y, this.last.z);
-    this.root.rotation.set(0, this.yaw, this.lean);
+    if (cycle) sitOnCycle(this.root, this.last, pose.eyeHeight, cycle);
+    else {
+      this.root.position.set(this.last.x, pose.y, this.last.z);
+      this.root.rotation.set(0, this.yaw, this.lean);
+    }
+    if (riding?.hands) driverHolds(riding.hands, this.driven);
     // Looking back over their shoulder they look level.
-    const pitch = pose.pitch * Math.max(0, Math.cos(angle(this.yaw, pose.yaw)));
+    const pitch = pose.pitch * Math.max(0, Math.cos(angle(this.yaw, pose.yaw))) - (cycle?.pitch ?? 0);
     // All of them turns to where they go already.
-    this.dress(seconds)?.step({ seconds, faces: true, movedM: riding ? 0 : movedM, headed: movedM > 0 ? angle(this.yaw, Math.atan2(-dx, -dz)) : undefined, pitch, eyeHeightM: pose.eyeHeight, crouched: pose.stance === "crouch", airborne: pose.stance === "air", seated: riding?.standing === false, reach });
+    this.dress(seconds)?.step({ seconds, faces: true, movedM: riding ? 0 : movedM, headed: movedM > 0 ? angle(this.yaw, Math.atan2(-dx, -dz)) : undefined, pitch, eyeHeightM: pose.eyeHeight, crouched: pose.stance === "crouch", airborne: pose.stance === "air", seated: riding?.standing === false, cycle, holds: riding?.hands ? this.driven : undefined, reach });
   }
 
   private shade(walker: GameWalkController, pose: NonNullable<ReturnType<GameWalkController["pose"]>>, riding: Riding | null, size: number, seen: boolean): void {

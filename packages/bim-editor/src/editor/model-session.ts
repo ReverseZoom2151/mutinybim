@@ -1765,7 +1765,8 @@ export class ModelSession {
     return this.submitCommand({
       type: 'batch_edits', expectedHeadRevision: reviewed.revision,
       label: approvals !== expected
-        ? approvals === 'none_including_merges' ? 'Allow unattended branch work and merges into Main'
+        ? approvals === 'project' ? 'Allow unattended branch work, Main merges and shared PDF, DWG and DXF uploads'
+          : approvals === 'none_including_merges' ? 'Allow unattended branch work and merges into Main'
           : approvals === 'none' ? 'Allow unattended agent work on development branches only' : 'Require approval at each agent step'
         : rules && !sameBranchReviewRules(current, rules) ? branchReviewRulesWords(rules).slice(0, 160)
           : 'Update cross-branch coordination permissions',

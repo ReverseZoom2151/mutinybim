@@ -1,5 +1,7 @@
 export const REFERENCE_INDEX_LIMIT = 7000;
 
+const EXAMPLE_LIST_GUIDE = '{examples:"list"} returns names. Repeat with offset set to next_offset until null.';
+
 /** A few examples across trades, shown with their titles in the index. Every
  * other example is reached by search, by name or from a recipe or stage. */
 export const FEATURED_EXAMPLES = [
@@ -17,7 +19,7 @@ export function exampleIndex(
   const titles = new Map(examples.filter(({ name }) => featured.includes(name)).map(({ name, title }) => [name, title]));
   return {
     count: examples.length,
-    list: '{examples:"list"} returns names. Repeat with offset set to next_offset until null.',
+    list: EXAMPLE_LIST_GUIDE,
     open: '{example:"<name>"} gives source',
     find: '{search:"<words>"} matches titles and topics',
     featured: featured.flatMap((name) => {
@@ -58,6 +60,35 @@ export function examplePage(
 /** Shorten hints only when the whole index would reach the limit. */
 export function fitReferenceIndex<T>(index: T, compactHints?: (index: T) => T, limit = REFERENCE_INDEX_LIMIT): T {
   return JSON.stringify(index).length < limit || !compactHints ? index : compactHints(index);
+}
+
+type TopicIndex = {
+  readonly [field: string]: unknown;
+  readonly read_more?: string;
+  readonly examples?: { readonly list?: string; readonly [field: string]: unknown };
+};
+
+/** Share the same fallback when a host topic or a selected pack puts
+ * the index over budget. Never replace instructions supplied by a host. */
+export function compactExampleGuide<T extends TopicIndex>(index: T): T {
+  const examples = index.examples;
+  if (examples?.list !== EXAMPLE_LIST_GUIDE) return index;
+  const guide = exampleIndex([]);
+  return { ...index, examples: {
+    ...examples,
+    list: '{examples:"list"} names. Use offset=next_offset until null.',
+    ...(examples.open === guide.open ? { open: '{example:"<name>"} source' } : {}),
+    ...(examples.find === guide.find ? { find: '{search:"<words>"} titles/topics' } : {}),
+  } };
+}
+
+/** Add a host topic without changing lookup results or the page budget.
+ * Only shorten the built-in guide. Unknown host instructions must survive intact. */
+export function withReferenceTopic(index: TopicIndex, topic: string): TopicIndex {
+  if (!index.read_more || !topic.trim() || topic.includes("|") || index.read_more.split("|").includes(topic)) return index;
+  const next = { ...index, read_more: index.read_more + "|" + topic };
+  const fitted = fitReferenceIndex(next, compactExampleGuide);
+  return JSON.stringify(fitted).length < REFERENCE_INDEX_LIMIT ? fitted : index;
 }
 
 /** The tasks map holds topic lookup strings. A value may be the recipe's name

@@ -1,4 +1,4 @@
-import { exactDrag } from "./trim-end";
+import { canDragAtGrade, exactDrag } from "./trim-end";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { lengthText, unitSystemOf } from "../display-units";
@@ -14,7 +14,7 @@ import { joinRiser } from "./riser-join";
 import { riserWidthAxis, segmentCutback, straightPiece } from "./fittings/geometry";
 import { ROUTING_TAP_FACES_FEATURE } from "../connections/connector-faces";
 import { peerReads } from "../elements/feature";
-import { isGravity, MAX_PITCH_IN_PER_FT, serviceOf } from "./pipe/design";
+import { isGravity, MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { leastSlopeFor } from "./pipe/run-checks";
 import { branchOrientation, isPitchedOrLevel, isPumpedSegment, nominalInOf, slopeInPerFt } from "./pipe/gravity";
 import { chooseFitting } from "./follow-core";
@@ -224,7 +224,7 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
     const sys = model.elements[trunk.systemId];
     if (sys?.kind === "mep_system") {
       const fittingType = systemRules(sys.systemKind).branch;
-      const orientation = serviceOf(sys.systemKind) === "drainage" && !isPumpedSegment(trunk) ? branchOrientation(through.direction, other.direction) : undefined;
+      const orientation = isGravity(sys.systemKind) && !isPumpedSegment(trunk) ? branchOrientation(through.direction, other.direction) : undefined;
       const choice = chooseFitting(sys, fittingType, trunk.domain, [branchSize], undefined, trunk.size, orientation);
       const rf = resolveFitting(null, { fittingType, ports: [], domain: trunk.domain, ...choice.fields });
       if (rf?.family.pipe) stub = Math.max(stub, teeProportions(rf.family, rf.params, odOf(trunk.size), odOf(branchSize)).runHalf);
@@ -235,11 +235,16 @@ function elbowToTee(model: ModelState, cmd: Extract<ConnectCommand, { type: "elb
   const trunkNow = segment(chain.current, trunk.id, "The trunk");
   const endAt = trunkEnd === "start" ? trunkNow.start : trunkNow.end;
   const target = { x: corner.x + onward.x * stub, y: corner.y + onward.y * stub, z: corner.z + onward.z * stub };
-  chain.run({ type: "drag_run", ...exactDrag(), elementId: trunk.id, grip: trunkEnd, delta: { x: r3(target.x - endAt.x), y: r3(target.y - endAt.y), z: r3(target.z - endAt.z) } }, `Running the ${runLabel(model.elements, trunk)} through the corner`);
-  // The other leg joins it as a branch, pulled back from the corner as far as the takeoff needs.
+  // A fitting direction comes from already rounded elevations. Extrapolating its
+  // vertical component and rounding again can flatten a short drain below its
+  // minimum. Let drag_run compute the fall once from the held end instead.
   const system = systemOf(model, trunk);
+  const gravity = trunk.domain === "pipe" && isGravity(system.kind);
+  const keepGrade = gravity && !isPumpedSegment(trunk) && canDragAtGrade(trunkNow);
+  const delta = { x: r3(target.x - endAt.x), y: r3(target.y - endAt.y), z: keepGrade ? 0 : r3(target.z - endAt.z) };
+  chain.run({ type: "drag_run", ...(keepGrade ? {} : exactDrag()), elementId: trunk.id, grip: trunkEnd, delta }, `Running the ${runLabel(model.elements, trunk)} through the corner`);
+  // The other leg joins it as a branch, pulled back from the corner as far as the takeoff needs.
   // A drain is drawn the way it flows (routing falls from where it starts): from the branch leg down into the trunk.
-  const gravity = trunk.domain === "pipe" && serviceOf(system.kind) === "drainage";
   const onTrunk = { kind: "run_branch", segmentId: trunk.id, ...(cmd.face ? { face: cmd.face } : {}) } as const;
   const onBranch = met.kind === "part" ? ({ kind: "part", partId: met.id, connectorId: branchRef.port } as const) : ({ kind: "run_end", elementId: branchRef.elementId, port: branchRef.port } as const);
   const branchPoint = branch ? (branchEnd === "start" ? branch.start : branch.end) : other.position;

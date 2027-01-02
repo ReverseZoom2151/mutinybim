@@ -62,6 +62,21 @@ async function sequence(undo: ScriptUndoHistory | undefined, spec?: CommandSeque
 const steps = (s: CommandSequence) => s.sessions.map((session) => session.steps.map((st) => `${st.command}${st.label ? `:${st.label}` : ""}x${st.count}`));
 
 describe("history.commandSequence (#5283)", () => {
+  it("never counts a surviving tail of an undone import in a bounded read", async () => {
+    const h = story([
+      { command: { type: "import_elements", startsImport: true }, min: 0 },
+      { command: { type: "import_elements" }, min: 1 },
+      { command: { type: "batch_documents" }, min: 2 },
+      { command: { type: "undo", revision: 1, wholeImport: true }, min: 3 },
+      { command: { type: "undo", revision: 4 }, min: 4 },
+    ]);
+    const history = h.slice(2, 4);
+    await expect(sequence({ actorId: me.id, history })).rejects.toThrow(/history is incomplete/);
+    const resolved = await sequence({ actorId: me.id, history, cancelledInWindow: [3] });
+    expect(resolved).toMatchObject({ fromRevision: 3, saves: 0, leftOut: { undo: 1, undone: 1 } });
+    expect(steps(await sequence({ actorId: me.id, history: h.slice(2) }))).toEqual([["batch_documentsx1"]]);
+  });
+
   it("leaves out an undo and the save it took back, and counts both", async () => {
     const h = story([
       { command: level("a"), min: 0 },

@@ -352,6 +352,7 @@ building.window :: window(ctx: ScriptContext, spec: WindowSpec): string
 building.woodTruss :: woodTruss(ctx: ScriptContext, spec: WoodTrussSpec): WoodTrussInfo
 building.woodTrussData :: woodTrussData(ctx: ScriptContext, id: string): WoodTrussRecord
 building.zoneCeilingAssembly :: zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport
+charts.calculation :: calculation(blockId: string): ChartDataSpec
 charts.create :: create(ctx: ScriptContext, spec: ChartSpec): string
 charts.schedule :: schedule(viewId: string): ChartDataSpec
 charts.sources :: sources(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly choices: readonly { readonly label: string; readonly group?: string; readonly params: Readonly<Record<string, unknown>> }[] }[]

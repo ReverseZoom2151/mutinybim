@@ -6,7 +6,7 @@ import { add3, dot3, len3, p3, scale3, segmentAxis, sub3, unit3 } from "../geome
 import { resolveSegmentFlowDirection } from "../flow-direction";
 import { sizeWidth } from "../rules";
 import type { RunFitting, RunPoint, RunPort, RunSegment, RunSize } from "../types";
-import { pipeBranchStyle } from "./families";
+import { pipeBranchStyle, pipeTrapDimensions } from "./families";
 import { pipeDims, pipeJointEndType, pipeProductTable } from "./specs";
 
 /**
@@ -259,7 +259,8 @@ export function trappedTurnIssue(f: RunFitting, family: FittingFamily): string |
  * The virtual intersection of the tailpiece and pitched arm stays put.
  * Measure the seal between the invert at the crest and the crown at
  * the bottom of the return. A tangent arc beyond the crest matches
- * the actual arm pitch. All dimensions are coordination allowances.
+ * the actual arm pitch. A dimensioned trap holds its outlet projection
+ * and dip instead. Its radii and inlet height remain coordination allowances.
  */
 function trappedTurnBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
   const ports = trappedTurnPorts(f);
@@ -269,13 +270,18 @@ function trappedTurnBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
   const u = unit3(outlet.direction);
   const axis = unit3(p3(u.x, u.y, 0));
   const pitch = Math.asin(-u.z);
-  const r = 0.95 * od;
-  const q = 0.75 * od;
-  const length = (2 * r + q * (1 + Math.sin(pitch))) / Math.cos(pitch);
-  const shoulder = length * u.z - q * Math.cos(pitch);
-  const low = shoulder + q - bore - num(rf.params, "seal_mm", 63.5);
+  const dimensions = pipeTrapDimensions(rf.family.pipe, size.nominalMm);
+  // Leave a short straight between the return and the outlet bend.
+  const seat = dimensions?.inletAboveDipMm;
+  const r = dimensions ? 0.9 * Math.min(dimensions.dipMm / 2, seat ?? dimensions.dipMm) : 0.95 * od;
+  const q = dimensions ? r : 0.75 * od;
+  const tangent = (2 * r + q * (1 + Math.sin(pitch))) / Math.cos(pitch);
+  const length = dimensions ? dimensions.reachMm / Math.cos(pitch) : tangent;
+  const shoulder = tangent * u.z - q * Math.cos(pitch);
+  const low = dimensions ? length * u.z - dimensions.dipMm : shoulder + q - bore - num(rf.params, "seal_mm", 63.5);
   const at = (x: number, z: number) => add3(f.position, add3(scale3(axis, x), scale3(Z, z)));
-  const inletLength = ownTakeout(rf.params) ?? od;
+  // A seat below the virtual intersection extends the straight tailpiece into the socket.
+  const inletLength = ownTakeout(rf.params) ?? (seat !== undefined ? low + seat : dimensions ? 0 : od);
   const start = at(0, inletLength);
   const end = add3(f.position, scale3(u, length));
   const collar = (face: RunPoint, out: RunPoint): Tube => {
@@ -298,7 +304,12 @@ function trappedTurnBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
   };
   arc(r, low + r, r, -1, Math.PI);
   arc(2 * r + q, shoulder, q, 1, Math.PI / 2);
-  if (pitch > 1e-8) {
+  // Finish the bend at the pitched tangent before the straight run to a catalogue outlet.
+  if (dimensions && pitch > 1e-8 && tangent < length) {
+    points.push(add3(f.position, scale3(u, tangent)));
+    tangents.push(u);
+  }
+  if (pitch > 1e-8 || dimensions) {
     points.push(end);
     tangents.push(u);
   }
@@ -312,7 +323,7 @@ function trappedTurnBody(f: RunFitting, rf: ResolvedFitting): FittingBody {
       [outlet.id]: { center: end, normal: outlet.direction, size: outlet.size },
     },
     takeoffs: { [inlet.id]: inletLength, [outlet.id]: length },
-    outletCrest: { alongMm: length - q * pitch, riseMm: shoulder + q, invertRiseMm: shoulder + q - bore / 2 },
+    outletCrest: { alongMm: tangent - q * pitch, riseMm: shoulder + q, invertRiseMm: shoulder + q - bore / 2 },
   };
 }
 

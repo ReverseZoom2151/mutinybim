@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { AvatarGait, AvatarStance, DEFAULT_WALKER_BODY, groundTouch, LEG_PIECES, mat4Of, type GroundTouch, type LegPlaces, type LegShape, type PartTypeDefinition, type StanceStep } from "@permitzip/bim-kernel";
 import { JointSkeleton, type WalkCrowd } from "./walk-crowd";
-import type { Figure, FigureClimb, FigureHold, FigureStep } from "./walk-figure";
+import { onPedals, type Figure, type FigureClimb, type FigureHold, type FigureStep } from "./walk-figure";
 import { reachWith, type Limb } from "./walk-limb";
 import { PERSON_JOINTS, PERSON_MOVES } from "./walk-person-moves.generated";
 import { LOW_POLY_JOINTS } from "./walk-low-poly.generated";
@@ -277,7 +277,7 @@ export class PersonFigure implements Figure {
     this.stance = new AvatarStance([LEG, LEG], this.legs().map(({ foot }) => foot));
   }
 
-  step({ seconds, movedM, headed = 0, pitch, yaw, eyeHeightM, crouched, airborne, seated, reach, holds, faces = false, climb, awayM = 0 }: FigureStep): void {
+  step({ seconds, movedM, headed = 0, pitch, yaw, eyeHeightM, crouched, airborne, seated, cycle, reach, holds, faces = false, climb, awayM = 0 }: FigureStep): void {
     const { root, whole, hips, torso, gait } = this;
     const turn = yaw === undefined || this.yaw === null ? 0 : yaw - this.yaw, turned = Math.atan2(Math.sin(turn), Math.cos(turn));
     this.yaw = yaw ?? null;
@@ -327,7 +327,7 @@ export class PersonFigure implements Figure {
       right.upperArm.quaternion.slerp(ABOVE, reach);
       right.foreArm.rotation.x = THREE.MathUtils.lerp(right.foreArm.rotation.x, 0.05, reach);
     }
-    this.stand({ seconds, ahead: movedM * 1000 * Math.cos(headed), left: movedM * 1000 * Math.sin(headed), turned, facing, stands: stands === 1 && !low && !holds && awayM < STEPS_SEEN_M });
+    this.stand({ seconds, seatedAt: onPedals(cycle, eyeHeightM, this.stature), ahead: movedM * 1000 * Math.cos(headed), left: movedM * 1000 * Math.sin(headed), turned, facing, stands: stands === 1 && !low && !holds && awayM < STEPS_SEEN_M });
     if (climb || this.climbing > 0) this.hang(seconds, climb, holds);
     if (holds || this.lean > 0 || this.limbs.some(({ hand }) => hand.weight > 0)) this.hold(seconds, holds, pitch);
   }

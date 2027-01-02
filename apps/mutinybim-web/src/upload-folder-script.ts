@@ -40,6 +40,7 @@ const help = {
   ],
   instructions: [
     "List on Main. Omit folderId for all visible folders and uploaded files, or pass a folder id for its direct contents. Use root for unfiled items and null parent IDs. Follow nextPage with the same filter.",
+    "Use the listed file id as assetRef for PDF evidence. Get the digest from the exact uploaded bytes. The list does not include a digest.",
     "For a file with canOpenPdf, open ?pdf=<file id> on the model or use markups.listPdf and markups.addPdf in a model script on the target branch. Files are shared. Review questions belong to the branch.",
     "Editors can change one item per preview. Use the listed name or parent as the expected value. Audience is all or editors and must match the destination folder. Moves preserve access. Only empty folders can be removed.",
     "These changes affect every branch. Show the preview and send apply_with.args unchanged to bim_apply_output for human approval each time. List again to verify.",
@@ -189,9 +190,13 @@ export function uploadFolderScript(host: UploadFolderHost, ctx: Session) {
   return (tool: string, args: unknown, extra: unknown) => {
     if (tool === "bim_script_reference") {
       const query = z.strictObject({ topic: z.string().optional(), search: z.string().optional() }).safeParse(args);
-      if (query.success && /^(?:host\.)?(?:(?:upload|file|document)[- ]folders?|(?:list|organize|move|rename|create|remove)(?: a| an| empty| uploaded| model| upload)? (?:folders?|files?|documents?)(?: (?:to|into) (?:a )?folder)?|folders?)$/i.test(
-        query.data.topic ?? query.data.search ?? "",
-      )) return reply(help);
+      if (!query.success) return;
+      const words = (query.data.topic ?? query.data.search ?? "").trim().replace(/\s+/g, " ");
+      const folderQuery = /^(?:host\.)?(?:(?:upload|file|document)[- ]folders?|(?:list|organize|move|rename|create|remove)(?: a| an| empty| uploaded| model| upload)? (?:folders?|files?|documents?)(?: (?:to|into) (?:a )?folder)?|folders?)$/i;
+      // Explicit inventory requests only. Leave upload, markup and general assetRef searches to their own guides.
+      const inventory = /^(?:(?:list|show|find) (?:model|project|shared|existing|uploaded)|shared|existing|uploaded) (?:files?|drawings?|documents?|pdfs?|pdf files?)$/i;
+      const identifiers = /^(?:(?:list|show|find) )?(?:file|pdf) (?:ids?|assetrefs?)$/i;
+      if (folderQuery.test(words) || inventory.test(words) || identifiers.test(words) || /^(?:list|show|find) pdfs?$/i.test(words)) return reply(help);
     }
     if (["bim_check_output", "bim_run_script", "bim_apply_output"].includes(tool) && reserved.safeParse(args).success) return handle(tool, args, extra);
     return undefined;

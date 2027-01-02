@@ -14,7 +14,7 @@
  *  5. Sloped drain `height` documentation (`bim_script_reference`) & resolved
  *     `RouteHandle.startHeight` / `endHeight` for `with_points` and `against_points`.
  */
-import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, validateModel, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, DEFAULT_SETTINGS, evaluateDiagram, executeCommand, validateModel, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { plumbingDiagramGraph, layoutDwvRiser } from "@permitzip/bim-pack-plumbing";
 import { serverProtocol } from "@permitzip/bim-sync";
@@ -22,6 +22,7 @@ import {
   building,
   checks,
   defineScript,
+  documents,
   equipment,
   parts,
   plumbing,
@@ -73,6 +74,41 @@ async function runAndApply(script: ScriptDefinition, initial: ModelState = baseM
 }
 
 describe("Issue #1122 — drain routing outfall, cross-level connectInto, fitting ports, pump inlet, and RouteHandle heights", () => {
+  it("shows open grease and sanitary drains without inventing a sewer destination", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+        for (const [kind, y] of [["grease_waste", 0], ["sanitary", 5]] as const) {
+          routes.along(ctx, {
+            id: "pipe-" + kind, level, domain: "pipe", size: routes.pipe(inch(3), "pvc"),
+            system: { id: "sys-" + kind, kind, name: kind === "grease_waste" ? "Grease waste" : "Sanitary" },
+            height: ft(-2), slope: { rise: inch(0.25), per: ft(1) },
+            points: [{ x: ft(0), y: ft(y) }, { x: ft(10), y: ft(y) }],
+          });
+        }
+        for (const single of [true, false]) {
+          const id = single ? "grease-only" : "combined";
+          documents.diagram(ctx, { id, name: id, kind: "plumbing_riser", hints: {
+            detail: "schematic", pipeLabels: ["size"], showLoads: false,
+            systemKinds: single ? ["grease_waste"] : ["grease_waste", "sanitary"],
+          } });
+        }
+      },
+    });
+    const result = await runAndApply(script);
+    if (result.status !== "ok") throw new Error(result.message);
+    for (const id of ["grease-only", "combined"]) {
+      const view = result.model.elements[id];
+      if (view?.kind !== "view") throw new Error("missing riser " + id);
+      const labels = evaluateDiagram(result.model.elements, view, "imperial")?.items.flatMap(item => item.shape === "text" ? (item.note?.paragraphs ?? []).map(p => p.runs.map(r => r.text).join("")) : []);
+      expect(labels?.join(" ")).not.toContain("TO SEWER");
+      expect(labels?.filter(t => t === "NO OUTFALL CONNECTED")).toHaveLength(id === "combined" ? 2 : 1);
+    }
+  });
+
   it("1. Drain outfall terminal supports storm/sewer/receptor/existing destinations, sizing, riser diagram (no NO OUTFALL CONNECTED), and zero open ends", async () => {
     const script = defineScript({
       kind: "layout",

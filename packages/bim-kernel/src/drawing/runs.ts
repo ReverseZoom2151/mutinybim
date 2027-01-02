@@ -970,11 +970,17 @@ function placeRunLabel(modelBase: Vec2, text: string, sizeMm: number, scaleMmPer
   ];
   // In dense views keep the first symbol-free site if no candidate clears both layers.
   let fallback: Vec2 | undefined;
+  let pastCrop: Vec2 | undefined;
   for (const c of candidates) {
     const b = boxAt(c);
     if (!taken.overlaps(b) && !masksName(c)) {
       if (codes?.overlaps(b)) {
         fallback ??= c;
+        continue;
+      }
+      // Keep a clear spot beyond the crop only if no visible slot works.
+      if (!inClip(b)) {
+        pastCrop ??= c;
         continue;
       }
       taken.add(asWords(b));
@@ -990,8 +996,9 @@ function placeRunLabel(modelBase: Vec2, text: string, sizeMm: number, scaleMmPer
       return { at: page.from(opposite), size: sizeMm };
     }
   }
-  // In crowded views, try the outer slots before masking a room name or another label.
-  if (!fallback && (masksName(base) || taken.overlapsWords(boxAt(base)))) {
+  // A symbol-free fallback still covers an inline code. Try the outer slots
+  // before masking that code, a room name or another label.
+  if (pastCrop || fallback || masksName(base) || taken.overlapsWords(boxAt(base))) {
     // A long label can skip a narrow clear slot when every horizontal move
     // scales with its width. Also try one paper step beside each adjacent row.
     const stride = halfW * 1.2;
@@ -1010,9 +1017,9 @@ function placeRunLabel(modelBase: Vec2, text: string, sizeMm: number, scaleMmPer
   }
   // A large symbol may enclose every candidate. Keep the tag close to
   // the run, but favour the gap between symbols over the middle of a symbol.
-  let at = fallback ?? base;
+  let at = pastCrop ?? fallback ?? base;
   let size = sizeMm;
-  if (!fallback && opposite && codes?.overlaps(boxAt(opposite))) {
+  if (!pastCrop && !fallback && opposite && codes?.overlaps(boxAt(opposite))) {
     // Compare fractional coverage so small lettering is only used if it clears
     // extra geometry. Never reduce below the inline code's own text height.
     const score = (box: PartLabelBox) => taken.overlapArea(box) / ((box.max.x - box.min.x) * (box.max.y - box.min.y));
