@@ -12,9 +12,13 @@ export {
   type ApplyVerification, type ApprovalTrail, type PersonAsker, type Rehearsal,
 } from "./approval";
 export {
-  AGENT_TASK_CLASSES, agentSystemPrompt, CUT_OFF_CALLS, DIGEST_HEAD, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, toolData, toolResultText, trimContext, type AgentApply, type AgentEvent,
+  AGENT_TASK_CLASSES, agentMode, agentSystemPrompt, CUT_OFF_CALLS, DIGEST_HEAD, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, toolData, toolResultText, trimContext, type AgentApply, type AgentEvent,
   type AgentOptions, type AgentResult,
 } from "./loop";
+export {
+  DEFAULT_TEXT_REPAIRS, MAX_TEXT_REPAIRS, referenceSearchOf, scriptBlockOf, scriptBlockWords, TEXT_REFERENCE_CHARS, TEXT_SUMMARY_INSTRUCTION,
+  textModeSystemPrompt, type ScriptBlock, type ScriptBlockRefusal,
+} from "./text-mode";
 export { DEFAULT_MAX_REPLANS, REPLAN_LINES, remainingWork, type AgentReplan } from "./replan";
 export {
   applyEvidence, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_MAX_PAGES, READ_BACK_TIMEOUT_MS, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type AgentReadBack, type ApplyEvidence,

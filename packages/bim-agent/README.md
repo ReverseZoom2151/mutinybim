@@ -170,6 +170,35 @@ to the summary when a problem stops the run. If the run ends before a tool
 succeeds after three identical failures, the summary keeps that diagnostic
 even if the AI ran out of steps or budget while revising its plan.
 
+## Text mode: models that cannot call tools
+
+When any profile the run may be routed to says `toolCalls: false`, the run
+uses text mode (`mode: "auto"`, the default; `mode: "tools"` or `"text"`
+forces one). The same core tools, runner and sandbox do the work; only the
+harness calls them:
+
+1. It searches `bim_script_reference` on the task, opens the first example the
+   search names, and puts both in the first prompt as tool data.
+2. It takes exactly one fenced script block (`ts`, `typescript`, `js` or no
+   label) from the reply. No block, several, one that never closes, or an empty
+   one is refused by name (`no_script_block`, `several_script_blocks`,
+   `unclosed_script_block`, `empty_script_block`), and the model is told why.
+3. It sends the script to `bim_check_output`, then previews it with
+   `bim_run_script`. A refused reply, a failed check or a failed preview gets a
+   repair turn, at most `maxRepairs` (default 3, at most 8). Only the latest
+   attempt and its findings go back, so the prompt stays one exchange long.
+   When the turns run out, the run stops with reason `problem` and nothing is
+   applied.
+4. A clean preview that changes the model is sent to `bim_apply_output` once,
+   with the preview's own arguments and the run's AgentRun. The host's
+   approval gate decides, as in tool mode. A report-only script is never
+   applied.
+5. One last call turns the preview's report into the answer. A claim the apply
+   records do not support is replaced by what they say.
+
+Text mode makes no plan call and does no history search or reads of kept
+answers.
+
 ## Approval
 
 The agent never approves its own edits. The host owns the gate; the loop's

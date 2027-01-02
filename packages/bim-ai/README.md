@@ -84,6 +84,14 @@ Every fact has a `sources` entry: a public document or `assumed: …` with
 the reason. Pass your own exact profiles in
 `createAiClient({ profiles })`; they are checked first.
 
+A model that cannot call tools (a code model served without tool calling, for
+example) is marked `toolCalls: false`. Make one with
+`textOnlyProfile(findProfile(stack, model), source)`, which keeps every other
+fact and records the source. A request that defines tools for it is refused
+before it is sent. `client.profilesFor(task)` lists the profiles a task class
+may reach, fallbacks included, so a caller can pick a mode without sending
+anything. Every built-in profile can call tools.
+
 Before anything is sent, `shapeRequest` repairs what it can (a level the model
 does not take, refused sampling, a forced tool choice, too many output tokens,
 a schema in the wrong dialect, reasoning data from another model) and the

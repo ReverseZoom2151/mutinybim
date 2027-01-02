@@ -87,6 +87,12 @@ export interface LlmProfile {
     /** Anthropic Messages: stream tool input as it is written (`eager_input_streaming`). */
     readonly eagerInputStreaming?: boolean;
   };
+  /**
+   * false: the model cannot call tools (a code model served without tool calling, for example). A request that defines
+   * tools is refused before it is sent, and bim-agent runs such a model in text mode: the harness looks things up
+   * itself and takes one script block from each reply. Absent or true: the model can call tools.
+   */
+  readonly toolCalls?: boolean;
   readonly input: { readonly image: boolean; readonly pdf: boolean };
   /** "breakpoints": the vendor caches only at marked points (Claude); "automatic": prefix caching; "none". */
   readonly cache: "breakpoints" | "automatic" | "none";
@@ -338,6 +344,21 @@ export function findProfile(stack: string, model: string, profiles: readonly Llm
     ...fallback, model: bare, id: `${fallback.stack}/${bare}`,
     sources: { ...fallback.sources, matched: `assumed: ${model} treated as ${fallback.id} by name` },
   };
+}
+
+/** Whether the profile's model can call tools (see `LlmProfile.toolCalls`). */
+export function callsTools(profile: LlmProfile): boolean {
+  return profile.toolCalls !== false;
+}
+
+/**
+ * A copy of `profile` for a model that cannot call tools, behind the same stack: every other fact is kept. `source`
+ * says how that is known (a model card, or "assumed: ..."), as every fact in a profile does. Pass the copy in the
+ * client's `profiles` (it is matched before the built-in ones), or name it with an endpoint model's `profileId`.
+ */
+export function textOnlyProfile(profile: LlmProfile, source: string): LlmProfile {
+  if (!source.trim()) throw new Error("textOnlyProfile needs a source for the fact that the model cannot call tools");
+  return { ...profile, toolCalls: false, sources: { ...profile.sources, toolCalls: source } };
 }
 
 /** A profile by its id, or undefined. */

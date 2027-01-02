@@ -18,9 +18,10 @@
 import { fallbackSummary, overstatesSaves, savedOutcome, uncertainApply, type LibraryWrite } from "./summary";
 export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
-import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
-import { verificationOf, type AgentScript } from "./approval";
-import { applyEvidence, outcomeLine, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type ApplyEvidence } from "./outcome";
+import { callsTools, isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
+import type { AgentScript } from "./approval";
+import { applyLine, applyRecordOf, statusOf } from "./apply-record";
+import { outcomeLine, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type ApplyEvidence } from "./outcome";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
@@ -32,6 +33,7 @@ import {
 } from "./history";
 import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 import { RunRecorder, sha384Of, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
+import { runTextLoop } from "./text-mode";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -154,6 +156,14 @@ export interface AgentOptions {
    * applies and the outcome, cleaned of keys, tokens and local paths. `onEntry` sees each entry as it is made. Off by default.
    */
   readonly record?: AgentRecordOptions | true;
+  /**
+   * How the LLM drives the tools. "tools": it calls them. "text": it cannot call tools, so the run looks things up
+   * itself, takes one script block from each reply, checks and previews it, and sends a clean preview for approval
+   * (text-mode.ts). "auto" (default): "text" when any profile the run may be routed to says `toolCalls: false`.
+   */
+  readonly mode?: "auto" | "tools" | "text";
+  /** Text mode: repair turns after a refused reply, a failed check or a failed preview (default 3, at most 8). */
+  readonly maxRepairs?: number;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -365,8 +375,6 @@ function failureOf(name: string, answer: ToolAnswer): string | null {
   return null;
 }
 
-const statusOf = (a: ToolAnswer) => (typeof a.body.status === "string" ? a.body.status : null);
-
 function toolLine(name: string, answer: ToolAnswer): string {
   const b = answer.body;
   if (name === AGENT_TOOLS.check) {
@@ -393,7 +401,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     { runId: options.state.runId, agentName: options.state.agentName, task: options.task, modelId: options.modelId },
     options.record === true ? {} : options.record,
   ) : null;
-  const result = await runLoop(options, offered, recorder);
+  const result = await (agentMode(options) === "text" ? runTextLoop(options, offered, recorder) : runLoop(options, offered, recorder));
   const withRecord = async (r: Omit<AgentResult, "record">): Promise<AgentResult> => {
     if (!recorder) return r;
     const record = recorder.finish({ ...r, outcome: r.outcome.readBack ? r.outcome : null });
@@ -410,6 +418,13 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 }
 
 type LoopResult = Omit<AgentResult, "outcome" | "record">;
+
+/** The mode a run uses: the one asked for, or in "auto" text mode when any route may reach a model that cannot call tools. */
+export function agentMode(options: Pick<AgentOptions, "mode" | "ai">): "tools" | "text" {
+  if (options.mode === "tools" || options.mode === "text") return options.mode;
+  const profiles = Object.values(AGENT_TASK_CLASSES).flatMap((task) => options.ai.profilesFor?.(task) ?? []);
+  return profiles.some((p) => !callsTools(p)) ? "text" : "tools";
+}
 
 async function runLoop(options: AgentOptions, offered: Set<string>, recorder: RunRecorder | null): Promise<LoopResult> {
   const { ai, tools, state, modelId } = options;
@@ -812,7 +827,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
           unresolved = undefined;
         }
         if (tc.name === AGENT_TOOLS.apply) {
-          const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
+          const apply = applyRecordOf(state, modelId, steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
           applies.push(apply);
           recorder?.noteApply(apply);
           afterApply = true;
@@ -886,24 +901,4 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
       if (repeat) repeat.replanned = true;
     }
   }
-
-  function recordApply(step: number, args: Record<string, unknown>, answer: ToolAnswer, agentRun: AgentRun): AgentApply {
-    const b = answer.body;
-    const status = redactSecrets(statusOf(answer) ?? (answer.isError ? "error" : "unknown"));
-    // The apply ledger enters rendering only after the edit was saved.
-    const landed = !answer.isError && (status === "saved" || (status === "pending" && (b.waiting_for === "rendering" || b.save_confirmed === true)));
-    const decision = state.decisions.at(-1);
-    const approvedBy = landed && decision?.decision.approved ? `${decision.mode}:${decision.decision.by}` : null;
-    const revision = typeof b.revision === "number" ? b.revision : typeof b.saved_revision === "number" ? b.saved_revision : null;
-    return {
-      step, modelId: typeof args.model_id === "string" ? args.model_id : modelId, status, landed, revision,
-      message: typeof b.message === "string" ? redactSecrets(b.message) : null, approvedBy,
-      verdict: verificationOf(b)?.verdict ?? null, evidence: landed ? applyEvidence(args, b) : null, agentRun,
-    };
-  }
-}
-
-function applyLine(a: AgentApply): string {
-  if (!a.landed) return `apply: ${a.status}${a.message ? `: ${a.message}` : ""}`;
-  return `apply: saved${a.revision !== null ? ` at Rev ${a.revision}` : ""}${a.approvedBy ? ` (approved by ${a.approvedBy})` : ""}${a.verdict ? `, verdict ${a.verdict}` : ""}`;
 }

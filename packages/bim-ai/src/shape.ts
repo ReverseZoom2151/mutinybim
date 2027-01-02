@@ -286,13 +286,14 @@ const isWellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\u
 
 /**
  * What a vendor would refuse in the conversation itself: tool calls without results, results without calls,
- * arguments that are not a JSON object, bad or duplicate tool names, too many tools, unpaired surrogates, empty
+ * arguments that are not a JSON object, tools for a model that cannot call them, bad or duplicate tool names, too many tools, unpaired surrogates, empty
  * assistant turns, and inputs the model does not take. An empty list means it may be sent.
  */
 export function conversationProblems(profile: LlmProfile, request: ShapedRequest): string[] {
   const problems: string[] = [];
   if (!request.messages.length) problems.push("no messages");
   const tools = request.tools ?? [];
+  if (tools.length && profile.toolCalls === false) problems.push(`${profile.id} cannot call tools; send the request without tool definitions`);
   if (tools.length > profile.tools.maxTools) problems.push(`${tools.length} tools; at most ${profile.tools.maxTools}`);
   const names = new Set<string>();
   for (const t of tools) {

@@ -24,7 +24,7 @@ import { conversationProblems, estimatePromptTokens, profileProblems, shapeReque
 import type { ByteSource } from "./sse";
 import {
   EMPTY_USAGE, type Attempt, type Dialect, type FinishReason, type LlmEvent, type LlmMessage, type LlmReply,
-  type LlmRequest, type Part, type Receipt, type Usage, type WarningCode,
+  type LlmRequest, type Part, type Receipt, type TaskClass, type Usage, type WarningCode,
 } from "./types";
 
 export interface AiFetchResponse {
@@ -64,6 +64,11 @@ export interface AiClient {
   stream(request: LlmRequest): AsyncGenerator<LlmEvent>;
   /** Assemble a reply. Observing live text opts into stream retry rules. */
   complete(request: LlmRequest, onText?: (delta: string) => void): Promise<LlmReply>;
+  /**
+   * The profiles a request of this task class may be sent to, in route order, fallbacks included. Sends nothing.
+   * Empty when no route or endpoint takes the task. Optional, so a test double need not have it.
+   */
+  profilesFor?(task?: TaskClass): readonly LlmProfile[];
 }
 
 const ADAPTERS: Partial<Record<Dialect, DialectAdapter>> = {
@@ -160,13 +165,17 @@ export function createAiClient(options: AiClientOptions): AiClient {
     return [{ endpointId: only.id, logicalId: request.logicalId ?? Object.keys(only.models)[0] ?? "" }];
   }
 
+  function profileOf(endpoint: AiEndpoint, model: AiEndpoint["models"][string]): LlmProfile | undefined {
+    return model.profileId ? profileById(model.profileId, profiles) : findProfile(endpoint.stack, model.upstreamId, profiles);
+  }
+
   function prepare(target: RouteTarget, request: LlmRequest): Prepared {
     const endpoint = endpoints.get(target.endpointId) as AiEndpoint;
     const model = endpoint.models[target.logicalId];
     if (!model) {
       throw new LlmError("unsupported", `The AI endpoint "${endpoint.id}" has no model "${target.logicalId}".`, { endpoint: endpoint.id });
     }
-    const profile = model.profileId ? profileById(model.profileId, profiles) : findProfile(endpoint.stack, model.upstreamId, profiles);
+    const profile = profileOf(endpoint, model);
     if (!profile) throw new LlmError("unsupported", `No LLM profile "${model.profileId}".`, { endpoint: endpoint.id });
     const adapter = ADAPTERS[profile.dialect];
     if (!adapter || !endpoint.dialects.includes(profile.dialect)) {
@@ -315,6 +324,24 @@ export function createAiClient(options: AiClientOptions): AiClient {
     router,
     locked: lockedTo !== undefined,
     stream: (request) => execute(request, true),
+    profilesFor(task) {
+      let targets: RouteTarget[];
+      try {
+        targets = targetsFor({ messages: [], ...(task !== undefined ? { task } : {}) });
+      } catch {
+        return [];
+      }
+      return targets.flatMap((t) => {
+        const endpoint = endpoints.get(t.endpointId);
+        const model = endpoint?.models[t.logicalId];
+        try {
+          const profile = endpoint && model ? profileOf(endpoint, model) : undefined;
+          return profile ? [profile] : [];
+        } catch {
+          return [];
+        }
+      });
+    },
     async complete(request, onText) {
       const warnings: { code: WarningCode; detail: string }[] = [];
       for await (const ev of execute(request, !!onText)) {
