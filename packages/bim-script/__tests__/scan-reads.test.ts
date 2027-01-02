@@ -6,10 +6,11 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { showcaseScanCloud } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, executeCommand, readScanCloud, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, modelSliceSchema, runScript, sliceModel, units, type ScriptOutput } from "../src";
+import { writeE57 } from "../../bim-kernel/__tests__/e57-fixtures";
 
 installFirstPartyAddOns();
 
@@ -50,6 +51,19 @@ it("preserves newer cloud metadata through the runner schema without relaxing kn
   }
   expect(modelSliceSchema.parse({ ...slice, pointClouds: [enriched] }).pointClouds?.[0]).toEqual(enriched);
   expect(modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...enriched, points: [1, 2] }] }).success).toBe(false);
+});
+
+it("keeps an E57 cloud, with its scans, through the runner schema to building.scanLinks (#5279)", async () => {
+  const e57 = readScanCloud(writeE57({ scans: [{ name: "Room", points: [[0, 0, 0], [1, 0, 0], [0, 1, 2]] }] }),
+    { id: "room-e57", label: "Room (E57)", digest: cloud.digest, format: "e57", units: "m", basis: { kind: "file_origin" }, synthetic: true });
+  const script = defineScript({ kind: "layout", reads: { levels: true, pointClouds: true }, parameters: {}, run(ctx) {
+    const [link] = building.scanLinks(ctx);
+    ctx.report("E57", { format: link?.format, points: link?.pointCount, bounds: link?.boundsMm });
+  } });
+  const slice = modelSliceSchema.parse(sliceModel(model(), script.manifest.reads, [], SERVER_FEATURES, {}, { pointClouds: [e57] }));
+  expect(slice.pointClouds?.[0]).toEqual(e57);
+  const output = (await withFeatures(() => runScript(script, { slice, values: {}, scriptHash: "sha256:scan-e57" }))) as ScriptOutput;
+  expect(JSON.stringify(output)).toContain(JSON.stringify({ format: "e57", points: 3, bounds: { min: [0, 0, 0], max: [1000, 1000, 2000] } }));
 });
 
 it("refuses a scan read the script didn't declare", async () => {

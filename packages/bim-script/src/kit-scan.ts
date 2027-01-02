@@ -67,7 +67,8 @@ export interface ScanLinkRead {
   readonly label: string;
   /** The file's content digest (`sha384:<hex>`), checked by the host before it read the file. */
   readonly digest: string;
-  readonly format: "las";
+  /** Uncompressed LAS, or E57 (cartesian points, each scan's pose applied, metres by the format). */
+  readonly format: "las" | "e57";
   readonly version: string;
   /** The unit and placement the person stated when linking it. Never read from the file. */
   readonly units: ScanUnit;

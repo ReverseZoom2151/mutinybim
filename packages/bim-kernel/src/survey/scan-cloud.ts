@@ -8,9 +8,10 @@
  * model (`ScanBasis`). Any coordinate system the file carries is cited (which records, and the WKT text if there is
  * one), never read for a unit, datum or transformation. A link without a stated unit is refused.
  *
- * Read here: uncompressed LAS 1.2–1.4, point formats 0–10, at most 10 million points and 250 MB. LAZ and E57 are not
- * read; a host converts them outside and links the uncompressed copy.
+ * Read here: uncompressed LAS 1.2–1.4, point formats 0–10, and E57 1.x with cartesian points (`readE57`), at most
+ * 10 million points and 250 MB. LAZ is not read; a host converts it outside and links the uncompressed copy.
  */
+import { E57FormatError, readE57, type E57ScanRead } from "./scan-e57";
 
 export const SCAN_LIMITS = {
   /** The most bytes a linked file may have. */
@@ -38,6 +39,9 @@ export type ScanBasis =
   | { readonly kind: "file_origin" }
   | { readonly kind: "stated"; readonly translationMm: { readonly x: number; readonly y: number; readonly z: number }; readonly rotationDeg: number };
 
+/** The file formats read: uncompressed LAS, and E57 (whose coordinates are metres by the format, so its link states m). */
+export type ScanFormat = "las" | "e57";
+
 /** A point cloud a host links to a model: the file by digest, and what the person stated about it. */
 export interface ScanLink {
   /** The link's id, as a script names it (`reads.pointClouds`). */
@@ -45,7 +49,7 @@ export interface ScanLink {
   readonly label: string;
   /** The file's content digest (`sha384:<hex>`). A host checks the bytes against it before reading. */
   readonly digest: string;
-  readonly format: "las";
+  readonly format: ScanFormat;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;
   /** Says the cloud is made up (a demo), so nothing reads it as a survey of a real building. */
@@ -66,8 +70,9 @@ export interface ScanCloud {
   readonly linkId: string;
   readonly label: string;
   readonly digest: string;
-  readonly format: "las";
+  readonly format: ScanFormat;
   readonly version: string;
+  /** The LAS point data record format; 0 for E57. */
   readonly pointFormat: number;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;
@@ -75,7 +80,7 @@ export interface ScanCloud {
   readonly crs: ScanCrsCitation;
   /** Points in the file. */
   readonly pointCount: number;
-  /** The file header's box, in the file's own unit and frame. */
+  /** The file header's box, in the file's own unit and frame. For E57, the box of the points read, after each scan's pose. */
   readonly headerBounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
   /** Sample spacing: one point kept per cube of this size, mm. */
   readonly voxelMm: number;
@@ -85,6 +90,8 @@ export interface ScanCloud {
   readonly points: readonly number[];
   /** Optional sRGB bytes, one red, green, blue triple per point in sample order. */
   readonly colorsRgb?: readonly number[];
+  /** E57 only: each scan the file holds, with its record count, coordinate encoding and pose as written. */
+  readonly scans?: readonly E57ScanRead[];
 }
 
 // Byte offset of the first little-endian RGB channel within each LAS point format.
@@ -100,7 +107,8 @@ export class ScanReadError extends Error {
 export function scanLinkProblem(link: ScanLink): string | null {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(link.id)) return "A point cloud link id is 1 to 64 lowercase letters, digits, dots, dashes or underscores.";
   if (!/^sha384:[0-9a-f]{96}$/.test(link.digest)) return `Point cloud ${link.id}: give the file's digest as sha384:<96 hex digits>.`;
-  if (link.format !== "las") return `Point cloud ${link.id}: only uncompressed LAS is read. Convert LAZ or E57 outside MutinyBIM and link the LAS copy.`;
+  if (link.format !== "las" && link.format !== "e57") return `Point cloud ${link.id}: only uncompressed LAS and E57 are read. Convert LAZ or other formats outside MutinyBIM and link a LAS copy.`;
+  if (link.format === "e57" && link.units !== "m") return `Point cloud ${link.id}: E57 coordinates are metres by the format. Link it with units m.`;
   if (!SCAN_UNITS.includes(link.units)) return `Point cloud ${link.id}: state the unit its coordinates are in (m, mm, ft or us_ft). It is never guessed from the file.`;
   const b = link.basis;
   if (!b || (b.kind !== "file_origin" && b.kind !== "stated")) return `Point cloud ${link.id}: state how it sits in the model: file_origin, or a translation and rotation.`;
@@ -113,14 +121,110 @@ export function scanLinkProblem(link: ScanLink): string | null {
 
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
+type SampleLimits = { readonly samplePoints?: number; readonly voxelMm?: number };
+
 /**
- * Reads a linked LAS file into a bounded sample in model mm. The caller checked the bytes against `link.digest`.
+ * The sample: one point per voxel, the first the file lists; the voxel doubles until the sample fits. `add` takes a
+ * point in the file's unit and frame, with a tag the caller reads its colour from at the end.
+ */
+function voxelSampler(link: ScanLink, limits: SampleLimits) {
+  const unit = MM_PER_UNIT[link.units];
+  const basis = link.basis;
+  const turn = basis.kind === "stated" ? (basis.rotationDeg * Math.PI) / 180 : 0;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const tx = basis.kind === "stated" ? basis.translationMm.x : 0;
+  const ty = basis.kind === "stated" ? basis.translationMm.y : 0;
+  const tz = basis.kind === "stated" ? basis.translationMm.z : 0;
+  const cap = Math.max(100, Math.min(SCAN_LIMITS.samplePoints, Math.floor(limits.samplePoints ?? SCAN_LIMITS.samplePoints)));
+  let voxel = Math.max(SCAN_LIMITS.minVoxelMm, limits.voxelMm ?? 20);
+  // Retain the tag through every grid change. Only the final representatives need colour decoding.
+  type Sample = [x: number, y: number, z: number, tag: number];
+  let kept = new Map<string, Sample>();
+  const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / voxel)},${Math.floor(y / voxel)},${Math.floor(z / voxel)}`;
+  const rebucket = () => {
+    voxel *= 2;
+    const next = new Map<string, Sample>();
+    for (const p of kept.values()) {
+      const k = keyOf(p[0], p[1], p[2]);
+      if (!next.has(k)) next.set(k, p);
+    }
+    kept = next;
+  };
+  return {
+    add(fileX: number, fileY: number, fileZ: number, tag: number): void {
+      const fx = fileX * unit;
+      const fy = fileY * unit;
+      const fz = fileZ * unit;
+      const x = fx * cos - fy * sin + tx;
+      const y = fx * sin + fy * cos + ty;
+      const z = fz + tz;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > SCAN_LIMITS.extentMm || Math.abs(y) > SCAN_LIMITS.extentMm || Math.abs(z) > SCAN_LIMITS.extentMm) {
+        throw new ScanReadError(`Point cloud ${link.id} lands more than 100 km from the model origin under the stated unit and basis. State a translation that brings it to the model.`);
+      }
+      const k = keyOf(x, y, z);
+      if (!kept.has(k)) {
+        kept.set(k, [x, y, z, tag]);
+        while (kept.size > cap) rebucket();
+      }
+    },
+    finish(colorOf?: (tag: number) => readonly [number, number, number]) {
+      const colorsRgb: number[] = [];
+      const points: number[] = [];
+      const min: [number, number, number] = [Infinity, Infinity, Infinity];
+      const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+      for (const p of kept.values()) {
+        if (colorOf) colorsRgb.push(...colorOf(p[3]));
+        for (let axis = 0; axis < 3; axis++) {
+          const v = Math.round((p[axis] ?? 0) * 10) / 10;
+          points.push(v);
+          if (v < (min[axis] ?? 0)) min[axis] = v;
+          if (v > (max[axis] ?? 0)) max[axis] = v;
+        }
+      }
+      return { voxelMm: voxel, boundsMm: { min, max }, points, ...(colorOf ? { colorsRgb } : {}) };
+    },
+  };
+}
+
+/** An E57 file's valid cartesian points, after each scan's pose, sampled as a LAS file's are. */
+function readE57Cloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits): ScanCloud {
+  const sampler = voxelSampler(link, limits);
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+  const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  let file;
+  try {
+    file = readE57(bytes, (x, y, z, rgb) => {
+      sampler.add(x, y, z, rgb);
+      lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
+      hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); hi[2] = Math.max(hi[2], z);
+    }, { maxRecords: SCAN_LIMITS.points });
+  } catch (err) {
+    if (err instanceof E57FormatError) throw new ScanReadError(`Point cloud ${link.id} ${err.message}`);
+    throw err;
+  }
+  const pointCount = file.scans.reduce((n, s) => n + s.points, 0);
+  if (pointCount < 1) throw new ScanReadError(`Point cloud ${link.id} holds no valid cartesian points.`);
+  const colored = file.scans.some((s) => s.color);
+  // A scan without colour, among scans with it, shows grey.
+  const sample = sampler.finish(colored ? (tag) => (tag < 0 ? [128, 128, 128] : [(tag >> 16) & 255, (tag >> 8) & 255, tag & 255]) : undefined);
+  return {
+    linkId: link.id, label: link.label, digest: link.digest, format: "e57", version: file.version, pointFormat: 0,
+    units: link.units, basis: link.basis, synthetic: link.synthetic === true,
+    crs: { records: [], wkt: file.coordinateMetadata, interpreted: false },
+    pointCount, headerBounds: { min: lo, max: hi }, ...sample, scans: file.scans,
+  };
+}
+
+/**
+ * Reads a linked LAS or E57 file into a bounded sample in model mm. The caller checked the bytes against `link.digest`.
  * Throws `ScanReadError` with the reason in words.
  */
-export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { readonly samplePoints?: number; readonly voxelMm?: number } = {}): ScanCloud {
+export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits = {}): ScanCloud {
   const problem = scanLinkProblem(link);
   if (problem) throw new ScanReadError(problem);
   if (bytes.byteLength > SCAN_LIMITS.bytes) throw new ScanReadError(`Point cloud ${link.id} is over 250 MB. Thin it outside MutinyBIM and link the smaller copy.`);
+  if (link.format === "e57") return readE57Cloud(bytes, link, limits);
   if (bytes.byteLength < 227 || String.fromCharCode((bytes[0] ?? 0), (bytes[1] ?? 0), (bytes[2] ?? 0), (bytes[3] ?? 0)) !== "LASF") throw new ScanReadError(`Point cloud ${link.id} is not a LAS file.`);
   const h = view(bytes);
   const minor = h.getUint8(25);
@@ -188,70 +292,23 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     }
   }
 
-  // The sample: one point per voxel, the first the file lists; the voxel doubles until the sample fits.
-  const unit = MM_PER_UNIT[link.units];
-  const basis = link.basis;
-  const turn = basis.kind === "stated" ? (basis.rotationDeg * Math.PI) / 180 : 0;
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
-  const tx = basis.kind === "stated" ? basis.translationMm.x : 0;
-  const ty = basis.kind === "stated" ? basis.translationMm.y : 0;
-  const tz = basis.kind === "stated" ? basis.translationMm.z : 0;
-  const cap = Math.max(100, Math.min(SCAN_LIMITS.samplePoints, Math.floor(limits.samplePoints ?? SCAN_LIMITS.samplePoints)));
-  let voxel = Math.max(SCAN_LIMITS.minVoxelMm, limits.voxelMm ?? 20);
-  // Retain the record offset through every grid change. Only the final representatives need colour decoding.
-  type Sample = [x: number, y: number, z: number, record: number];
-  let kept = new Map<string, Sample>();
-  const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / voxel)},${Math.floor(y / voxel)},${Math.floor(z / voxel)}`;
-  const rebucket = () => {
-    voxel *= 2;
-    const next = new Map<string, Sample>();
-    for (const p of kept.values()) {
-      const k = keyOf(p[0], p[1], p[2]);
-      if (!next.has(k)) next.set(k, p);
-    }
-    kept = next;
-  };
+  const sampler = voxelSampler(link, limits);
   for (let i = 0, at = dataAt; i < pointCount; i++, at += length) {
-    const fx = (h.getInt32(at, true) * (scale[0] ?? 0) + (offset[0] ?? 0)) * unit;
-    const fy = (h.getInt32(at + 4, true) * (scale[1] ?? 0) + (offset[1] ?? 0)) * unit;
-    const fz = (h.getInt32(at + 8, true) * (scale[2] ?? 0) + (offset[2] ?? 0)) * unit;
-    const x = fx * cos - fy * sin + tx;
-    const y = fx * sin + fy * cos + ty;
-    const z = fz + tz;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > SCAN_LIMITS.extentMm || Math.abs(y) > SCAN_LIMITS.extentMm || Math.abs(z) > SCAN_LIMITS.extentMm) {
-      throw new ScanReadError(`Point cloud ${link.id} lands more than 100 km from the model origin under the stated unit and basis. State a translation that brings it to the model.`);
-    }
-    const k = keyOf(x, y, z);
-    if (!kept.has(k)) {
-      kept.set(k, [x, y, z, at]);
-      while (kept.size > cap) rebucket();
-    }
+    sampler.add(
+      h.getInt32(at, true) * (scale[0] ?? 0) + (offset[0] ?? 0),
+      h.getInt32(at + 4, true) * (scale[1] ?? 0) + (offset[1] ?? 0),
+      h.getInt32(at + 8, true) * (scale[2] ?? 0) + (offset[2] ?? 0),
+      at,
+    );
   }
   const rgbAt = RGB_OFFSET[rawFormat];
-  const colorsRgb: number[] = [];
-  const points: number[] = [];
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const p of kept.values()) {
-    if (rgbAt !== undefined) {
-      // Use the high byte of each 16-bit channel. Leave near infrared and extra bytes alone.
-      const at = p[3] + rgbAt;
-      colorsRgb.push(h.getUint8(at + 1), h.getUint8(at + 3), h.getUint8(at + 5));
-    }
-    for (let axis = 0; axis < 3; axis++) {
-      const v = Math.round((p[axis] ?? 0) * 10) / 10;
-      points.push(v);
-      if (v < (min[axis] ?? 0)) min[axis] = v;
-      if (v > (max[axis] ?? 0)) max[axis] = v;
-    }
-  }
+  // Use the high byte of each 16-bit channel. Leave near infrared and extra bytes alone.
+  const sample = sampler.finish(rgbAt === undefined ? undefined : (at) => [h.getUint8(at + rgbAt + 1), h.getUint8(at + rgbAt + 3), h.getUint8(at + rgbAt + 5)]);
   return {
     linkId: link.id, label: link.label, digest: link.digest, format: "las", version: `1.${minor}`, pointFormat: rawFormat,
     units: link.units, basis: link.basis, synthetic: link.synthetic === true,
     crs: { records, wkt, interpreted: false },
-    pointCount, headerBounds: { min: headerMin, max: headerMax }, voxelMm: voxel, boundsMm: { min, max }, points,
-    ...(rgbAt !== undefined ? { colorsRgb } : {}),
+    pointCount, headerBounds: { min: headerMin, max: headerMax }, ...sample,
   };
 }
 

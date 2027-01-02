@@ -8383,7 +8383,8 @@ export interface ScanLinkRead {
   readonly label: string;
   /** sha384:<hex>, checked by the host before it read the file. */
   readonly digest: string;
-  readonly format: "las";
+  /** Uncompressed LAS, or E57 (cartesian points, each scan's pose applied). */
+  readonly format: "las" | "e57";
   readonly version: string;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;

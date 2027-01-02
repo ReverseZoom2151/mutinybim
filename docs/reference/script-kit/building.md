@@ -3080,7 +3080,7 @@ export default defineScript({
 
 ## building.scanOverlay
 
-Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres. For LAS scans with color, `colorsRgb` holds sRGB bytes in matching triples (0–255). The host has already applied the stated units and placement. Use `boundsMm` to check its position. Includes the same metadata as `building.scanLinks` and the same bounded sample (up to 60,000 points) used by `building.scanSlice`. Declare `reads: { pointClouds: true }` or the link ids. Read only. The script gets no file path and creates no model elements.
+Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres. For LAS and E57 scans with color, `colorsRgb` holds sRGB bytes in matching triples (0–255). The host has already applied the stated units and placement. Use `boundsMm` to check its position. Includes the same metadata as `building.scanLinks` and the same bounded sample (up to 60,000 points) used by `building.scanSlice`. Declare `reads: { pointClouds: true }` or the link ids. Read only. The script gets no file path and creates no model elements.
 
 ```ts
 scanOverlay(ctx: ScriptContext, spec: { readonly link: string }): ScanOverlay
