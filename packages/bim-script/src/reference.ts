@@ -8428,6 +8428,34 @@ export interface FitWallsSpec {
   readonly faceTolerance?: Measure;
   readonly gap?: Measure;
 }
+/** Tolerances for building.joinWallCandidates. angle is in degrees. */
+export interface JoinWallCandidatesSpec {
+  readonly angle?: number;
+  readonly lateral?: Measure;
+  readonly gap?: Measure;
+  readonly snap?: Measure;
+  readonly extend?: Measure;
+}
+/** A wall after the join, with the indices of the candidates it was made of. */
+export interface JoinedWallCandidate extends WallCandidate {
+  readonly sources: readonly number[];
+}
+export type WallEnd = "start" | "end";
+/** L: an end of each, at an angle. T: the end of walls[0] on walls[1]. I: ends in line. */
+export interface WallJunction {
+  readonly kind: "L" | "T" | "I";
+  readonly walls: readonly [number, number];
+  readonly at: { readonly x: number; readonly y: number };
+}
+/** What building.joinWallCandidates joined and left open. Wall indices point into walls. */
+export interface JoinWallCandidatesReport {
+  readonly walls: readonly JoinedWallCandidate[];
+  readonly merged: readonly { readonly wall: number; readonly sources: readonly number[]; readonly gapsMm: readonly number[] }[];
+  readonly moved: readonly { readonly kind: "snap" | "extend"; readonly wall: number; readonly end: WallEnd; readonly to: number; readonly movedMm: number; readonly atMm: { readonly x: number; readonly y: number } }[];
+  readonly junctions: readonly WallJunction[];
+  readonly open: readonly { readonly wall: number; readonly end: WallEnd; readonly atMm: { readonly x: number; readonly y: number } }[];
+  readonly tolerances: { readonly angleDeg: number; readonly lateralMm: number; readonly gapMm: number; readonly snapMm: number; readonly extendMm: number };
+}
 export type HorizontalPlaneRole = "floor" | "ceiling" | "horizontal";
 export interface FitHorizontalPlanesSpec {
   readonly link: string;

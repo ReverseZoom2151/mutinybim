@@ -3434,6 +3434,14 @@ export default defineScript({
     searchPhrases: ["walls from a point cloud", "trace walls over a scan", "model existing walls from a scan", "scan to BIM"],
   },
   {
+    name: "building.joinWallCandidates",
+    summary: "Join wall candidates from `building.fitWalls` before they are placed. Three steps, adapted from Cloud2BIM (Zbirovský and Nežerka, Automation in Construction 177, 2025): collinear pieces merge when they are within `angle` (default 3°), their ends sit within `lateral` (25 mm) of the longer piece's line, their thickness and faces seen agree, and the gap along the line is at most `gap` (400 mm; a door is wider, so pass more to bridge one); an end within `snap` (200 mm, half the thickest wall) of where its line crosses another wall's line moves there, so L corners and T junctions meet on the axes; an end still on no wall runs on along its own line, at most `extend` (500 mm, 0 turns it off), to a wall it meets or to a corner another open end also runs to. Returns `walls` (longest first, each ready for `building.wall`, with `sources`: the candidate indices it came from) and a report: `merged`, `moved` (each snap or extension with how far and onto which wall), `junctions` (L, T or I) and `open`, each end that meets no other wall. Deterministic, and the candidates' order doesn't change the result. Proposes only: nothing is placed.",
+    signature: "joinWallCandidates(ctx: ScriptContext, candidates: readonly WallCandidate[], spec?: JoinWallCandidatesSpec): JoinWallCandidatesReport",
+    example: kitExampleSource("scan-join-walls"),
+    topics: ["point cloud", "scan to model", "join walls", "wall junctions", "snap wall ends", "merge walls", "wall candidates", "corners", "T junction", "L corner", "existing walls"],
+    searchPhrases: ["join wall candidates", "close the corners of walls from a scan", "merge wall pieces split by a door", "snap walls to each other", "connect fitted walls"],
+  },
+  {
     name: "building.fitHorizontalPlanes",
     summary: "Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending. Clusters horizontal point bands (default `binHeight` 40 mm), filters vertical wall scanlines using 2D horizontal grid coverage (`gridCell`, default 250 mm), and returns each plane's fitted `elevation` and `elevationMm`, vertical RMS `residualMm`, `pointCount`, `bounds`, `outline` polygon points ready for `building.floor` or `building.ceiling`, `outlineMm`, `areaMm2`, 0 to 1 `confidence`, and suggested `role` (`\"floor\"` when points sit predominantly above, `\"ceiling\"` when predominantly below, or `\"horizontal\"` when ambiguous — never silently guessed). Optional `minElevation` and `maxElevation` measure above `level` when given, else model zero. Read-only: proposes only, never mutates the model.",
     signature: "fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[]",

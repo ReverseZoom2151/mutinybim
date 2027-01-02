@@ -71,6 +71,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.scanOverlay`](#buildingscanoverlay): Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
+- [`building.joinWallCandidates`](#buildingjoinwallcandidates): Join wall candidates from `building.fitWalls` before they are placed.
 - [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
 - [`building.fitWallOpenings`](#buildingfitwallopenings): Candidate door, window and cased openings fitted from voids in a wall's scan points.
 - [`building.scanDeviation`](#buildingscandeviation): How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points.
@@ -3172,6 +3173,66 @@ export default defineScript({
     const cut = building.scanSlice(ctx, { link: "showcase-scan", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
     const candidates = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
     ctx.report("Wall candidates", candidates.map((c) => ({ length: c.lengthMm, thickness: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face", confidence: c.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.joinWallCandidates
+
+Join wall candidates from `building.fitWalls` before they are placed. Three steps, adapted from Cloud2BIM (Zbirovský and Nežerka, Automation in Construction 177, 2025): collinear pieces merge when they are within `angle` (default 3°), their ends sit within `lateral` (25 mm) of the longer piece's line, their thickness and faces seen agree, and the gap along the line is at most `gap` (400 mm; a door is wider, so pass more to bridge one); an end within `snap` (200 mm, half the thickest wall) of where its line crosses another wall's line moves there, so L corners and T junctions meet on the axes; an end still on no wall runs on along its own line, at most `extend` (500 mm, 0 turns it off), to a wall it meets or to a corner another open end also runs to. Returns `walls` (longest first, each ready for `building.wall`, with `sources`: the candidate indices it came from) and a report: `merged`, `moved` (each snap or extension with how far and onto which wall), `junctions` (L, T or I) and `open`, each end that meets no other wall. Deterministic, and the candidates' order doesn't change the result. Proposes only: nothing is placed.
+
+```ts
+joinWallCandidates(ctx: ScriptContext, candidates: readonly WallCandidate[], spec?: JoinWallCandidatesSpec): JoinWallCandidatesReport
+```
+
+Topics: point cloud, scan to model, join walls, wall junctions, snap wall ends, merge walls, wall candidates, corners, T junction, L corner, existing walls
+
+Search phrases: join wall candidates, close the corners of walls from a scan, merge wall pieces split by a door, snap walls to each other, connect fitted walls
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Scan to walls, joined: fit walls to a linked point cloud, join them at their corners and across a door, and place them. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // The host checks the linked file against its digest and sends a bounded sample with the run: the script opens no file.
+  reads: { levels: true, pointClouds: ["showcase-scan"] },
+  parameters: { place: { type: "boolean", label: "Place the joined walls both faces were seen for", default: true } },
+  run(ctx, { place }) {
+    const [scan] = building.scanLinks(ctx);
+    if (!scan) {
+      ctx.report("Join wall candidates", "This host links no point cloud named showcase-scan to the model.");
+      return;
+    }
+    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const cut = building.scanSlice(ctx, { link: scan.link, level, at: units.m(1.2), thickness: units.mm(100) });
+    const candidates = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
+    // The partition's door splits it in two: a 1 m gap lets its halves merge. The corners are a few mm apart, and the
+    // partition stops about 100 mm short of the outer walls: snapping moves those ends onto the axes they meet.
+    const joined = building.joinWallCandidates(ctx, candidates, { gap: units.m(1) });
+    ctx.report("Joined walls", joined.walls.map((w, i) => ({
+      no: i + 1, from: [units.in_(w.from.x, "mm"), units.in_(w.from.y, "mm")], to: [units.in_(w.to.x, "mm"), units.in_(w.to.y, "mm")],
+      lengthMm: w.lengthMm, thicknessMm: w.thickness ? Math.round(units.in_(w.thickness, "mm")) : "one face seen",
+      fromCandidates: w.sources.map((s) => s + 1),
+    })));
+    ctx.report("Merged", joined.merged);
+    ctx.report("Moved ends", joined.moved);
+    ctx.report("Junctions", joined.junctions);
+    ctx.report("Open ends", joined.open.length ? joined.open : "None: every end meets another wall.");
+    if (!place) return;
+    ctx.note({ publicNote: "Walls fitted to the linked scan and joined at their corners, placed where the scan saw both faces." });
+    // A one-face wall needs the person's thickness and side, so only two-face walls are placed.
+    const walls = joined.walls.filter((w) => w.thickness !== null).map((w, i) => building.wall(ctx, {
+      id: `scan-joined-wall-${i + 1}`, level, from: w.from, to: w.to, thickness: w.thickness!, height: units.m(2.7), label: "Fitted to the scan and joined",
+    }));
+    const deviation = building.scanDeviation(ctx, { link: scan.link, walls, tolerance: units.mm(10) });
+    ctx.report("Deviation from the scan (tolerance 10 mm)", deviation.walls);
+    ctx.label(`Place ${walls.length} joined walls: ${joined.merged.length} merged, ${joined.moved.length} ends moved, ${joined.junctions.length} junctions, ${joined.open.length} open ends`);
   },
 });
 ```

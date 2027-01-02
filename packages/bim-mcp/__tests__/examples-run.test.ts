@@ -505,6 +505,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(deviation.map((d) => d.status).sort()).toEqual(["beyond", "beyond", "within", "within", "within", "within"]);
   }, 120_000);
 
+  // #5279: joined before they are placed, the partition is one wall and every end meets another wall.
+  it("scan-join-walls joins the synthetic room's six candidates into five walls with four L and two T junctions", async () => {
+    const result = await run("scan-join-walls");
+    expect(ofKind(result.model, "wall")).toHaveLength(5);
+    const value = (label: string) => result.report?.find((r) => r.label === label)?.value;
+    expect(value("Merged")).toEqual([expect.objectContaining({ sources: [4, 5] })]);
+    const junctions = value("Junctions") as { kind: string }[];
+    expect(junctions.map((j) => j.kind).sort()).toEqual(["L", "L", "L", "L", "T", "T"]);
+    expect(value("Open ends")).toBe("None: every end meets another wall.");
+  }, 120_000);
+
   // #2657: a Showcase sheet note that names an example ("Example: control-points", "Fetch the
   // action-receipt-review script") sends a reader to run it there. Each one previews on a fresh Showcase,
   // preview only, with nothing refused as already there. An example on this list is left out, with its reason.

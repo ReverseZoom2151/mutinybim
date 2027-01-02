@@ -71,6 +71,18 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   only one face, `thickness` is null and the side is the person's to choose.
   The confidence score combines face count, line fit and overlap. A high
   score does not establish the identity or accuracy of the proposed wall.
+- `building.joinWallCandidates(ctx, candidates, spec)`: tidies the candidates
+  before they are placed (#5279). Collinear pieces merge (within `angle`,
+  default 3°, and `lateral`, 25 mm, with the same thickness and faces seen)
+  across a gap up to `gap` (400 mm: a door is wider, so pass more to bridge
+  one). An end within `snap` (200 mm) of where its line crosses another
+  wall's line moves there, closing L corners and T junctions on the axes. An
+  end still on no wall runs on along its line, up to `extend` (500 mm), to a
+  wall it meets. It returns the walls, each with the candidates it came from,
+  and lists what it merged and moved, the L, T and in-line junctions, and each
+  end left open. Adapted from Cloud2BIM's merge, snap and extend steps
+  (Zbirovský and Nežerka, 2025, MIT). Example: `scan-join-walls`; Showcase
+  sheet G-969.
 - `building.fitHorizontalPlanes(ctx, spec)`: candidate floor, ceiling and
   horizontal slab planes sorted by elevation ascending, with fitted elevation,
   RMS residual, point count, 2D footprint `bounds` and `outline` (ready for

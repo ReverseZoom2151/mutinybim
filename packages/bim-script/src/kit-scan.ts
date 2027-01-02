@@ -10,7 +10,9 @@ import {
   isLiveElement,
   isOpenToStructure,
   isPlannedDate,
+  joinWallCandidates as joinWallCandidatesKernel,
   lengthText,
+  MAX_JOIN_WALLS,
   levelOf as levelOfElement,
   NO_RECORDED_REASON,
   readableSlab,
@@ -40,6 +42,8 @@ import {
   type Tilt,
   type Wall,
   type WallDeviation,
+  type WallEnd,
+  type WallJunction,
   type WallOpeningCandidate,
   type WallOpeningKind,
 } from "@permitzip/bim-kernel";
@@ -50,7 +54,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
-export type { HorizontalPlaneRole, ScanCompareElementKind, ScanCompareStatus, WallOpeningCandidate, WallOpeningKind };
+export type { HorizontalPlaneRole, ScanCompareElementKind, ScanCompareStatus, WallEnd, WallJunction, WallOpeningCandidate, WallOpeningKind };
 
 const mmLength = (v: number): Measure => measure("length", v, "mm");
 
@@ -273,6 +277,94 @@ export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSp
     thickness: f.thicknessMm === null ? null : mmLength(f.thicknessMm),
     lengthMm: f.lengthMm, faces: f.faces, residualMm: f.residualMm, confidence: f.confidence, pointCount: f.pointCount,
   }));
+}
+
+/** `building.joinWallCandidates`' tolerances. */
+export interface JoinWallCandidatesSpec {
+  /** Largest angle between two pieces that still merge, degrees (default 3). Walls this close to parallel don't snap. */
+  readonly angle?: number;
+  /** Largest distance a piece's ends sit off the longer piece's line, and thickness difference, to merge (default 25 mm). */
+  readonly lateral?: Measure;
+  /** Longest gap along the line two pieces merge across (default 400 mm). A door is wider: pass more to bridge it. */
+  readonly gap?: Measure;
+  /** Largest distance an end moves to where its line crosses another wall's line (default 200 mm). */
+  readonly snap?: Measure;
+  /** Longest run an open end makes along its own line to meet another wall (default 500 mm; 0 turns it off). */
+  readonly extend?: Measure;
+}
+
+/** One wall after the join: a `WallCandidate`, with the input candidates it was made of. */
+export interface JoinedWallCandidate extends WallCandidate {
+  /** Indices into the candidates passed in, ascending. */
+  readonly sources: readonly number[];
+}
+
+/** `building.joinWallCandidates`' result. Wall indices in the report point into `walls`. */
+export interface JoinWallCandidatesReport {
+  readonly walls: readonly JoinedWallCandidate[];
+  /** Each wall made of more than one candidate, with the gaps merged across, mm. */
+  readonly merged: readonly { readonly wall: number; readonly sources: readonly number[]; readonly gapsMm: readonly number[] }[];
+  /** Each end moved onto another wall's axis: snapped to a crossing nearby, or extended along its own line. */
+  readonly moved: readonly { readonly kind: "snap" | "extend"; readonly wall: number; readonly end: WallEnd; readonly to: number; readonly movedMm: number; readonly atMm: { readonly x: number; readonly y: number } }[];
+  /** Where walls meet: L (an end of each, at an angle), T (`walls[0]`'s end on `walls[1]`), I (ends in line). */
+  readonly junctions: readonly WallJunction[];
+  /** Ends that meet no other wall: the person decides what they run to. */
+  readonly open: readonly { readonly wall: number; readonly end: WallEnd; readonly atMm: { readonly x: number; readonly y: number } }[];
+  /** The tolerances used, mm and degrees. */
+  readonly tolerances: { readonly angleDeg: number; readonly lateralMm: number; readonly gapMm: number; readonly snapMm: number; readonly extendMm: number };
+}
+
+const JOIN_OPTIONS = knownOptionKeys<JoinWallCandidatesSpec>({ angle: true, lateral: true, gap: true, snap: true, extend: true });
+
+/**
+ * Join wall candidates before they are placed: merge collinear pieces, snap L and T junction ends onto each other's
+ * axes and run open ends on to a nearby wall. Reports what it joined and each end it left open. Proposes only.
+ */
+export function joinWallCandidates(_ctx: ScriptContext, candidates: readonly WallCandidate[], spec: JoinWallCandidatesSpec = {}): JoinWallCandidatesReport {
+  assertKnownOptions(spec, JOIN_OPTIONS, "building.joinWallCandidates");
+  if (!Array.isArray(candidates as unknown)) throw new ScriptRunError("building.joinWallCandidates takes the candidates building.fitWalls returned.");
+  if (candidates.length > MAX_JOIN_WALLS) throw new ScriptRunError(`building.joinWallCandidates joins at most ${MAX_JOIN_WALLS} candidates at once.`);
+  const input = candidates.map((c, i) => {
+    const what = `Candidate ${i + 1}`;
+    if (!c || !c.from || !c.to) throw new ScriptRunError(`${what} needs from and to, as building.fitWalls returns them.`);
+    if (c.faces !== 1 && c.faces !== 2) throw new ScriptRunError(`${what} needs faces 1 or 2.`);
+    const thicknessMm = c.thickness === null ? null : lengthMm(c.thickness, `${what}'s thickness`);
+    const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+    return {
+      start: { x: lengthMm(c.from.x, `${what}'s from.x`), y: lengthMm(c.from.y, `${what}'s from.y`) },
+      end: { x: lengthMm(c.to.x, `${what}'s to.x`), y: lengthMm(c.to.y, `${what}'s to.y`) },
+      thicknessMm, faces: c.faces, residualMm: num(c.residualMm, 0), confidence: num(c.confidence, 0), pointCount: num(c.pointCount, 0),
+    };
+  });
+  const opt = (m: Measure | undefined, what: string) => (m === undefined ? undefined : lengthMm(m, what));
+  if (spec.angle !== undefined && !(typeof spec.angle === "number" && spec.angle >= 0 && spec.angle < 45)) throw new ScriptRunError("angle is in degrees, 0 or more and under 45.");
+  const options = {
+    ...(spec.angle !== undefined ? { angleDeg: spec.angle } : {}),
+    ...(spec.lateral ? { lateralMm: opt(spec.lateral, "lateral") } : {}),
+    ...(spec.gap ? { gapMm: opt(spec.gap, "gap") } : {}),
+    ...(spec.snap ? { snapMm: opt(spec.snap, "snap") } : {}),
+    ...(spec.extend ? { extendMm: opt(spec.extend, "extend") } : {}),
+  };
+  let result: ReturnType<typeof joinWallCandidatesKernel>;
+  try {
+    result = joinWallCandidatesKernel(input, options);
+  } catch (err) {
+    if (err instanceof RangeError) throw new ScriptRunError(`building.joinWallCandidates: ${err.message}`);
+    throw err;
+  }
+  return {
+    walls: result.walls.map((f) => ({
+      from: { x: mmLength(f.start.x), y: mmLength(f.start.y) },
+      to: { x: mmLength(f.end.x), y: mmLength(f.end.y) },
+      thickness: f.thicknessMm === null ? null : mmLength(f.thicknessMm),
+      lengthMm: f.lengthMm, faces: f.faces, residualMm: f.residualMm, confidence: f.confidence, pointCount: f.pointCount, sources: f.sources,
+    })),
+    merged: result.actions.flatMap((a) => (a.kind === "merge" ? [{ wall: a.wall, sources: a.sources, gapsMm: a.gapsMm }] : [])),
+    moved: result.actions.flatMap((a) => (a.kind === "merge" ? [] : [{ kind: a.kind, wall: a.wall, end: a.end, to: a.to, movedMm: a.movedMm, atMm: a.at }])),
+    junctions: result.junctions,
+    open: result.open.map((e) => ({ wall: e.wall, end: e.end, atMm: e.at })),
+    tolerances: result.options,
+  };
 }
 
 /**

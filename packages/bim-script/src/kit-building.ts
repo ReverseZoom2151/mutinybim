@@ -63,6 +63,7 @@ import {
   fitHorizontalPlanes as fitHorizontalPlanesImpl,
   fitWallOpenings as fitWallOpeningsImpl,
   fitWalls as fitWallsImpl,
+  joinWallCandidates as joinWallCandidatesImpl,
   scanDeviation as scanDeviationImpl,
   scanLinks as scanLinksImpl,
   scanOverlay as scanOverlayImpl,
@@ -75,6 +76,8 @@ import {
   type FitWallOpeningsSpec,
   type FitWallsSpec,
   type HorizontalPlaneCandidate,
+  type JoinWallCandidatesReport,
+  type JoinWallCandidatesSpec,
   type ScanDeviationReport,
   type ScanDeviationSpec,
   type ScanLinkRead,
@@ -3110,6 +3113,13 @@ export const building = {
    */
   fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[] {
     return fitWallsImpl(ctx, slice, spec);
+  },
+  /**
+   * Join wall candidates before they are placed: merge collinear pieces, snap L and T junction ends onto each other's
+   * axes and run open ends on to a nearby wall, with a report of what was joined and each end left open. Proposes only.
+   */
+  joinWallCandidates(ctx: ScriptContext, candidates: readonly WallCandidate[], spec?: JoinWallCandidatesSpec): JoinWallCandidatesReport {
+    return joinWallCandidatesImpl(ctx, candidates, spec);
   },
   /**
    * Candidate horizontal planes (floors, ceilings, horizontal slabs) fitted from a linked point cloud, lowest first.

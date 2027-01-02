@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "scan-join-walls",
+    title: "Scan to walls, joined",
+    builds: "Five walls fitted to the Showcase's synthetic room scan and joined with building.joinWallCandidates: the partition's two halves merged across its door, the four corners snapped to L junctions and the partition's ends snapped onto the outer walls as T junctions, with no end left open. Places them and checks each against the scan with a 10 mm tolerance.",
+    topics: ["point cloud", "scan to model", "join walls", "wall junctions", "snap wall ends", "merge walls", "fit walls", "LAS", "existing conditions"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",
