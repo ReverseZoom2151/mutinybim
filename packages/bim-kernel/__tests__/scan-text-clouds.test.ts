@@ -99,6 +99,29 @@ describe("refusing a text file that doesn't read as points", () => {
     expect(refusal("0 0 1e999\n")).toMatch(/more than 100 km/);
   });
 
+  it("keeps comma fields in place and never skips a damaged first point as a heading", () => {
+    expect(refusal("NaN 2 3\n1 2 3\n")).toMatch(/line 1: "NaN" is not a number/);
+    expect(refusal(",2,3\n4,5,6\n", { format: "csv" })).toMatch(/line 1: "" is not a number/);
+    expect(refusal("missing 2 3\n4 5 6\n")).toMatch(/line 1: "missing" is not a number/);
+    expect(refusal("5, ,7,9\n")).toMatch(/line 1: "" is not a number/);
+    expect(refusal("1\n5,,7,9\n", { format: "pts" })).toMatch(/line 2: "" is not a number/);
+    expect(read("easting,northing,elevation\n1,2,3\n", { format: "csv" }).points).toEqual([1000, 2000, 3000]);
+    expect(read("1.5, 2,  3\n").points).toEqual([1500, 2000, 3000]);
+  });
+
+  it("preserves empty CSV cells and refuses decimal commas in whitespace-separated points", () => {
+    const columns = { xyz: [1, 2, 3] } as const;
+    expect(read("\t1\t2\t3\t99\n", { format: "csv", columns }).points).toEqual([1000, 2000, 3000]);
+    expect(refusal("\t1\t2\t3\t99\n", { format: "csv" })).toMatch(/line 1: "" is not a number/);
+    expect(refusal("1,5 2,5 3,5\n")).toMatch(/line 1: "5 2" is not a number/);
+    expect(refusal("1\n1,5 2,5 3,5\n", { format: "pts" })).toMatch(/line 2: "5 2" is not a number/);
+  });
+
+  it("checks each PTS scan's point count before reading the next count", () => {
+    expect(refusal("2\n1 2 3\n1\n3 4 5\n2 4 6\n", { format: "pts" })).toMatch(/line 3: the preceding PTS scan/);
+    expect(read("1\n0 0 0 -120 301 400 500 600\n", { format: "pts" }).colorsRgb).toBeUndefined();
+  });
+
   it("allows one heading row, never two", () => {
     expect(refusal("x y z\nx y z\n0 0 0\n")).toMatch(/line 2: "x" is not a number/);
   });
@@ -128,6 +151,8 @@ describe("refusing a text file that doesn't read as points", () => {
   });
 
   it("refuses badly stated columns and columns on a LAS link", () => {
+    expect(scanLinkProblem({ ...LINK, columns: null as never })).toMatch(/three different column numbers/);
+    expect(scanLinkProblem({ ...LINK, columns: { xyz: [0, 1, 2], rgb: null as never } })).toMatch(/three different column numbers/);
     expect(scanLinkProblem({ ...LINK, columns: { xyz: [0, 0, 1] } })).toMatch(/three different column numbers/);
     expect(scanLinkProblem({ ...LINK, columns: { xyz: [0, 1, 2], rgb: [2, 3, 4] } })).toMatch(/three different column numbers/);
     expect(scanLinkProblem({ ...LINK, columns: { xyz: [0, 1, -1] } as never })).toMatch(/counted from 0/);

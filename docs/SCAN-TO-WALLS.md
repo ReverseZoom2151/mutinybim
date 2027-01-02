@@ -44,14 +44,14 @@ from it:
   and blue columns, as whole numbers from 0 to 255:
   `columns: { xyz: [0, 1, 2], rgb: [3, 4, 5] }`. Other columns are not read.
 - Only PTS has a fixed layout. A PTS file starts with its point count, and may
-  repeat a count before each further scan. The counts must add up to the rows.
+  repeat a count before each further scan. Each count must match its scan.
   A PTS row of seven columns is x y z, intensity, then red, green and blue.
   Intensity is not read.
-- XYZ and PTS rows split on spaces, tabs or commas. A CSV file splits on the
+- XYZ and PTS rows use either whitespace or commas between fields. A CSV file splits on the
   first comma, semicolon or tab in its first row.
 - Blank lines and lines starting `#` or `//` are skipped. An XYZ or CSV file
-  can have one heading row before the first point. Its names are not read, so
-  columns stay x, y, z first unless the link states them.
+  can have one heading row before the first point. All three coordinate fields
+  must hold labels. Their names do not set the order of the columns.
 - Numbers use a decimal point. `1,5` is refused, not read as 1.5.
 
 A row that isn't a point refuses the whole file, with its line number: too

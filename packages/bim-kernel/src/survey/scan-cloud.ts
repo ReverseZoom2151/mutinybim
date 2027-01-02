@@ -28,8 +28,8 @@ export const SCAN_LIMITS = {
 } as const;
 
 /** The file formats a link can name: uncompressed LAS, or a text file of one point a row. */
-export type ScanFormat = "las" | "xyz" | "pts" | "csv";
-export const SCAN_FORMATS: readonly ScanFormat[] = ["las", "xyz", "pts", "csv"];
+export const SCAN_FORMATS = ["las", "xyz", "pts", "csv"] as const;
+export type ScanFormat = typeof SCAN_FORMATS[number];
 
 /**
  * Which columns of a text file's rows hold a point, counted from 0, as the person linking it states them. Without it:
@@ -42,8 +42,8 @@ export interface ScanTextColumns {
 }
 
 /** The linear unit a scan's coordinates are in, as the person linking it states it. */
-export type ScanUnit = "m" | "mm" | "ft" | "us_ft";
-export const SCAN_UNITS: readonly ScanUnit[] = ["m", "mm", "ft", "us_ft"];
+export const SCAN_UNITS = ["m", "mm", "ft", "us_ft"] as const;
+export type ScanUnit = typeof SCAN_UNITS[number];
 const MM_PER_UNIT: Readonly<Record<ScanUnit, number>> = { m: 1000, mm: 1, ft: 304.8, us_ft: 1_200_000 / 3937 };
 
 /**
@@ -123,9 +123,9 @@ export function scanLinkProblem(link: ScanLink): string | null {
   if (!SCAN_FORMATS.includes(link.format)) return `Point cloud ${link.id}: only uncompressed LAS and XYZ, PTS or CSV text are read. Convert LAZ or E57 outside MutinyBIM and link the LAS copy.`;
   if (link.columns !== undefined) {
     if (link.format === "las") return `Point cloud ${link.id}: columns are stated for a text file only. A LAS file's records say where each value is.`;
-    const { xyz, rgb } = link.columns;
+    const { xyz, rgb } = link.columns ?? {};
     const all = [...(Array.isArray(xyz) ? xyz : []), ...(rgb === undefined ? [] : Array.isArray(rgb) ? rgb : [NaN])];
-    if (!Array.isArray(xyz) || xyz.length !== 3 || (rgb !== undefined && rgb.length !== 3) || !all.every((c) => Number.isInteger(c) && c >= 0 && c < 64) || new Set(all).size !== all.length) {
+    if (!Array.isArray(xyz) || xyz.length !== 3 || (rgb !== undefined && (!Array.isArray(rgb) || rgb.length !== 3)) || !all.every((c) => Number.isInteger(c) && c >= 0 && c < 64) || new Set(all).size !== all.length) {
       return `Point cloud ${link.id}: state the columns as three different column numbers for x, y and z (and three for red, green and blue), counted from 0 and below 64.`;
     }
   }
@@ -142,7 +142,7 @@ export function scanLinkProblem(link: ScanLink): string | null {
 const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
 /**
- * Reads a linked LAS file into a bounded sample in model mm. The caller checked the bytes against `link.digest`.
+ * Reads a linked LAS or text file into a bounded sample in model mm. The caller checked the bytes against `link.digest`.
  * Throws `ScanReadError` with the reason in words.
  */
 export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits = {}): ScanCloud {
@@ -307,7 +307,7 @@ const TEXT_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 /**
  * Reads an XYZ, PTS or CSV text file: one point a row. Blank lines and lines starting `#` or `//` are skipped, and in
  * an XYZ or CSV file one heading row before the first point. A PTS file starts with its point count, and may repeat
- * a count before each further scan; the counts must add up to the rows. XYZ and PTS rows split on spaces, tabs or
+ * a count before each further scan; each count must match that scan. XYZ and PTS rows split on spaces, tabs or
  * commas; a CSV file on the first comma, semicolon or tab its first row has. Numbers use a decimal point. Any other
  * row (too few columns, a value that isn't a number, a colour that isn't a whole 0 to 255) refuses the file, with its
  * line number: a file that reads wrong is never half read.
@@ -320,7 +320,9 @@ function readTextCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits):
   const stated = link.columns;
   const xyzCols: readonly number[] = stated?.xyz ?? [0, 1, 2];
   let rgbCols: readonly number[] | null = stated?.rgb ?? null;
-  let split: ((row: string) => string[]) | null = link.format === "csv" ? null : (row) => row.trim().split(/[\s,]+/);
+  let split: ((row: string) => string[]) | null = link.format === "csv" ? null : (row) =>
+    // Only whitespace collapses. Keep empty comma fields so that later columns cannot slide into a coordinate.
+    row.includes(",") ? row.split(",").map((field) => field.trim()) : row.split(/\s+/);
   let seenPoint = false;
   let heading = false;
   let ptsDeclared = link.format === "pts" ? -1 : 0;
@@ -333,10 +335,14 @@ function readTextCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits):
     const end = text.indexOf("\n", at);
     const stop = end < 0 ? text.length : end;
     line++;
-    if (stop - at > TEXT_ROW_CHARS + 1) fail(`line ${line} is longer than ${TEXT_ROW_CHARS} characters. Each row holds one point.`);
-    const row = text.slice(at, stop).replace(/\r$/, "").trim();
+    const rowEnd = stop > at && text[stop - 1] === "\r" ? stop - 1 : stop;
+    if (rowEnd - at > TEXT_ROW_CHARS) fail(`line ${line} is longer than ${TEXT_ROW_CHARS} characters. Each row holds one point.`);
+    const raw = text.slice(at, rowEnd);
+    const trimmed = raw.trim();
+    // Tabs can delimit CSV columns. Trim fields after splitting to keep empty leading and trailing cells.
+    const row = link.format === "csv" ? raw : trimmed;
     at = stop + 1;
-    if (!row || row.startsWith("#") || row.startsWith("//")) continue;
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
     if (!split) {
       const delimiter = [",", ";", "\t"].map((d) => ({ d, i: row.indexOf(d) })).filter((c) => c.i >= 0).sort((a, b) => a.i - b.i)[0]?.d;
       if (!delimiter) fail(`line ${line} has no comma, semicolon or tab between its values.`);
@@ -344,6 +350,7 @@ function readTextCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits):
     }
     const fields = split(row);
     if (link.format === "pts" && fields.length === 1 && /^\d+$/.test(fields[0] ?? "")) {
+      if (ptsDeclared >= 0 && count !== ptsDeclared) fail(`line ${line}: the preceding PTS scan's point count does not match its rows.`);
       ptsDeclared = Math.max(ptsDeclared, 0) + Number(fields[0]);
       if (ptsDeclared > SCAN_LIMITS.points) fail("link a file with 1 to 10,000,000 points.");
       continue;
@@ -351,13 +358,17 @@ function readTextCloud(bytes: Uint8Array, link: ScanLink, limits: SampleLimits):
     if (ptsDeclared < 0) fail(`line ${line}: a PTS file starts with its point count.`);
     if (!seenPoint) {
       seenPoint = true;
-      if (link.format !== "pts" && !heading && !TEXT_NUMBER.test(fields[xyzCols[0] ?? 0] ?? "")) {
-        // One heading row (x,y,z, or X Y Z R G B) may come first. Its names are not read for columns.
+      // Only skip a heading when all three coordinate columns hold labels. One missing
+      // or non-numeric first coordinate must not silently discard the first point.
+      if (link.format !== "pts" && !heading && xyzCols.every((index) => {
+        const label = fields[index] ?? "";
+        return /^\p{L}/u.test(label) && !/^(?:nan|inf(?:inity)?)$/i.test(label);
+      })) {
         heading = true;
         seenPoint = false;
         continue;
       }
-      if (!stated && link.format === "pts" && fields.length >= 7) rgbCols = [4, 5, 6];
+      if (!stated && link.format === "pts" && fields.length === 7) rgbCols = [4, 5, 6];
     }
     const wanted = Math.max(...xyzCols, ...(rgbCols ?? [])) + 1;
     if (fields.length < wanted) fail(`line ${line} has ${fields.length} values; each row needs at least ${wanted}.`);

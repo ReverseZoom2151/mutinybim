@@ -26,6 +26,7 @@ import {
   isLiveElement,
   parseContentDigest,
   matchesLinkedSource,
+  SCAN_FORMATS, SCAN_LIMITS, SCAN_UNITS,
   MAX_PROTOCOL_FEATURES,
   snapToLinkedWallFace,
   summarizeLinkedModels,
@@ -746,10 +747,10 @@ const scanCloudSchema = z.looseObject({
   linkId: z.string().min(1).max(64),
   label: z.string().max(200),
   digest: z.string().regex(/^sha384:[0-9a-f]{96}$/),
-  format: z.enum(["las", "xyz", "pts", "csv"]),
+  format: z.enum(SCAN_FORMATS),
   version: z.string().max(10),
   pointFormat: z.number().int().min(0).max(10).nullable(),
-  units: z.enum(["m", "mm", "ft", "us_ft"]),
+  units: z.enum(SCAN_UNITS),
   basis: z.union([
     z.looseObject({ kind: z.literal("file_origin") }),
     z.looseObject({ kind: z.literal("stated"), translationMm: z.looseObject({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }), rotationDeg: z.number().finite() }),
@@ -764,9 +765,10 @@ const scanCloudSchema = z.looseObject({
   headerBounds: z.looseObject({ min: scanTriple, max: scanTriple }),
   voxelMm: z.number().positive(),
   boundsMm: z.looseObject({ min: scanTriple, max: scanTriple }),
-  points: z.array(z.number().finite()).max(3 * 60_000).refine((p) => p.length % 3 === 0, "three numbers a point"),
-  colorsRgb: z.array(z.number().int().min(0).max(255)).max(3 * 60_000).optional(),
-}).refine(c => !c.colorsRgb || c.colorsRgb.length === c.points.length, "one RGB triple per point");
+  points: z.array(z.number().finite()).max(3 * SCAN_LIMITS.samplePoints).refine((p) => p.length % 3 === 0, "three numbers a point"),
+  colorsRgb: z.array(z.number().int().min(0).max(255)).max(3 * SCAN_LIMITS.samplePoints).optional(),
+}).refine(c => (c.format === "las") === (c.pointFormat !== null), "only LAS contains a numbered point format")
+  .refine(c => !c.colorsRgb || c.colorsRgb.length === c.points.length, "one RGB triple per point");
 
 /** For reading a slice a host sent (the runner's input). Elements and settings stay the kernel's to check when commands run. */
 export const modelSliceSchema = z.object({

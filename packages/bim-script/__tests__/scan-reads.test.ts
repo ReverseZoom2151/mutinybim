@@ -36,6 +36,18 @@ it("keeps the host's sample in the slice only when the script reads point clouds
   expect(sliceFor({ levels: true }).pointClouds).toBeUndefined();
 });
 
+it("requires a numbered format for LAS only and keeps each text format through the runner", () => {
+  const slice = sliceModel(model(), { levels: true, pointClouds: true }, [], SERVER_FEATURES, {}, { pointClouds: [cloud] });
+  const accepts = (format: string, pointFormat: number | null) =>
+    modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...cloud, format, pointFormat }] }).success;
+  expect(accepts("las", 0)).toBe(true);
+  expect(accepts("las", null)).toBe(false);
+  for (const format of ["xyz", "csv", "pts"]) {
+    expect(accepts(format, null)).toBe(true);
+    expect(accepts(format, 0)).toBe(false);
+  }
+});
+
 it("preserves newer cloud metadata through the runner schema without relaxing known limits", () => {
   const slice = sliceModel(model(), { levels: true, pointClouds: true }, [], SERVER_FEATURES, {}, { pointClouds: [cloud] });
   const enriched = {
