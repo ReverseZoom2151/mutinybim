@@ -109,7 +109,8 @@ export interface ServiceDemandReport {
   readonly water: {
     readonly totalWsfu: number;
     readonly curve: string;
-    readonly peakGpm: number;
+    /** Null when the demand curve or fixture units are missing. */
+    readonly peakGpm: number | null;
     readonly beyondCurve: boolean;
     readonly averageDayGpd: number;
     readonly averageDayGpm: number;

@@ -39,6 +39,7 @@ import {
   draftFromChartView,
   planChartCommand,
   starterTypedTable,
+  suggestLayerFields,
   tableDraftToParams,
 } from '../src/editor/views-sheets/chart-editor-model'
 
@@ -353,6 +354,16 @@ describe('a chart view in the editor', () => {
     // Invalid draft: out-of-range paper size is refused before save
     const badSize = buildChartDefinition({ ...starter, widthMm: '10' })
     expect(badSize.ok).toBe(false)
+
+    // Numeric-XY-plus-series curve sources bind x, y, series with line mark (no aggregation)
+    const xyColumns = [
+      { id: 'wsfu', label: 'Fixture units', values: { type: 'quantity', kind: 'dimensionless', values: Float64Array.from([10, 50]) } },
+      { id: 'flow', label: 'Flow', unit: 'gpm', values: { type: 'quantity', kind: 'flow_liquid', values: Float64Array.from([0.001, 0.003]) } },
+      { id: 'curve', label: 'Curve', values: { type: 'text', values: ['ASHRAE A', 'ASHRAE A'] } },
+    ] as const
+    const curveBinding = suggestLayerFields('xy', xyColumns)
+    expect(suggestLayerFields('xy', xyColumns, true)).toEqual({ ...curveBinding, mark: 'scatter' })
+    expect(curveBinding).toEqual({ fields: { x: 'wsfu', y: 'flow', series: 'curve' }, mark: 'line', aggregate: '' })
 
     // Read-only dialog disables Create chart and never calls submit
     const submit = jest.fn(() => null)

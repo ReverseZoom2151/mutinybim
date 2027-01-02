@@ -198,6 +198,48 @@ describe("applyConsequences", () => {
     });
   });
 
+  it("reads a duct vane radius from the fitting family as geometry too", () => {
+    const level = apply(empty(), { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const routed = apply(level, {
+      type: "route_run", idPrefix: "air", levelId: "lvl-1", domain: "duct", elevationMm: 2500,
+      system: { id: "sys-air", name: "Supply", kind: "supply_air" }, size: { shape: "rect", width: 350, height: 250 },
+      points: [{ x: 0, y: 0 }, { x: 2200, y: 0 }, { x: 2200, y: 2200 }],
+    });
+    const elbow = Object.values(routed.elements).find((e) => e.kind === "run_fitting" && e.fittingType === "elbow")!;
+    const swap = { type: "swap_fitting", fittingId: elbow.id, family: "duct.elbow.mitred_vanes" } as const;
+    const before = apply(routed, { ...swap, params: { vane_radius_mm: 50 } });
+    const after = apply(before, { ...swap, params: { vane_radius_mm: 65 } });
+    const c = applyConsequences({ before, after, operations: ["swap_fitting"] });
+    expect(c.groups.find((g) => g.family === "geometry")?.sample).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: elbow.id, fields: expect.arrayContaining([expect.objectContaining({ field: "params.vane_radius_mm" })]) }),
+    ]));
+  });
+
+  it("reports a P-trap water seal as geometry while retaining a real lock on the same fitting", () => {
+    const level = apply(empty(), { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    const before = apply(level, {
+      type: "route_run", idPrefix: "tail", levelId: "lvl-1", domain: "pipe", elevationMm: 700,
+      system: { id: "sys-san", name: "Sanitary", kind: "sanitary" }, size: { shape: "pipe", nominalMm: 38.1, material: "pvc" },
+      points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 430 }, { x: 800, y: 0, elevationMm: 430 }],
+    });
+    const elbow = Object.values(before.elements).find((e) => e.kind === "run_fitting" && e.fittingType === "elbow")!;
+    const swap = { type: "swap_fitting", fittingId: elbow.id, family: "dwv.fixture_p_trap" } as const;
+    const trap = apply(before, { ...swap, params: { seal_mm: 63.5 } });
+    const deeper = apply(trap, { ...swap, params: { seal_mm: 76.2 } });
+    for (const [from, to] of [[before, trap], [trap, deeper], [deeper, before]] as const) {
+      const c = applyConsequences({ before: from, after: to, operations: ["swap_fitting"] });
+      expect(c.signoffs).toBe(false);
+      expect(consequencePreview(c)).not.toHaveProperty("signoffs");
+      expect(c.groups.find((g) => g.family === "geometry")?.sample).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: elbow.id, fields: expect.arrayContaining([expect.objectContaining({ field: "params.seal_mm" })]) }),
+      ]));
+    }
+    const locked = apply(trap, { type: "set_element_locks", ids: [elbow.id], locked: true });
+    const mixed = applyConsequences({ before, after: locked, operations: ["swap_fitting", "set_element_locks"] });
+    expect(consequencePreview(mixed).signoffs).toBe(true);
+    expect(mixed.groups.find((g) => g.family === "signoff")?.operations).toEqual([{ type: "set_element_locks", count: 1 }]);
+  });
+
   it("puts a changed lock in the sign-off family and an ordinary value in the property family", async () => {
     const before = await twoWalls();
     const [first, second] = walls(before);
@@ -388,6 +430,8 @@ describe("readable samples", () => {
     expect(changed).toContain("start (20 mm, 10 mm) → (none)");
     const lock = sampleLine({ anchor: { ...p, locked: false } }, { anchor: { ...p, locked: true } });
     expect(lock.c.signoffs).toBe(true);
+    expect(sampleLine({}, { seal: "signed" }).c.signoffs).toBe(true);
+    expect(sampleLine({}, { params: { seal_mm: 63.5 } }).c.signoffs).toBe(true);
     expect(lock.line).toContain("anchor.locked false → true");
     expect(sampleLine({}, { settings: {} }).line).toContain("changed: settings");
   });

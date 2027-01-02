@@ -693,7 +693,7 @@ function sliceNow(
     ...(options.linkedUnread && options.linkedUnread.length > 0 ? { linkedUnread: options.linkedUnread } : {}),
     ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(reads.pointClouds && options.pointClouds ? { pointClouds: options.pointClouds } : {}),
-    ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),
+    ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, ...(undo.cancelledInWindow ? { cancelledInWindow: undo.cancelledInWindow } : {}), history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),
     ...(reads.issuedAgain && options.issuedAgain ? { issuedAgain: options.issuedAgain } : {}),
     ...(reads.versionDelta && options.versionDelta ? { versionDelta: options.versionDelta } : {}),
     ...(reads.asBuiltDifferences && options.asBuiltDifferences ? { asBuiltDifferences: options.asBuiltDifferences } : {}),

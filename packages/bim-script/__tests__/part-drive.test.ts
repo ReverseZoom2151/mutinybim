@@ -42,6 +42,25 @@ function pumped(more: object = {}, lever: object = {}) {
 }
 
 describe("PartBuilder.drive", () => {
+  it.each(["ride a bicycle", "bike sprint", "wheelie", "bunny hop"])("finds the cycle option and a working example for '%s'", (query) => {
+    const names = searchReference(query, 4).map((hit) => hit.name);
+    expect(names).toEqual(expect.arrayContaining(["PartBuilder.drive", "ride-a-cycle"]));
+  });
+
+  it("reserves the cycle keys for moving riders without changing other vehicles", () => {
+    const controls = [{ name: "Deck", param: "raise", perSecond: mm(300) }];
+    const cycle = { ...how, cycle: true };
+    const ordinary = lift().drive({ ...how, controls }).build();
+    expect(driveOf(ordinary)?.cycle).toBeUndefined();
+    expect(driveOf(lift().drive(cycle).build())).toMatchObject({ cycle: true, topSpeedMmPerSec: 1524 });
+    expect(() => lift().drive({ ...cycle, controls }).build()).toThrow(/cycle.*controls/i);
+    expect(() => lift().drive({ ...cycle, standing: true }).build()).toThrow(/cycle.*seat/i);
+    expect(() => lift().drive({ ...cycle, onFoot: true, seat: { z: mm(0) } }).build()).toThrow(/cycle.*seat/i);
+    expect(() => lift().drive({ ...cycle, forks: { body: "deck" } }).build()).toThrow(/cycle.*forks/i);
+    expect(() => lift().drive({ ...cycle, topSpeed: mm(0), acceleration: mm(0), turnDegPerSec: 0, controls }).build()).toThrow(/cycle.*fixed base/i);
+    expect(() => lift().drive({ ...how, ...({ cycle: "yes" } as object) }).build()).toThrow(/boolean/i);
+  });
+
   it.each(["stationary controls", "gantry crane"])("finds the drive API and Showcase example for '%s'", (query) => {
     const hits = searchReference(query, 3).map((hit) => hit.name);
     expect(hits).toEqual(expect.arrayContaining(["PartBuilder.drive", "work-big-machines"]));

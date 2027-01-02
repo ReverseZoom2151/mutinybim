@@ -5,11 +5,12 @@
  * caller's own saves by default, and returns command types and counts,
  * never anyone's id or name. Nothing is stored or sent.
  */
-import { undoneRevisions, type Changeset } from "@permitzip/bim-kernel";
+import { STORYBOOK_CHANGE_NOTE_KEY, type Changeset } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
-import { rankNextCommands, type NextCommandsResult } from "./next-commands";
+import { NEXT_COMMANDS_MAX_STEPS, rankNextCommands, type NextCommandsResult } from "./next-commands";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { ScriptBuildError, workingSlice } from "./working";
+import { ownSaveHistory } from "./own-save-history";
+import { ScriptBuildError } from "./working";
 
 export interface HistoryNextCommandsSpec {
   /** How many suggestions, 1 to 20 (default 5). */
@@ -35,7 +36,7 @@ const NEXT_OPTIONS = knownOptionKeys<HistoryNextCommandsSpec>({ k: true, maxOrde
  */
 function commandTypesOf(command: Changeset["command"]): readonly string[] {
   if (command.type !== "batch_edits") return [command.type];
-  return command.commands.map((step) => step.type).filter((type) => type !== "record_determination");
+  return command.commands.filter(step => step.type !== "record_determination" || step.key !== STORYBOOK_CHANGE_NOTE_KEY).map(step => step.type);
 }
 
 /**
@@ -44,29 +45,30 @@ function commandTypesOf(command: Changeset["command"]): readonly string[] {
  * save counts as the steps it sent, a change of client session starts a new
  * session, and a command repeated back to back counts once.
  */
-function ownSessions(ctx: ScriptContext, helper: string): (readonly string[])[] {
-  const slice = workingSlice(ctx, helper);
-  if (slice?.reads.undo === undefined) {
-    throw new ScriptBuildError(`${helper}: declare reads: { undo: true } so the host reads this branch's recent history, or pass sessions.`);
-  }
-  const read = slice.undo ?? { actorId: "", history: [] };
-  if ("refused" in read) throw new ScriptBuildError(`${helper}: ${read.refused}`);
-  const undone = undoneRevisions(read.history);
-  const own = read.history
-    .filter((cs) => cs.actor.id === read.actorId && cs.command.type !== "undo" && !undone.has(cs.revision))
-    .sort((a, b) => a.revision - b.revision);
+function ownSessions(ctx: ScriptContext, helper: string) {
+  const { own, undone } = ownSaveHistory(ctx, helper);
+  // Walk backwards so even a history filled with large batches stays bounded.
   const sessions: string[][] = [];
   let session: string | undefined;
   let current: string[] | undefined;
-  for (const cs of own) {
+  let remaining = NEXT_COMMANDS_MAX_STEPS;
+  for (const cs of own.reverse()) {
+    if (cs.command.type === "undo" || undone.has(cs.revision)) continue;
     if (!current || cs.clientSessionId !== session) {
       current = [];
       sessions.push(current);
       session = cs.clientSessionId;
     }
-    for (const type of commandTypesOf(cs.command)) if (current.at(-1) !== type) current.push(type);
+    const types = commandTypesOf(cs.command);
+    for (let i = types.length - 1; i >= 0; i--) {
+      const type = types[i];
+      if (type === undefined || current.at(-1) === type) continue;
+      if (!remaining) return { sessions: sessions.reverse().map(list => list.reverse()), truncated: true };
+      current.push(type);
+      remaining--;
+    }
   }
-  return sessions;
+  return { sessions: sessions.reverse().map(list => list.reverse()), truncated: false };
 }
 
 export const history = {
@@ -80,12 +82,14 @@ export const history = {
    */
   nextCommands(ctx: ScriptContext, spec: HistoryNextCommandsSpec = {}): NextCommandsResult {
     const helper = "history.nextCommands";
-    if (!spec || typeof spec !== "object") throw new ScriptBuildError(`${helper}: give an options object or nothing.`);
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptBuildError(`${helper}: give an options object or nothing.`);
     assertKnownOptions(spec, NEXT_OPTIONS, helper);
     const options = { k: spec.k, maxOrder: spec.maxOrder };
     const context = spec.context !== undefined ? { context: spec.context } : {};
     if (spec.sessions !== undefined) return rankNextCommands({ sessions: spec.sessions, ...context }, options, helper);
-    const result = rankNextCommands({ sessions: ownSessions(ctx, helper), ...context }, options, helper);
+    const { sessions, truncated } = ownSessions(ctx, helper);
+    const result = rankNextCommands({ sessions, ...context }, options, helper);
+    if (truncated) return { ...result, truncated: true };
     return result.commands > 0 ? result : { ...result, reason: "None of your own saved commands are in the history this run read." };
   },
 };

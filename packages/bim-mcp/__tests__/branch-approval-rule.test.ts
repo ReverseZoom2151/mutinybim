@@ -109,11 +109,11 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
   let onA = "";
   let onB = "";
 
-  it("binds an unattended Main merge to its own grant, source, project and action", async () => {
+  it.each(["none_including_merges", "project"] as const)("binds an unattended Main merge under %s to its own grant, source, project and action", async approvals => {
     const merge: ApprovalProposal = {
       tool: "bim_apply_output", tier: "ask_every_time", summary: "Land roof changes",
       projectId: "p", modelId: model_id + "~roof", approvesBranchMerge: true,
-      branchRule: { projectId: "p", baseModelId: model_id, branchId: "roof", approvals: "none_including_merges", mainAction: "approve_merge" },
+      branchRule: { projectId: "p", baseModelId: model_id, branchId: "roof", approvals, mainAction: "approve_merge" },
     };
     const rule = merge.branchRule!;
     const confirm = jest.fn(async () => "declined" as const);

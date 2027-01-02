@@ -293,6 +293,8 @@ sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystem
 
 Topics: fixture units, plumbing, size pipes, pipe sizing, gas sizing, water sizing, drain sizing, sanitary sizing, soil stack, water closet minimum, typical load point, plumbing_edition, set_pipe_sizes, ifgc, ipc, vent sizing, stack vent, vent stack, vent header, 904.5, 906.1, 906.2, relief vent
 
+Search phrases: fixture units
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -2788,7 +2790,7 @@ export default defineScript({
 
 ## plumbing.serviceDemand
 
-Water and sewer demand for a utility service-availability letter (`plumbing.service_demand`) from a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the model's unit spaces) and amenities (pool, clubhouse, fitness, retail): total WSFU, peak gpm on a demand curve, average-day gpd, meter and service size, sewer average gpd by bedroom and use, peak factor and peak flow, every rate cited and overridable (the utility's rates govern). `table` places a Utility demand summary on a sheet. Preliminary, for coordination.
+Water and sewer demand for a utility service-availability letter (`plumbing.service_demand`) from a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the model's unit spaces) and amenities (pool, clubhouse, fitness, retail): total WSFU, peak gpm on a demand curve, average-day gpd, meter and service size, sewer average gpd by bedroom and use, peak factor and peak flow, every rate cited and overridable (the utility's rates govern). `table` places a Utility demand summary on a sheet. If the curve or fixture units are missing, `water.peakGpm` is null. Supply `curvePoints` for firm and IPC Appendix E curves. Preliminary, for coordination.
 
 ```ts
 serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport

@@ -23,6 +23,8 @@ export interface ChartColumn {
   readonly unit?: UnitCode;
   /** The kind was read off `unit`, which other kinds share ("%" is a ratio, a slope or a plain number), so the column may stand for any of them. */
   readonly kindFromUnit?: boolean;
+  /** A source displaying raw values in several units. Only like units can be combined. */
+  readonly unitsByRow?: readonly string[];
   readonly precision?: Precision;
   /**
    * A text column whose values have an order of their own, low to high (levels

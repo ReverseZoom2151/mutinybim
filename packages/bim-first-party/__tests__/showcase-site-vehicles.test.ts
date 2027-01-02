@@ -12,7 +12,7 @@ import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { showcaseSiteVehiclesSheet } from "../src/seed/showcase-site-vehicles";
 
 const PRINTED = "view-g446-site-vehicles-printed";
-const MACHINES = ["lift", "lift-up", "mezzanine", "call", "dock", "truck"].map((id) => `showcase-vehicle-${id}`);
+const MACHINES = ["lift", "lift-up", "mezzanine", "call", "dock", "truck", "cycle"].map((id) => `showcase-vehicle-${id}`);
 /** What one machine may add to a printed sheet, in lines and filled faces. Mark more of it `fine` or `near` before raising this. */
 const MOST = 4000;
 
@@ -46,9 +46,9 @@ it("prints the whole sheet in under 1.5 MB, and leaves the detail to the view pe
   expect(drawn(buildViewScene(model, "view-g446-site-vehicles-3d").scene.primitives)).toBeGreaterThan(2 * drawn(buildViewScene(model, PRINTED).scene.primitives));
 });
 
-it("keeps the whole yard in the box of the view people drive in, floor and raised lifts and all", () => {
+it.each(["view-g446-site-vehicles-3d", "view-g446-cycle"])("keeps the whole yard in %s, floor and raised lifts and all", (viewId) => {
   // A view's box cuts what leaves it: a pickup 3 m from where it is parked lost its front.
-  const view = model.elements[asElementId("view-g446-site-vehicles-3d")];
+  const view = model.elements[asElementId(viewId)];
   const floor = model.elements[asElementId("showcase-vehicle-floor")];
   const box = view?.kind === "view" ? view.props?.cropBox3d : undefined;
   if (!box || floor?.kind !== "slab") throw new Error("the walk view and its floor");

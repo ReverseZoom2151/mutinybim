@@ -525,7 +525,9 @@ describe("WS-3.3 DWV Riser: Multi-Drain, Multi-Stack & Semantic Fixture Classifi
     expect(itemTexts(hidden.items)).toContain("TO STORM");
     expect(words).toContain("TO SEWER");
     expect(words).toContain("TO STORM");
-    expect(words.some((w) => w.includes("TO SEWER VIA GI-1"))).toBe(true);
+    // A grease interceptor identifies treatment, not its downstream discharge.
+    expect(words).not.toContain("TO SEWER VIA GI-1");
+    expect(itemTexts(layout.items.filter(item => item.nodeId === giRoot.id))).toContain("NO OUTFALL CONNECTED");
 
     // Legend includes all three drainage systems + Vent
     expect(words).toContain("SANITARY DRAIN (SAN)");

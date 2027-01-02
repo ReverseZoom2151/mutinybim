@@ -1108,8 +1108,13 @@ codex plugin marketplace add permitzip/mutinybim
 codex plugin add mutinybim@mutinybim
 ```
 
-**Cursor** reads `.cursor-plugin/marketplace.json` at the root of this
-repository.
+**Cursor** (Grok Build) reads `.cursor-plugin/marketplace.json` at the root
+of this repository. Import `https://github.com/permitzip/mutinybim` as a
+marketplace and install **MutinyBIM**. This installs the core skill only, from
+the generated `packages/bim-plugin/cursor` folder. If you already added the
+server by hand, remove that entry so the connection isn't listed twice. The
+same marketplace offers **MutinyBIM Review**, the contributor guides described
+in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 The marketplace files are `.claude-plugin/marketplace.json`,
 `.agents/plugins/marketplace.json` and `.cursor-plugin/marketplace.json`.

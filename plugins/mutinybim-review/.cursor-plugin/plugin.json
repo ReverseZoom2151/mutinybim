@@ -1,0 +1,12 @@
+{
+  "name": "mutinybim-review",
+  "displayName": "MutinyBIM Review",
+  "version": "1.4.1",
+  "description": "Load Design Contributor, Kernel Lens and Feature QC from the MutinyBIM repository to investigate tool gaps during design and review fixes.",
+  "author": {
+    "name": "PermitZIP"
+  },
+  "repository": "https://github.com/permitzip/mutinybim",
+  "license": "Apache-2.0",
+  "logo": "assets/icon.svg"
+}

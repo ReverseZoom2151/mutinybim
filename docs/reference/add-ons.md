@@ -74,6 +74,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Calculation sheets | 23 |
 | Calculations | 29 |
 | Catalog record types | 2 |
+| Chart data sources | 2 |
 | Commands | 4 |
 | Connection fields | 2 |
 | Connection quantity checks | 1 |
@@ -86,7 +87,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 69 |
+| Fitting families | 71 |
 | Form schedules | 3 |
 | Gravity outfalls | 2 |
 | Linked model categories in plans | 2 |
@@ -128,7 +129,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Calculations | 42 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
-| Chart data sources | 5 |
+| Chart data sources | 7 |
 | Clearance purposes | 1 |
 | Code provision sets | 1 |
 | Commands | 11 |
@@ -295,6 +296,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Built-in part types | 17 |
 | Calculation sheets | 23 |
 | Calculations | 28 |
+| Chart data sources | 1 |
 | Commands | 15 |
 | Element classes | 57 |
 | Element kinds | 10 |

@@ -4994,7 +4994,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     ...(renderer ? { renderer } : {}),
     ...(ifc ? { ifcPlans: ifc.plans, ifcSurfaces: ifc.surfaces, ifcRegistrationEmpty: ifc.registrationEmpty, ifcRevisions: ifc.revisions } : {}),
     ...(uploads?.folders ? { uploadFolders: { uploads, allow: (user: string) => folderChanges.allow(user) } } : {}),
-    ...(uploads?.savePdf ? { pdfUpload: { save: uploads.savePdf, standing: assistantPermissions.standingPdf, allow: (user: string) => fileUploads.allow(user) } } : {}),
+    ...(uploads?.savePdf ? { pdfUpload: { save: uploads.savePdf, ...(uploads.saveCad && { saveCad: uploads.saveCad }), standing: assistantPermissions.standingPdf, allow: (user: string) => fileUploads.allow(user) } } : {}),
     ...(ifc ? { ifcPlacement: { references: ifc, allow: (user: string) => fileUploads.allow(user) } } : {}),
     ...(ifc && uploads ? {
       ...(ifc.changeOutcome && ifc.conversionStatus ? {

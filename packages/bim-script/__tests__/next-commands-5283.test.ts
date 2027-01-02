@@ -176,13 +176,26 @@ describe("history.nextCommands (#5283)", () => {
     const level = { type: "create_level", levelId: "b1", name: "B1", elevationMm: 0 };
     const batch = commit(empty, me, { type: "batch_edits", commands: [level, { type: "update_level", levelId: "b1", name: "Basement" }] }, [], "s1");
     // The host adds a record_determination step for a script's notes: it is bookkeeping, not the person's command.
-    const noted = { ...batch.changeset, command: { ...batch.changeset.command, commands: [...(batch.changeset.command as { commands: unknown[] }).commands, { type: "record_determination" }] } } as unknown as Changeset;
+    const noted = { ...batch.changeset, command: { ...batch.changeset.command, commands: [...(batch.changeset.command as { commands: unknown[] }).commands, { type: "record_determination", key: "script.change_note" }] } } as unknown as Changeset;
     const { out } = await runWith(batch.model, { actorId: me.id, history: [noted] }, { undo: true }, (ctx) => history.nextCommands(ctx, { k: 2 }));
     const r = out as NextCommandsResult;
     expect(r.commands).toBe(2);
     expect(r.context).toEqual(["create_level", "update_level"]);
     expect(JSON.stringify(r)).not.toContain("batch_edits");
     expect(JSON.stringify(r)).not.toContain("record_determination");
+  });
+
+  it("retains authored decisions and uses the newest commands even across large batches", async () => {
+    const batch = commit(empty, me, { type: "create_level", levelId: "l1", name: "Floor", elevationMm: 0 }, [], "s1");
+    const commands = Array.from({ length: 498 }, (_, i) => ({ type: i % 2 ? "update_level" : "create_level" }));
+    const historyRows = Array.from({ length: 21 }, (_, i) => ({
+      ...batch.changeset, revision: i + 1, command: { type: "batch_edits", commands: [
+        ...commands, { type: "record_determination", key: "code.edition" },
+        { type: "record_determination", key: "script.change_note" },
+      ] },
+    })) as unknown as Changeset[];
+    const { out } = await runWith(batch.model, { actorId: me.id, history: historyRows }, { undo: true }, ctx => history.nextCommands(ctx));
+    expect(out).toMatchObject({ truncated: true, commands: 10000, context: ["create_level", "update_level", "record_determination"] });
   });
 
   it("says why when none of my saves are in the history", async () => {

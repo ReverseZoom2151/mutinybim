@@ -1,4 +1,4 @@
-import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partBelongsOnSite, partHosting, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement, partTypeIsFabric } from "@permitzip/bim-kernel";
+import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partBelongsOnSite, partFloorContact, partHosting, surfaceSupportTopMm, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement, partTypeIsFabric } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
@@ -64,6 +64,7 @@ export function mountingOf(part: PartInstance, type: PartTypeElement): Mounting 
   if (/ceiling|wall|hung|suspend|recess|surface|pendant/.test(m)) return "hung";
   const def = type.definition;
   if (isNonStandingHosting(partHosting(type.id, def, part.mount)?.mode)) return "hung";
+  if (!part.host && partFloorContact(type.id, def, part.mount)) return "standing";
   if (def.category === "mechanical_equipment") {
     const ducts = def.connectors.filter((c) => c.domain === "duct");
     if (ducts.length > 0 && ducts.every((c) => c.direction[2] < 0 && Math.abs(c.direction[0]) < 1e-6 && Math.abs(c.direction[1]) < 1e-6)) return "standing";
@@ -90,16 +91,29 @@ interface Placed {
   readonly type: PartTypeElement;
   readonly cx: number;
   readonly cy: number;
-  readonly bottom: number;
+  readonly z: number;
+  readonly floorContact: boolean;
 }
 
-function placed(ctx: RuleContext, el: BimElement): Placed | null {
+function placed(ctx: RuleContext, el: BimElement, reference: "bottom" | "support" = "bottom"): Placed | null {
   if (el.kind !== "part") return null;
   const type = ctx.model.elements[el.typeId];
   if (type?.kind !== "part_type") return null;
   const body = ctx.body(el.id);
   if (!body) return null;
-  return { part: el, type, cx: (body.box.min.x + body.box.max.x) / 2, cy: (body.box.min.y + body.box.max.y) / 2, bottom: body.box.min.z };
+  // Flush parts can extend below the floor. Keep the entire body for clashes.
+  const contact = reference === "support" && !el.host ? partFloorContact(type.id, type.definition, el.mount) : undefined;
+  return { part: el, type, floorContact: contact !== undefined, cx: (body.box.min.x + body.box.max.x) / 2, cy: (body.box.min.y + body.box.max.y) / 2, z: contact === "top" ? body.box.max.z : body.box.min.z };
+}
+
+/** The slab index stores a storey elevation and an outer outline. A floor contact must
+ * meet the actual slab face, with bearing around any opening under the part. */
+function supportSurface(ctx: RuleContext, p: Placed, s: Surface): Surface | null {
+  if (!p.floorContact || s.kind !== "slab" || !s.elementId) return s;
+  const slab = ctx.model.elements[s.elementId];
+  if (slab?.kind !== "slab") return s;
+  const top = surfaceSupportTopMm(ctx.model, slab, p.part);
+  return top === null ? null : { ...s, top, bottom: top - slab.thickness };
 }
 
 function edgeDistance(x: number, y: number, poly: Surface["outline"]): number {
@@ -120,7 +134,7 @@ function surfaceLabel(s: Surface): string {
 }
 
 function bandSurfacesNear(ctx: RuleContext, p: Placed): Surface[] {
-  return surfacesInBand(ctx, p.part.id, p.cx, p.cy, p.bottom);
+  return surfacesInBand(ctx, p.part.id, p.cx, p.cy, p.z);
 }
 
 /** Floor elevations of our levels and the linked models' storeys. */
@@ -143,11 +157,11 @@ function onLowerLevel(s: Surface, ownLevelMm: number, levels: readonly number[],
 
 function ownLevelElevation(ctx: RuleContext, p: Placed): number {
   const level = ctx.model.elements[p.part.levelId];
-  return level?.kind === "level" ? level.elevationMm : p.bottom;
+  return level?.kind === "level" ? level.elevationMm : p.z;
 }
 
 function at(ctx: RuleContext, p: Placed) {
-  return { level: ctx.levelNameOf(p.part), x_ft: feet(p.cx), y_ft: feet(p.cy), z_ft: feet(p.bottom) };
+  return { level: ctx.levelNameOf(p.part), x_ft: feet(p.cx), y_ft: feet(p.cy), z_ft: feet(p.z) };
 }
 
 /**
@@ -162,9 +176,11 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   const own = ownLevelElevation(ctx, p);
   let best: Surface | null = null;
   let lower = false;
-  for (const s of ctx.surfacesAt(p.cx, p.cy)) {
+  for (const candidate of ctx.surfacesAt(p.cx, p.cy)) {
+    const s = supportSurface(ctx, p, candidate);
+    if (!s) continue;
     const top = standsOn(s);
-    if (!surfaceHoldsUp(s, p.bottom, tol) || (s.elementId !== null && !ctx.coexists(p.part.id, s.elementId))) continue;
+    if (!surfaceHoldsUp(s, p.z, tol) || (s.elementId !== null && !ctx.coexists(p.part.id, s.elementId))) continue;
     if (onLowerLevel(s, own, levels, tol)) {
       lower = true;
       continue;
@@ -237,7 +253,7 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "floating-equipment",
-    version: 9,
+    version: 10,
     pack: "placement",
     constructability: "unsupported",
     severity: "warning",
@@ -252,7 +268,7 @@ export const placementRules: readonly RuleDef[] = [
         if (hosted) ctx.emit(hosted);
         return;
       }
-      const p = placed(ctx, el);
+      const p = placed(ctx, el, "support");
       if (!p || partBelongsOnSite(p.part, p.type.definition) || mountingOf(p.part, p.type) !== "standing") return;
       if (bandSurfacesNear(ctx, p).length === 0) return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
@@ -265,7 +281,7 @@ export const placementRules: readonly RuleDef[] = [
         ctx.emit({ rule: "floating-equipment", severity: "warning", elementIds: [el.id], at: at(ctx, p), message: clip(`${name} has no floor, roof or curb under it`), fix: { tool: "bim_move_elements", hint: `move ${name} onto a roof or floor` } });
         return;
       }
-      const gap = p.bottom - standsOn(host);
+      const gap = p.z - standsOn(host);
       if (gap <= tol) return;
       const units = unitSystemOf(ctx.model);
       const gapText = lengthText(gap, units);
@@ -282,22 +298,24 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "buried-equipment",
-    version: 4,
+    version: 5,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment sunk into the surface under it",
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
-      const p = placed(ctx, el);
+      const p = placed(ctx, el, "support");
       if (!p || partBelongsOnSite(p.part, p.type.definition) || mountingOf(p.part, p.type) !== "standing") return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
-      for (const s of ctx.surfacesAt(p.cx, p.cy)) {
+      for (const candidate of ctx.surfacesAt(p.cx, p.cy)) {
+        const s = supportSurface(ctx, p, candidate);
+        if (!s) continue;
         // Our roofs and decks: a unit set on a roof from its underside up stands on it (`faceHoldsUp`), so its thickness
         // is not a pit. This rule keeps to slabs and linked surfaces, as before roofs and decks were read.
         if (s.kind === "space" || s.kind === "room" || s.faceRole) continue;
-        const sunk = s.top - p.bottom;
-        if (sunk <= tol || sunk > BURIED_MAX_MM || s.bottom >= p.bottom + sunk) continue;
+        const sunk = s.top - p.z;
+        if (sunk <= tol || sunk > BURIED_MAX_MM || s.bottom >= p.z + sunk) continue;
         const name = ctx.name(el.id);
         const units = unitSystemOf(ctx.model);
         const sunkText = lengthText(sunk, units);

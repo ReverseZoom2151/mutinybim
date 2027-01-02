@@ -24,8 +24,15 @@ test("preferences survive restart but never follow a client across accounts, sig
     expect(rules.save("user", "grant", optIn)).toBe(true);
     expect(rules.standingPdf("user", "grant", "demo")).toBeUndefined();
     expect(rules.savePdfChoice("user", "grant", "demo", "initial", true)).toBe(true);
+    expect(rules.standingPdf("user", "grant", "other", true)).toBe("project");
+    expect(rules.savePdfChoice("user", "grant", "other", "initial", false)).toBe(true);
+    expect(rules.standingPdf("user", "grant", "other", true)).toBeUndefined();
+    expect(rules.savePdfChoice("user", "grant", "other", "initial", true)).toBe(false);
     const pdfVersion = rules.standingPdf("user", "grant", "demo");
     expect(pdfVersion).toBeTruthy();
+    expect(rules.standingPdf("user", "grant", "demo", false, true)).toBeUndefined();
+    expect(rules.standingPdf("user", "grant", "demo", true, true)).toBe("project");
+    expect(rules.standingPdf("user", "grant", "other", true, true)).toBeUndefined();
     rules.close();
     rules = new AssistantPermissions(file);
     expect(rules.standingPdf("user", "grant", "demo")).toBe(pdfVersion);

@@ -1,7 +1,7 @@
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import { defineChartSpace, type ChartSource, type ChartSpace } from "./contract";
-import { SCHEDULE_CHART_SOURCE, TABLE_CHART_SOURCE } from "./sources";
+import { CALCULATION_CHART_SOURCE, SCHEDULE_CHART_SOURCE, TABLE_CHART_SOURCE } from "./sources";
 
 /** Where a chart's rows come from (`kernel.chart_source`, v1). */
 export const CHART_SOURCE_POINT = defineExtensionPoint<ChartSource>({
@@ -9,7 +9,7 @@ export const CHART_SOURCE_POINT = defineExtensionPoint<ChartSource>({
   version: 1,
   label: "Chart data sources",
   idOf: (s) => s.id,
-  builtins: () => [SCHEDULE_CHART_SOURCE, TABLE_CHART_SOURCE],
+  builtins: () => [SCHEDULE_CHART_SOURCE, CALCULATION_CHART_SOURCE, TABLE_CHART_SOURCE],
 });
 
 /** The ordinary chart: two axes that fit the data. Contributed like any other, so the kernel has no private way to draw one. */

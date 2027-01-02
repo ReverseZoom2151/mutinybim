@@ -2498,6 +2498,7 @@ test.each([
   { rule: "none", revoke: false },
   { rule: "none_including_merges", revoke: true },
   { rule: "none_including_merges", revoke: false },
+  { rule: "project", revoke: false },
 ] as const)("hosted merge from an open source branch follows the owner's $rule rule (withdrawn: $revoke)", async ({ rule, revoke }) => {
   // Exercise the real model checks in process. Worker startup and pending
   // check receipts have their own coverage in hosted-checks-apart and below.

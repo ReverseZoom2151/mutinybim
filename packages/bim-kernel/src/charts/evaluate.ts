@@ -140,6 +140,13 @@ function combine(values: readonly number[], how: ChartAggregate): number {
 }
 
 /** Averages of a temperature are fine, a sum is not: the unit system already says which. */
+function checkRowUnits(column: ChartColumn, rows?: readonly number[]): void {
+  const units = column.unitsByRow;
+  if (!units) return;
+  const group = rows ? rows.map(i => units[i]) : units;
+  if (group.some(unit => !unit || unit !== group[0])) refuse(`${column.label} mixes units. Group by unit or count the rows`);
+}
+
 function checkAggregate(kind: Kind, how: ChartAggregate, column: ChartColumn): void {
   if (how === "sum" && !KINDS[kind].aggregation.allowed.includes("sum")) refuse(`${column.label} can't be added up. Use mean, min or max`);
 }
@@ -346,6 +353,7 @@ function rawSeries(l: LayerRows, base: string, value: string, names: { readonly 
       }
       const how = layer.aggregate ?? "sum";
       const read = (c: ChartColumn) => {
+        if (group.length > 1 && how !== "count") checkRowUnits(c, group);
         const list = group.map((row) => numberAt(c, row)).filter((n) => !Number.isNaN(n));
         return list.length ? combine(list, how) : Number.NaN;
       };
@@ -405,6 +413,7 @@ function referenceValue(r: ChartReference, kindOfAxis: Kind, sources: ReadonlyMa
   const kind = kindOf(column);
   if (kind === null) refuse(`${referenceName(r)} reads ${column.label}, which is text`);
   checkAggregate(kind, aggregate, column);
+  if (aggregate !== "count") checkRowUnits(column);
   if (aggregate !== "count" && !canBe(column, kindOfAxis)) refuse(`${referenceName(r)} is a ${KINDS[kind].label.toLowerCase()}, and the ${r.axis} axis isn't`);
   const values = column.values.type === "quantity" ? [...column.values.values].filter((n) => !Number.isNaN(n)) : [];
   if (values.length === 0) refuse(`${referenceName(r)} reads ${column.label}, which has no values`);
@@ -468,6 +477,7 @@ function drawFitted(def: ChartDefinition, layers: readonly LayerRows[], sources:
   for (const l of layers) {
     const column = l.columns[value];
     const kind = column && kindOf(column);
+    if (l.layer.stacked && l.layer.aggregate !== "count" && column) checkRowUnits(column);
     if (l.layer.aggregate && kind && column) checkAggregate(kind, l.layer.aggregate, column);
   }
   const raw = layers.flatMap((l) => rawSeries(l, base, value, { base: baseSubject.label, value: valueSubject.label }, categories, off));

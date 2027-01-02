@@ -73,6 +73,8 @@ export interface NextCommandsOrderTried {
 }
 
 export interface NextCommandsResult {
+  /** True when only the most recent 10,000 inferred commands fit. */
+  readonly truncated?: true;
   readonly suggestions: readonly NextCommandSuggestion[];
   /** The context used, oldest first (at most `maxOrder` commands). */
   readonly context: readonly string[];
@@ -84,7 +86,6 @@ export interface NextCommandsResult {
   readonly reason?: string;
 }
 
-const SEP = "\u0000";
 
 function commandList(value: unknown, label: string, helper: string): readonly string[] {
   if (!Array.isArray(value)) throw new ScriptBuildError(`${helper}: ${label} must be a list of command types.`);
@@ -138,14 +139,16 @@ export function rankNextCommands(input: NextCommandsInput, options: NextCommands
 
   // Counts: overall frequency, and for each order n the commands that came right after each n-command context.
   const overall = new Map<string, number>();
-  const follows = new Map<string, Map<string, number>>();
+  // Only suffixes of this request can contribute. Exact comparisons also
+  // keep arbitrary command names from colliding at a separator.
+  const follows = new Map<number, Map<string, number>>();
   for (const session of sessions) {
     session.forEach((next, i) => {
       overall.set(next, (overall.get(next) ?? 0) + 1);
-      for (let n = 1; n <= maxOrder && n <= i; n++) {
-        const key = `${n}${SEP}${session.slice(i - n, i).join(SEP)}`;
-        const after = follows.get(key) ?? new Map<string, number>();
-        follows.set(key, after);
+      for (let n = 1; n <= context.length && n <= i; n++) {
+        if (session[i - n] !== context[context.length - n]) break;
+        const after = follows.get(n) ?? new Map<string, number>();
+        follows.set(n, after);
         after.set(next, (after.get(next) ?? 0) + 1);
       }
     });
@@ -174,7 +177,7 @@ export function rankNextCommands(input: NextCommandsInput, options: NextCommands
   for (let n = context.length; n >= 1; n--) {
     if (suggestions.length >= k) break;
     const matched = context.slice(-n);
-    const after = follows.get(`${n}${SEP}${matched.join(SEP)}`);
+    const after = follows.get(n);
     const continuations = after ? [...after.values()].reduce((a, b) => a + b, 0) : 0;
     const added = after ? take([...after.entries()], n as NextCommandOrder, matched, continuations) : 0;
     tried.push({ order: n as NextCommandOrder, matched, continuations, added });

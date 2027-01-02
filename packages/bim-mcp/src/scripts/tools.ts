@@ -1,6 +1,7 @@
+import { readUndoHistory } from "./read-undo-history";
 import { layoutBrief } from "../layout-review";
 import { discoveryGuide, grepDeclarations, programmableDiscovery, scriptExport } from "./discovery";
-import { compactReferenceHints, exampleIndex, examplePage, fitReferenceIndex, REFERENCE_INDEX_LIMIT } from "./example-index";
+import { compactExampleGuide, compactReferenceHints, exampleIndex, examplePage, fitReferenceIndex, REFERENCE_INDEX_LIMIT } from "./example-index";
 import { cappedElementIds, stringifyToolJson } from "../answers";
 import { createHash, hash, randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -54,7 +55,6 @@ import {
   parseScriptOutput,
   partTypeItemsFromRun,
   queryKitNamespace,
-  RECENT_UNDO_CHANGESETS,
   REFERENCE_TOPIC_LIMIT,
   bareOfBatch,
   discardOfBatch,
@@ -100,7 +100,6 @@ import {
   type ScriptRunResult,
   type ShowcaseRequest,
   type SliceCoordination,
-  type ScriptUndoHistory,
   type ScriptVersionDelta,
   type ScriptAsBuiltDifferences,
   type ScriptStageAt,
@@ -240,7 +239,7 @@ const failure = (message: string): ToolResult => ({ content: [{ type: "text", te
 const FIRM_SCOPE = "firm";
 /** Part pictures (SVG text) in one preview answer: all of them together stay within this. */
 const MAX_PICTURE_CHARS = 8_000;
-/** The first picture alone may be this long, so one part's picture is never lost to the budget. */
+/** A picture up to this size can be shown first or on its own. */
 const MAX_FIRST_PICTURE_CHARS = 20_000;
 /** Part types listed in one preview answer (the call that saves them still names every one). */
 const MAX_PART_LINES = 40;
@@ -1689,29 +1688,6 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
 }
 
 /**
- * `reads.undo` (#1335): this session's branch history from that revision to
- * the head the slice was read at, and the actor the run edits as, or the
- * server's reason in words. The server decides the undo again on apply.
- */
-async function readUndoHistory(session: AgentSession, declared: number | true, head: number, branchBase: number | undefined): Promise<ScriptUndoHistory> {
-  if (typeof session.undoHistory !== "function" || typeof session.actorId !== "function") {
-    return { refused: "This host can't read the model's history for an undo yet." };
-  }
-  // `true`: the branch's recent saves, as many as the server keeps (never Main's from before the branch started).
-  const recent = declared === true;
-  const from = recent ? Math.max(1, head - RECENT_UNDO_CHANGESETS + 1, (branchBase ?? 0) + 1) : declared;
-  if (recent && from > head) return { actorId: session.actorId(), history: [] };
-  if (from > head) return { refused: `Revision ${from} isn't saved on this model yet (it is at Rev ${head}).` };
-  try {
-    const read = await session.undoHistory(from, recent ? { recent: true } : {});
-    if (!read.ok) return { refused: read.reason };
-    return { actorId: session.actorId(), history: read.changesets.filter((cs) => cs.revision <= head) };
-  } catch (err) {
-    return { refused: `The model server didn't answer the history read (${err instanceof Error ? err.message : String(err)}). Try again.` };
-  }
-}
-
-/**
  * `reads.versionDelta` (#2274): the quantity change between two saved versions of
  * this session's model, read through its `version_list`, `changed_between` and
  * `state_at` reads, or the server's reason in words. Quantities only.
@@ -3075,23 +3051,27 @@ function partRows(output: Extract<ScriptOutput, { kind: "part_types" }>) {
  */
 function partLines(output: Extract<ScriptOutput, { kind: "part_types" }>, check: OutputCheck) {
   let pictureChars = 0;
-  let withoutPicture = 0;
   const { shown, more } = capped(output.types, MAX_PART_LINES);
   const types = shown.map((t) => {
     const plan = check.kind === "part_types" ? check.types.find((c) => c.typeId === t.typeId)?.pictures.plan : undefined;
-    const fits = plan !== undefined && (pictureChars === 0 ? plan.length <= MAX_FIRST_PICTURE_CHARS : pictureChars + plan.length <= MAX_PICTURE_CHARS);
-    if (plan !== undefined && fits) pictureChars += plan.length;
-    if (plan !== undefined && !fits) withoutPicture += 1;
+    const omitted = plan === undefined ? undefined
+      : plan.length > MAX_FIRST_PICTURE_CHARS ? "picture_limit"
+      : pictureChars > 0 && pictureChars + plan.length > MAX_PICTURE_CHARS ? "combined_limit"
+      : undefined;
+    if (plan !== undefined && !omitted) pictureChars += plan.length;
     return {
       type_id: t.typeId,
       name: `${t.definition.familyName} ${t.definition.typeName}`,
       connectors: t.definition.connectors.map((c) => `${c.label} (${c.domain}, ${c.shape})`),
-      ...(plan !== undefined && fits ? { plan_svg: plan } : {}),
+      ...(omitted ? { plan_omitted: omitted } : plan !== undefined ? { plan_svg: plan } : {}),
     };
   });
   const notes = [
     ...(more > 0 ? [`${more} more part types aren't listed (${output.types.length} in all); the call that saves them names every one.`] : []),
-    ...(withoutPicture > 0 ? [`${withoutPicture} plan pictures were left out to keep this answer short. To see one, preview a script that defines only that type.`] : []),
+    ...(types.some((t) => "plan_omitted" in t && t.plan_omitted === "picture_limit")
+      ? [`A plan marked picture_limit exceeds ${MAX_FIRST_PICTURE_CHARS} SVG characters even on its own. The part definition is unchanged.`] : []),
+    ...(types.some((t) => "plan_omitted" in t && t.plan_omitted === "combined_limit")
+      ? ["To see a plan marked combined_limit, preview a script that defines only that type."] : []),
   ];
   return { types, notes };
 }
@@ -4305,10 +4285,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             // Keep every lookup, namespace count and the runner's reason.
             // Compact again from the original hints so freed space can go
             // back to whole namespace examples and recipe titles.
-            return compactReferenceHints({
+            const short = compactReferenceHints({
               ...hints,
               rules: indexRules(true),
             }, keys, resolve, REFERENCE_INDEX_LIMIT, recipes);
+            return fitReferenceIndex(short, compactExampleGuide);
           }), args.offset);
         };
         if (!args.target_add_ons) return answer();
@@ -7133,7 +7114,7 @@ async function readBranchRule(helpers: ScriptToolHost, extra: unknown, projectId
     const verified = await helpers.withModel(extra, { project_id: projectId, model_id: on.baseModelId, branch: "main", level: NO_AREA }, async (main) => {
       const approvals = branchApprovalsOf(main.model().settings);
       if (main.model().modelId !== on.baseModelId || main.branch() ||
-          (approvals !== "none_including_merges" && (mainAction || approvals !== "none"))) return false;
+          (approvals !== "project" && approvals !== "none_including_merges" && (mainAction || approvals !== "none"))) return false;
       // An unsupported request or missing permission cannot prove the copy's
       // role. A merge also needs proof for the copy supplying the work.
       const answer = await main.lineageRequest({ type: "lineage_list" });
@@ -7324,7 +7305,9 @@ function editsProposal(
     modelId: args.model_id,
     ...(change.branchApprovalChange || change.coordinationPolicyChange ? { changesBranchApprovals: true as const } : {}),
     ...(change.branchReviewRulesChange ? { changesBranchReviewRules: true as const } : {}),
-    summary: (change.branchApprovalChange === "none_including_merges"
+    summary: (change.branchApprovalChange === "project"
+      ? "Allow unattended development branch work including edits, deletes, rebases, creation and reconciliation subject to name rules, and authorized proposals and merges into Main subject to protections. All current and future owner assistants can add new PDF, DWG and DXF files visible to everyone on every branch using owner storage unless restricted in Connect. Direct Main edits still require approval. "
+      : change.branchApprovalChange === "none_including_merges"
       ? "Allow unattended development branch work, including creation and reconciliation unless limited by name rules, and permission for authorized agents to propose, approve and land merges into Main. Direct Main edits still require approval. "
       : change.branchApprovalChange === "none"
       ? "Allow unattended branch creation and reconciliation unless limited by name rules. Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model, including comments and pictures on their own pull requests. Merges into Main still require approval. Review submission rules apply separately. "

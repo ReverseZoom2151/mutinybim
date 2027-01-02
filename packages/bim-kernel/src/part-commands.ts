@@ -1785,6 +1785,26 @@ export function undoneRevisions(history: readonly Changeset[]): ReadonlySet<numb
   return standingSince(history, 0).cancelled;
 }
 
+/** A recent window may start in the middle of an import. The whole-import
+ * undo names the first revision, never an arbitrary chunk. Ask for its
+ * provenance only if a visible chunk could have been taken back. A redo
+ * cancels that request just as it cancels the undo itself. */
+export function missingUndoImportStart(history: readonly Changeset[]): number | undefined {
+  if (!history.some(cs => cs.command.type === "undo" && cs.command.wholeImport)) return undefined;
+  const { standing, cancelled } = standingSince(history, 0);
+  let first: number | undefined;
+  const revisions = new Set<number>(history.map(cs => cs.revision));
+  for (const cs of history) {
+    const command = cs.command;
+    if (command.type !== "undo" || !command.wholeImport || revisions.has(command.revision)) continue;
+    if (!standing.some(save => save.revision > command.revision && save.revision < cs.revision
+      && IMPORT_COMMANDS.has(save.command.type))) continue;
+    if (cancelled.has(cs.revision)) continue;
+    first = Math.min(first ?? command.revision, command.revision);
+  }
+  return first;
+}
+
 function changedSettingsKeys(change: Pick<Changeset, "settings" | "beforeSettings">): string[] {
   if (!change.settings || !change.beforeSettings) return [];
   const before = new Map(Object.entries(change.beforeSettings));

@@ -4,13 +4,18 @@
     "name": "PermitZIP"
   },
   "metadata": {
-    "description": "Work on MutinyBIM building models from Cursor."
+    "description": "Work on MutinyBIM building models and review MutinyBIM changes from Cursor."
   },
   "plugins": [
     {
       "name": "mutinybim",
-      "source": "packages/bim-plugin",
+      "source": "packages/bim-plugin/cursor",
       "description": "Read a building model, preview a script that changes it, and apply the change after you approve it. Covers architecture, structure and MEP."
+    },
+    {
+      "name": "mutinybim-review",
+      "source": "plugins/mutinybim-review",
+      "description": "Load Design Contributor, Kernel Lens and Feature QC from the MutinyBIM repository to investigate tool gaps during design and review fixes."
     }
   ]
 }
