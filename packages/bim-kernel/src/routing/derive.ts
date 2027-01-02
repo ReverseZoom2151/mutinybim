@@ -339,6 +339,22 @@ export function shortestRunPath(elements: Readonly<Elements>, startId: string, e
   return null;
 }
 
+/** Follow a single connector up to the named segments. Stop each arm at the first
+ * candidate. Several reachable arms or a partial path do not identify one feed. */
+export function connectedRunCandidate(elements: Readonly<Elements>, start: RunGraphNode, candidates: ReadonlySet<string>): string | null {
+  const seen = new Set([start]);
+  let found: string | null = null;
+  for (const node of seen) {
+    if (candidates.has(node)) {
+      if (found !== null) return null;
+      found = node;
+      continue;
+    }
+    for (const next of runNeighbours(elements, node)) seen.add(next);
+  }
+  return found;
+}
+
 /** An absent link is an open end. A stored link with no destination is a broken graph. */
 function linkedElementId(el: BimElement, link: PortRef): ElementId {
   if (typeof link?.elementId !== "string" || !link.elementId) {

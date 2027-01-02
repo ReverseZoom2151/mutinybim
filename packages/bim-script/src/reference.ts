@@ -11699,7 +11699,7 @@ export interface ProposeAssignmentOptions {
   readonly capacity?: number;
   readonly forbid?: readonly { readonly source: string; readonly target: string }[];
 }
-export type UnassignedReason = "over_max_distance" | "forbidden" | "other_level" | "capacity";
+export type UnassignedReason = "over_max_distance" | "forbidden" | "other_level" | "capacity" | "incompatible" | "already_connected";
 export interface AssignmentPair {
   readonly source: string; readonly target: string;
   /** Millimetres for a distance cost, your units for a matrix. */

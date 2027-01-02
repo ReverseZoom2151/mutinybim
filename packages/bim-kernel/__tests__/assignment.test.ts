@@ -161,6 +161,11 @@ describe("solveAssignment", () => {
     expect(() => solveAssignment(big)).toThrow("Split the job");
   });
 
+  it("refuses penalties and totals outside the finite numeric range", () => {
+    expect(() => solveAssignment([[Number.MAX_VALUE, Infinity], [Infinity, Infinity]])).toThrow(/rescale/i);
+    expect(() => nearestFirstAssignment([[Number.MAX_VALUE, Number.MAX_VALUE]], { capacity: [2] })).toThrow(/rescale/i);
+  });
+
   it("solves a 200 by 200 case quickly", () => {
     const next = lcg(7);
     const cost = Array.from({ length: 200 }, () => Array.from({ length: 200 }, () => Math.floor(next() * 100_000)));

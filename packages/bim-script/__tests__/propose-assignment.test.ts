@@ -50,6 +50,12 @@ describe("routes.proposeAssignment", () => {
     expect(found.pairs[0]).toEqual({ source: "p1", target: "x", cost: 1, length: null });
   });
 
+  it("accounts for every requested target when no sources are available", () => {
+    const empty = routes.proposeAssignment([], [{ id: "T" }], { cost: { matrix: [] } });
+    expect(empty.pairs).toEqual([]);
+    expect(empty.unassigned).toEqual([{ target: "T", reason: "capacity", message: "T: no sources were supplied." }]);
+  });
+
   it("refuses unclear input in words", () => {
     expect(() => routes.proposeAssignment(sources, [{ id: "a" }])).toThrow("target a needs `at` for a distance cost");
     expect(() => routes.proposeAssignment([{ id: "s" }], [{ id: "t" }], { cost: { matrix: [[1]] }, maxDistance: units.ft(1) })).toThrow("maxDistance applies to a distance cost");
@@ -113,7 +119,41 @@ describe("mechanical.proposeTerminalFeeds", () => {
       { into: f2, from: [{ elementId: t1, cfm: 100 }, { elementId: t2, cfm: 110 }] },
     ]);
     // The same question after connecting: the same answer, every terminal marked connected.
+    expect(after.apply).toEqual([]);
     expect(after.pairs.map((p) => [p.terminal, p.feed, p.connected])).toEqual([[t1, f2, true], [t2, f2, true], [t3, f1, true], [t4, f1, true]]);
+  }, 120_000);
+
+  it("reserves existing links and excludes a nearer incompatible system from the proposal", async () => {
+    await run((ctx) => {
+      const { terminals, feeds } = layout(ctx);
+      const nearerReturn = routes.along(ctx, {
+        id: "return", level: "L1", domain: "duct", size: routes.rect(units.in(12), units.in(10)), height: units.ft(13),
+        system: { id: "ra", kind: "return_air", name: "Return" }, points: [ft(15, 0), ft(15, 20)],
+      }).segment(1);
+      const one = terminals[0]!;
+      const first = mechanical.proposeTerminalFeeds(ctx, { terminals: [one], feeds: [nearerReturn, feeds[0]!] });
+      expect(first.apply.map((a) => a.into)).toEqual([feeds[0]]);
+      expect(mechanical.proposeTerminalFeeds(ctx, { terminals: [one], feeds: [nearerReturn] }).unassigned[0]?.reason).toBe("incompatible");
+      mechanical.connectDiffusers(ctx, { from: [one], into: feeds[1]! });
+      const answer = mechanical.proposeTerminalFeeds(ctx, { terminals: [one, terminals[1]!], feeds, capacity: 1 });
+      expect(answer.pairs[0]).toMatchObject({ feed: feeds[1], connected: true, terminal: one });
+      expect(answer.apply).toEqual([{ into: feeds[0], from: [{ elementId: terminals[1] }] }]);
+      const outside = mechanical.proposeTerminalFeeds(ctx, { terminals: [one], feeds: [feeds[0]!] });
+      expect(outside.unassigned[0]?.reason).toBe("already_connected");
+      expect(outside.apply).toEqual([]);
+    });
+  }, 120_000);
+
+  it("splits a large assignment into connection-sized batches without losing a terminal", async () => {
+    await run((ctx) => {
+      const { feeds } = layout(ctx);
+      const terminals = Array.from({ length: 201 }, (_, i) => equipment.place(ctx, {
+        level: "L1", type: "builtin:supply-diffuser-24@1", at: ft(-10, i * 3), height: units.ft(9), mark: `LONG-${i}`,
+      }).id);
+      const answer = mechanical.proposeTerminalFeeds(ctx, { terminals, feeds: [feeds[0]!] });
+      expect(answer.apply.map((a) => a.from.length)).toEqual([200, 1]);
+      expect(answer.apply.flatMap((a) => a.from.map((t) => t.elementId))).toEqual(terminals);
+    });
   }, 120_000);
 
   it("never proposes a feed on another level or past maxDistance, and says so", async () => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isReadonlyArray, nearestFirstAssignment, solveAssignment, type AssignmentSolution } from "@permitzip/bim-kernel";
+import { connectIntoCompatibility, connectedRunCandidate, partNode, MAX_CONNECT_INTO_SOURCES, isReadonlyArray, nearestFirstAssignment, solveAssignment, type AssignmentSolution } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
@@ -40,7 +40,7 @@ export interface ProposeAssignmentOptions {
 }
 
 /** Why a target was left out. */
-export type UnassignedReason = "over_max_distance" | "forbidden" | "other_level" | "capacity";
+export type UnassignedReason = "over_max_distance" | "forbidden" | "other_level" | "capacity" | "incompatible" | "already_connected";
 
 export interface AssignmentPair {
   readonly source: string;
@@ -115,6 +115,8 @@ interface Solved {
 const REASON_WORDS: Record<Exclude<UnassignedReason, "capacity">, string> = {
   over_max_distance: "no source within maxDistance may serve it",
   forbidden: "every pair with it is forbidden",
+  incompatible: "no feed accepts its connector and system",
+  already_connected: "the connector is already joined, but the read does not identify one of the listed feeds",
   other_level: "no source is on its level",
 };
 
@@ -124,12 +126,24 @@ function solveCells(
   capacity: readonly number[],
   targetIds: readonly string[],
   helper: string,
+  existing = new Map<number, number | null>(),
 ): Solved {
   const cost = cells.map((row) => row.map((cell) => ("why" in cell ? Infinity : cell.cost)));
   let solution: AssignmentSolution;
   let nearest: AssignmentSolution;
   try {
-    solution = solveAssignment(cost, { capacity });
+    const room = [...capacity];
+    for (const s of existing.values()) if (s !== null) {
+      const remaining = (room[s] ?? 0) - 1;
+      room[s] = remaining;
+      if (remaining < 0) throw new RangeError("Existing terminal connections exceed the stated feed capacity.");
+    }
+    const open = targetIds.flatMap((_, t) => existing.has(t) ? [] : [t]);
+    const pending = solveAssignment(existing.size ? cost.map((row) => open.map((t) => row[t] ?? Infinity)) : cost, { capacity: room });
+    let k = 0;
+    const sourceOf = targetIds.map((_, t) => existing.has(t) ? existing.get(t) ?? null : pending.sourceOf[k++] ?? null);
+    const total = sourceOf.reduce<number>((sum, s, t) => sum + (s === null ? 0 : cost[s]?.[t] ?? 0), 0);
+    solution = { sourceOf, assigned: sourceOf.filter((s) => s !== null).length, total };
     nearest = nearestFirstAssignment(cost, { capacity });
   } catch (error) {
     throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message.replace(/^\w+: /, "") : String(error)}`);
@@ -137,14 +151,22 @@ function solveCells(
   const unassigned: UnassignedTarget[] = [];
   targetIds.forEach((target, t) => {
     if (solution.sourceOf[t] !== null) return;
+    if (existing.has(t)) {
+      unassigned.push({ target, reason: "already_connected", message: `${target}: ${REASON_WORDS.already_connected}.` });
+      return;
+    }
+    if (cells.length === 0) {
+      unassigned.push({ target, reason: "capacity", message: `${target}: no sources were supplied.` });
+      return;
+    }
     const column = cells.map((row) => row[t]);
     if (column.some((cell) => cell && !("why" in cell))) {
-      unassigned.push({ target, reason: "capacity", message: `${target}: every source allowed to serve it is full, with targets that together cost less.` });
+      unassigned.push({ target, reason: "capacity", message: `${target}: every source allowed to serve it is full.` });
       return;
     }
     // The reason a person can act on first: a longer reach, then a forbidden pair, then the level.
     const reasons = new Set(column.flatMap((cell) => (cell && "why" in cell ? [cell.why] : [])));
-    const reason = reasons.has("over_max_distance") ? "over_max_distance" : reasons.has("forbidden") ? "forbidden" : "other_level";
+    const reason = reasons.has("over_max_distance") ? "over_max_distance" : reasons.has("forbidden") ? "forbidden" : reasons.has("incompatible") ? "incompatible" : "other_level";
     unassigned.push({ target, reason, message: `${target}: ${REASON_WORDS[reason]}.` });
   });
   return { solution, nearest, unassigned };
@@ -258,11 +280,11 @@ function proposal(
   const bySource = sourceIds.map((source) => ({ source, targets: pairs.filter((p) => p.source === source).map((p) => p.target) }));
   const totalLength = sumLength(solution, cells, distance);
   const nearestLength = sumLength(nearest, cells, distance);
-  const amount = (total: number, length: Measure | null) => (length ? `${(measureIn(length, "m")).toFixed(2)} m` : String(Math.round(total * 1000) / 1000));
-  const better = nearest.assigned < solution.assigned || nearest.total - solution.total > 1e-6;
+  const amount = (total: number, length: Measure | null) => (length ? `${(measureIn(length, "m")).toFixed(2)} m` : String(Number(total.toFixed(3))));
+  const differs = nearest.assigned !== solution.assigned || Math.abs(nearest.total - solution.total) > 1e-6;
   const message = [
     `Served ${solution.assigned} of ${targetIds.length} targets for ${amount(solution.total, totalLength)} in total.`,
-    better
+    differs
       ? `Nearest-first would serve ${nearest.assigned} for ${amount(nearest.total, nearestLength)}.`
       : "Nearest-first gives the same total here.",
     unassigned.length ? `${unassigned.length} left out: ${unassigned.map((u) => u.reason).join(", ")}.` : "",
@@ -309,7 +331,7 @@ export interface TerminalFeedsProposal {
   readonly total: Measure;
   /** Each terminal in turn taking the nearest feed with room, for comparison. */
   readonly nearestFirst: { readonly assigned: number; readonly total: Measure; readonly pairs: readonly { readonly terminal: string; readonly feed: string; readonly distance: Measure }[] };
-  /** One `mechanical.connectDiffusers` spec per feed with terminals. Pass each to it to apply. */
+  /** Open connectors only, batched per feed up to the kernel connection limit. */
   readonly apply: readonly { readonly from: readonly { readonly elementId: string; readonly port?: string; readonly cfm?: number }[]; readonly into: string }[];
   readonly message: string;
 }
@@ -359,47 +381,62 @@ export function proposeTerminalFeeds(ctx: ScriptContext, spec: TerminalFeedsSpec
   uniqueIds(terminals, "terminal", helper);
   uniqueIds(feeds, "feed", helper);
 
+  const feedIndex = new Map(feeds.map((f, i) => [f.id, i]));
+  const candidates = new Set(feedIndex.keys());
+  const existing = new Map<number, number | null>();
   const read = onWorking(ctx, helper, (m) => {
-    const parts = terminals.map(({ id, port }) => {
+    const parts = terminals.map(({ id, port = "neck" }, t) => {
       const el = m.elements[id];
       if (el?.kind !== "part") throw new ScriptRunError(`${helper}: terminal ${id} is not a placed part. Read part (and run_segment) in the script's reads.`);
-      return { at: el.position, levelId: el.levelId, connected: Boolean(el.links?.[port ?? "neck"]) };
+      if (el.links?.[port]) {
+        const feed = connectedRunCandidate(m.elements, partNode(id, port), candidates);
+        existing.set(t, feed === null ? null : feedIndex.get(feed) ?? null);
+      }
+      return { at: el.position, levelId: el.levelId, compatible: connectIntoCompatibility(m.elements, { elementId: id, port }) };
     });
     const segments = feeds.map(({ id }) => {
       const el = m.elements[id];
       if (el?.kind !== "run_segment") throw new ScriptRunError(`${helper}: feed ${id} is not a run segment. Read run_segment in the script's reads.`);
       if (el.domain !== "duct") throw new ScriptRunError(`${helper}: feed ${id} is ${el.domain}, not duct.`);
-      return { a: el.start, b: el.end, levelId: el.levelId };
+      return el;
     });
-    return { parts, segments };
+    return segments.map((seg, s) => parts.map((part, t): Cell => {
+      // Existing topology is evidence. Distance and level limits govern only new proposals.
+      if (existing.get(t) !== s) {
+        if (part.levelId !== seg.levelId) return { why: "other_level" };
+        if (!part.compatible(seg)) return { why: "incompatible" };
+      }
+      const d = toSegment(part.at, seg.start, seg.end, kind);
+      return d > maxMm && existing.get(t) !== s ? { why: "over_max_distance", cost: d } : { cost: d };
+    }));
   });
 
-  const cells = read.segments.map((seg) => read.parts.map((part): Cell => {
-    if (part.levelId !== seg.levelId) return { why: "other_level" };
-    const d = toSegment(part.at, seg.a, seg.b, kind);
-    return d > maxMm ? { why: "over_max_distance", cost: d } : { cost: d };
-  }));
+  const cells = read;
   const feedIds = feeds.map((f) => f.id);
   const terminalIds = terminals.map((t) => t.id);
-  const { solution, nearest, unassigned } = solveCells(cells, feeds.map((f) => f.capacity), terminalIds, helper);
+  const { solution, nearest, unassigned } = solveCells(cells, feeds.map((f) => f.capacity), terminalIds, helper, existing);
   const base = proposal(solution, nearest, unassigned, cells, feedIds, terminalIds, true);
 
   const byId = new Map(terminals.map((t) => [t.id, t] as const));
+  const connected = new Set([...existing.keys()].map((t) => terminalIds[t]));
   const pairs = base.pairs.map((p): TerminalFeedPair => ({
     terminal: p.target, feed: p.source, distance: p.length ?? mmLength(p.cost),
-    connected: read.parts[terminalIds.indexOf(p.target)]?.connected ?? false,
+    connected: connected.has(p.target),
   }));
   const feedRows = base.bySource.map(({ source, targets }) => {
     const flows = targets.map((t) => byId.get(t)?.cfm);
     return { feed: source, terminals: targets, cfm: flows.length && flows.every((f) => f !== undefined) ? flows.reduce<number>((a, f) => a + (f ?? 0), 0) : null };
   });
-  const apply = base.bySource.filter((row) => row.targets.length > 0).map(({ source, targets }) => ({
-    into: source,
-    from: targets.map((t) => {
+  const apply: TerminalFeedsProposal["apply"][number][] = [];
+  for (const { source, targets } of base.bySource) {
+    const from = targets.filter((t) => !connected.has(t)).map((t) => {
       const entry = byId.get(t);
       return { elementId: t, ...(entry?.port !== undefined ? { port: entry.port } : {}), ...(entry?.cfm !== undefined ? { cfm: entry.cfm } : {}) };
-    }),
-  }));
+    });
+    for (let i = 0; i < from.length; i += MAX_CONNECT_INTO_SOURCES) {
+      apply.push({ into: source, from: from.slice(i, i + MAX_CONNECT_INTO_SOURCES) });
+    }
+  }
   return {
     pairs, feeds: feedRows,
     unassigned: base.unassigned.map((u) => ({ terminal: u.target, reason: u.reason, message: u.message })),
@@ -409,6 +446,6 @@ export function proposeTerminalFeeds(ctx: ScriptContext, spec: TerminalFeedsSpec
       pairs: base.nearestFirst.pairs.map((p) => ({ terminal: p.target, feed: p.source, distance: p.length ?? mmLength(p.cost) })),
     },
     apply,
-    message: base.message.replace(/targets/g, "terminals"),
+    message: base.message.replace(/targets/g, "terminals") + (existing.size ? " Existing connections stay in place. Nearest-first compares a fresh layout." : ""),
   };
 }

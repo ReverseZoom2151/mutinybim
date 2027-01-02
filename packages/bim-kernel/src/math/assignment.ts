@@ -73,10 +73,11 @@ function prepare(cost: readonly (readonly number[])[], options: AssignmentOption
       throw new RangeError(`${helper}: capacity[${s}] is ${String(k)}. Give a whole number of 0 or more.`);
     }
     // More slots than targets can never be used.
-    for (let i = 0; i < Math.min(k, targets); i++) slotSource.push(s);
-  }
-  if (slotSource.length * targets > MAX_ASSIGNMENT_CELLS) {
-    throw new RangeError(`${helper}: ${slotSource.length} source slots by ${targets} targets is more than ${MAX_ASSIGNMENT_CELLS} pairs. Split the job, for example by level or zone.`);
+    const slots = slotSource.length + Math.min(k, targets);
+    if (slots * targets > MAX_ASSIGNMENT_CELLS) {
+      throw new RangeError(`${helper}: ${slots} source slots by ${targets} targets is more than ${MAX_ASSIGNMENT_CELLS} pairs. Split the job, for example by level or zone.`);
+    }
+    while (slotSource.length < slots) slotSource.push(s);
   }
   return { cost, sources, targets, slotSource };
 }
@@ -115,6 +116,8 @@ function hungarian(rows: number, cols: number, at: (r: number, c: number) => num
           col1 = c;
         }
       }
+      // Column zero is a sentinel, never a valid next step.
+      if (!col1 || !Number.isFinite(delta)) throw new RangeError("solveAssignment: rescale the costs to preserve finite comparisons.");
       for (let c = 0; c <= cols; c++) {
         if (used[c]) {
           const rr = rowOfCol[c] ?? 0;
@@ -148,6 +151,7 @@ function summed(cost: readonly (readonly number[])[], sourceOf: readonly (number
     total += cost[s]?.[t] ?? 0;
     assigned++;
   });
+  if (!Number.isFinite(total)) throw new RangeError("Rescale the costs to preserve a finite assignment total.");
   return { sourceOf, assigned, total };
 }
 
@@ -165,6 +169,7 @@ export function solveAssignment(cost: readonly (readonly number[])[], options?: 
   for (const row of cost) for (const c of row) if (c !== Infinity && c > largest) largest = c;
   // More than any whole assignment of allowed pairs can cost, so fewer forbidden pairs always wins.
   const forbidden = 2 * (largest * Math.min(slots, targets) + 1);
+  if (!Number.isFinite(forbidden)) throw new RangeError("solveAssignment: rescale the costs to preserve a finite penalty.");
   const slotCost = (slot: number, t: number): number => {
     const c = cost[slotSource[slot] ?? 0]?.[t] ?? Infinity;
     return c === Infinity ? forbidden : c;

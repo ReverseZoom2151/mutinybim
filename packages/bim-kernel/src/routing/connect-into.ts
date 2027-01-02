@@ -195,7 +195,7 @@ interface Missing {
   readonly words: string;
 }
 
-function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | Missing | string {
+function sourceEnd(elements: Elements, source: ConnectIntoSource, compareConnectedPart = false): SourceEnd | Missing | string {
   const el = elements[source.elementId];
   if (!el) return { missing: source.elementId, words: `There is no ${source.elementId} in the model` };
   if (el.kind === "part") {
@@ -205,7 +205,7 @@ function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | M
     const w = partConnector(el, type, source.port);
     if (!w) return `${name} has no connector ${source.port}`;
     const label = `${name}'s ${w.connector.label.toLowerCase()}`;
-    if (el.links?.[source.port]) return `${label} is already connected`;
+    if (!compareConnectedPart && el.links?.[source.port]) return `${label} is already connected`;
     const conn = w.connector;
     if (connectorMountOnly(conn)) return `${label} is a mounting port and cannot take a routed run`;
     return { source, label, position: w.position, direction: w.direction, levelId: el.levelId, carries: conn.domain, size: null, connectorSizeFor: (like) => connectorSize(conn, like), systemKind: conn.systemKind, systemId: null, part: { partId: el.id, connectorId: source.port }, ownRunId: null };
@@ -247,6 +247,16 @@ function runRefusal(elements: Elements, end: SourceEnd, seg: RunSegment, named =
   if (seg.flex) return `${name} is flexible; join the rigid run it comes off`;
   if (planLength(seg) >= 1 && Math.abs(seg.end.z - seg.start.z) > 1 && !(seg.domain === "pipe" && isPitchedOrLevel(seg))) return `${name} climbs at an angle; join a level, sloped or upright run`;
   return null;
+}
+
+/**
+ * Read the connector once for comparisons across many runs. Uses the planner's own domain,
+ * system and geometry checks. Existing links may be compared, never edited by this read.
+ */
+export function connectIntoCompatibility(elements: Elements, source: ConnectIntoSource): (segment: RunSegment) => boolean {
+  const end = sourceEnd(elements, source, true);
+  if (typeof end === "string" || "missing" in end) return () => false;
+  return (segment) => runRefusal(elements, end, segment, true) === null;
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
