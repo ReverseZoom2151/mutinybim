@@ -25,14 +25,25 @@
 // 4. `waitForExpectedChange`: polls on an injected `LoopGuardClock` until the
 //    condition holds or the wait runs out. A timeout is `met: false`, never an
 //    error, and it retries nothing. It never runs past the session's time left.
+// 5. `sendWithExpectedChange`: one input step that carries its expected change.
+//    It reads the baseline before it sends, sends once through the caller's
+//    `send`, waits, and folds the verdict into main's `ActionResult`, so
+//    `verdictFor` says `done` only for a verified change.
 //
-// Pure: it reads only the looks it is given. It sends no input, takes no look
-// of its own and mints no capture id.
+// Pure: it reads only the looks it is given and sends only through the
+// caller's `send`. It takes no look of its own and mints no capture id.
 
 import { z } from "zod";
-import type { ActionOutcome } from "./action-retry-safety";
+import {
+  isInputVerb,
+  makeDisposition,
+  type ActionOutcome,
+  type ActionResult,
+  type ComputerUseAction,
+} from "./action-retry-safety";
 import {
   checkElementGone,
+  classifyReadError,
   isLookTrulyComplete,
   knownEvidence,
   unknownEvidence,
@@ -388,4 +399,125 @@ export function expectedConditionReader(
   takeLook: () => Promise<ScreenLook>,
 ): () => Promise<Evidence<boolean>> {
   return async () => evaluateExpectedCondition(condition, await takeLook());
+}
+
+// ---------------------------------------------------------------------------
+// 5. One input step that carries its expected change
+// ---------------------------------------------------------------------------
+
+export interface SendWithExpectedChangeOptions {
+  /** The input step: `click`, `type`, `key` or `scroll`. */
+  readonly action: ComputerUseAction;
+  /** The expected change as the caller wrote it. Checked by `parseExpectedChange` before anything is read or sent. */
+  readonly expect: unknown;
+  /**
+   * One fresh look, through the same policy as the agent's own looks. It is taken once for the baseline, before
+   * `send`, and then once per poll. An error it throws before the step is sent reaches the caller, and nothing is sent.
+   */
+  readonly takeLook: () => Promise<ScreenLook>;
+  /** Sends the step once. Its result is kept as it is unless the input went out. */
+  readonly send: (action: ComputerUseAction) => Promise<ActionResult>;
+  readonly clock: LoopGuardClock;
+  readonly pollIntervalMs?: number | undefined;
+  /** Time left in the session when the step starts. The baseline read and the send count against it. */
+  readonly remainingMs?: number | undefined;
+}
+
+export type SendWithExpectedChangeResult =
+  | {
+      readonly ok: true;
+      /** The step's result, with the expected change folded in when the input went out. */
+      readonly result: ActionResult;
+      readonly expectation: ExpectedChange;
+      /** The wait, or null when the step was not sent or the wait could not finish. */
+      readonly wait: ExpectedChangeWaitResult | null;
+    }
+  | Extract<ParseExpectedChangeResult, { readonly ok: false }>;
+
+// Only these say the input went out and the driver did not report a problem with it. A timeout, a lost reply, partial
+// typing or a refusal is kept as the driver said: an expected change never turns it into a success.
+const SENT_DELIVERIES: ReadonlySet<string> = new Set(["delivered_unverified", "delivered_verified"]);
+const SENT_OUTCOMES: ReadonlySet<ActionOutcome> = new Set(["confirmed", "unverifiable"]);
+
+const VERDICT_DETAIL: Readonly<Record<ExpectedChangeVerdict, string>> = {
+  verified: "The expected change was not there before the step and is there after it.",
+  already_true: "The expected change was already there before the step, so the step proved nothing.",
+  failed: "The step was sent, but the expected change did not happen before the wait ran out.",
+  unknown: "The step was sent, but the expected change could not be read reliably before or after it.",
+};
+
+/**
+ * Sends one input step that names the change it expects. The baseline is read before anything is sent, so a change
+ * that was already on the screen is `already_true`, never `confirmed`. The step is sent once and never retried. Only a
+ * verified change is reported as `confirmed` with `delivered_verified`. Anything else the input caused is
+ * `delivered_unverified`, so the next step must look first. A step that did not go out is returned as the driver said,
+ * with no wait.
+ */
+export async function sendWithExpectedChange(options: SendWithExpectedChangeOptions): Promise<SendWithExpectedChangeResult> {
+  const parsed = parseExpectedChange(options.expect);
+  if (!parsed.ok) return parsed;
+  const { action, takeLook, send, clock } = options;
+  if (!isInputVerb(action.verb)) {
+    return {
+      ok: false,
+      errorCode: "bad_condition",
+      message: `Only an input step (click, type, key or scroll) carries an expected change, not "${action.verb}".`,
+      issues: [{ path: "action.verb", message: "not an input verb" }],
+    };
+  }
+  const { condition, timeoutMs } = parsed.expectation;
+  // Bad timing is a caller's mistake: it throws here, before anything is read or sent, never after the input went out.
+  waitTimingSchema.parse({
+    timeoutMs,
+    pollIntervalMs: options.pollIntervalMs ?? EXPECTED_CHANGE_DEFAULT_POLL_MS,
+    ...(options.remainingMs !== undefined ? { remainingMs: options.remainingMs } : {}),
+  });
+
+  const startedAt = clock.now();
+  if (!Number.isFinite(startedAt)) throw new RangeError("LoopGuardClock.now() must return a finite millisecond timestamp.");
+  const baseline = evaluateExpectedCondition(condition, await takeLook());
+  const sent = await send(action);
+  const wentOut = SENT_DELIVERIES.has(sent.disposition.delivery) && SENT_OUTCOMES.has(sent.outcome);
+  if (!wentOut) return { ok: true, result: sent, expectation: parsed.expectation, wait: null };
+
+  // The baseline read and the send came out of the session's time. A clock that cannot say how much leaves none.
+  const spent = clock.now() - startedAt;
+  const remainingMs =
+    options.remainingMs === undefined ? undefined
+    : Number.isFinite(spent) ? Math.max(0, Math.floor(options.remainingMs - spent))
+    : 0;
+  // A step that went out is never safe to retry, so the driver's recovery hint is dropped.
+  const fold = (
+    delivery: "delivered_verified" | "delivered_unverified",
+    outcome: ExpectedChangeWaitResult["outcome"],
+    detail: string,
+  ): ActionResult => ({
+    action: sent.action,
+    disposition: makeDisposition(delivery),
+    outcome,
+    detail,
+    ...(sent.typing !== undefined ? { typing: sent.typing } : {}),
+  });
+
+  let wait: ExpectedChangeWaitResult;
+  try {
+    wait = await waitForExpectedChange({
+      baseline,
+      read: expectedConditionReader(condition, takeLook),
+      clock,
+      timeoutMs,
+      pollIntervalMs: options.pollIntervalMs,
+      remainingMs,
+    });
+  } catch (error) {
+    // The input has already gone out, so a refused or broken read after it must not hide that.
+    const detail = `The step was sent, but its expected change could not be read after it (${classifyReadError(error).classification}).`;
+    return { ok: true, result: fold("delivered_unverified", "unverifiable", detail), expectation: parsed.expectation, wait: null };
+  }
+  return {
+    ok: true,
+    result: fold(wait.verdict === "verified" ? "delivered_verified" : "delivered_unverified", wait.outcome, VERDICT_DETAIL[wait.verdict]),
+    expectation: parsed.expectation,
+    wait,
+  };
 }

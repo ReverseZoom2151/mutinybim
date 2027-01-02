@@ -7,7 +7,8 @@
 // true is verified, true both times is already_true, never true is failed with
 // met false at the timeout, gone is met on a complete look and unmet on a cut
 // one, plus scopes, unreadable fields, dialogs, the session time cap and
-// schema refusals.
+// schema refusals. An input step that carries its expected change reads the
+// baseline before it sends, sends once, and is done only when verified.
 
 import {
   absentEvidence,
@@ -18,12 +19,14 @@ import {
   type ScreenNode,
 } from "../fail-closed-evidence";
 import type { LoopGuardClock } from "../loop-guard";
+import { makeDisposition, verdictFor, type ActionResult, type ComputerUseAction } from "../action-retry-safety";
 import {
   evaluateExpectedCondition,
   expectedChangeActionOutcome,
   expectedConditionReader,
   judgeExpectedChange,
   parseExpectedChange,
+  sendWithExpectedChange,
   waitForExpectedChange,
   type ExpectedCondition,
 } from "../expected-change";
@@ -173,34 +176,34 @@ describe("judging a change against its baseline", () => {
   });
 });
 
-describe("waiting for an expected change", () => {
-  // A fake clock, so the tests never wait for real. Sleeps wake one at a time, earliest first, and time moves on to
-  // each wake, so a read can race a sleep. `advance` moves time on by itself, as a read that blocks would.
-  const fakeClock = (): LoopGuardClock & { advance: (ms: number) => void } => {
-    let t = 0;
-    const wakes: { at: number; resolve: () => void }[] = [];
-    const wakeNext = () => {
-      wakes.sort((a, b) => a.at - b.at);
-      const next = wakes.shift();
-      if (!next) return;
-      t = Math.max(t, next.at);
-      next.resolve();
-    };
-    return {
-      now: () => t,
-      sleep: (ms: number) =>
-        new Promise<void>((resolve) => {
-          wakes.push({ at: t + ms, resolve });
-          setTimeout(wakeNext, 0);
-        }),
-      advance: (ms: number) => { t += ms; },
-    };
+// A fake clock, so the tests never wait for real. Sleeps wake one at a time, earliest first, and time moves on to
+// each wake, so a read can race a sleep. `advance` moves time on by itself, as a read that blocks would.
+const fakeClock = (): LoopGuardClock & { advance: (ms: number) => void } => {
+  let t = 0;
+  const wakes: { at: number; resolve: () => void }[] = [];
+  const wakeNext = () => {
+    wakes.sort((a, b) => a.at - b.at);
+    const next = wakes.shift();
+    if (!next) return;
+    t = Math.max(t, next.at);
+    next.resolve();
   };
-  const looks = (...snapshots: ScreenLook[]) => {
-    let i = 0;
-    return jest.fn(async () => snapshots[Math.min(i++, snapshots.length - 1)]!);
+  return {
+    now: () => t,
+    sleep: (ms: number) =>
+      new Promise<void>((resolve) => {
+        wakes.push({ at: t + ms, resolve });
+        setTimeout(wakeNext, 0);
+      }),
+    advance: (ms: number) => { t += ms; },
   };
+};
+const looks = (...snapshots: ScreenLook[]) => {
+  let i = 0;
+  return jest.fn(async () => snapshots[Math.min(i++, snapshots.length - 1)]!);
+};
 
+describe("waiting for an expected change", () => {
   it("is verified when the change appears after the baseline", async () => {
     const take = looks(editing, editing, saved);
     const result = await waitForExpectedChange({
@@ -337,5 +340,145 @@ describe("waiting for an expected change", () => {
     await expect(
       waitForExpectedChange({ baseline: knownEvidence(false), read: async () => knownEvidence(true), clock: fakeClock(), timeoutMs: 120_001 }),
     ).rejects.toThrow();
+  });
+});
+
+describe("an input step that carries its expected change", () => {
+  const click: ComputerUseAction = { verb: "click", target: { id: "4", label: "Save" } };
+  const saveExpected = { condition: savedText, timeoutMs: 1_000 };
+  const delivered = (action: ComputerUseAction): ActionResult => ({
+    action,
+    disposition: makeDisposition("delivered_verified"),
+    outcome: "confirmed",
+    safeRecoveryHint: "Click it again.",
+  });
+  // Records each look and send in order, so a test can see the baseline came first.
+  const stepper = (snapshots: ScreenLook[], reply: (action: ComputerUseAction) => ActionResult = delivered) => {
+    const calls: string[] = [];
+    let i = 0;
+    const takeLook = jest.fn(async () => {
+      const snapshot = snapshots[Math.min(i++, snapshots.length - 1)]!;
+      calls.push(`look:${snapshot.lookId}`);
+      return snapshot;
+    });
+    const send = jest.fn(async (action: ComputerUseAction) => {
+      calls.push(`send:${action.verb}`);
+      return reply(action);
+    });
+    return { calls, takeLook, send };
+  };
+
+  it("reads the baseline before it sends, sends once, and is done only when verified", async () => {
+    const { calls, takeLook, send } = stepper([editing, editing, saved]);
+    const step = await sendWithExpectedChange({
+      action: click, expect: saveExpected, takeLook, send, clock: fakeClock(), pollIntervalMs: 40,
+    });
+    expect(calls).toEqual(["look:editing", "send:click", "look:editing", "look:saved"]);
+    expect(send).toHaveBeenCalledTimes(1);
+    if (!step.ok) throw new Error("expected the step to run");
+    expect(step.wait).toMatchObject({ met: true, verdict: "verified", reads: 2, elapsedMs: 40 });
+    expect(step.result).toEqual({
+      action: click,
+      disposition: makeDisposition("delivered_verified"),
+      outcome: "confirmed",
+      detail: "The expected change was not there before the step and is there after it.",
+    });
+    expect(verdictFor(step.result).verdict).toBe("done");
+  });
+
+  it("does not confirm a change that was already there, even when the driver said it verified the click", async () => {
+    const { takeLook, send } = stepper([saved]);
+    const step = await sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock: fakeClock() });
+    if (!step.ok) throw new Error("expected the step to run");
+    expect(step.wait).toMatchObject({ verdict: "already_true", met: true });
+    expect(step.result).toMatchObject({ outcome: "unverifiable", disposition: makeDisposition("delivered_unverified") });
+    expect(step.result.detail).toMatch(/already there before the step/);
+    expect(step.result).not.toHaveProperty("safeRecoveryHint");
+    expect(verdictFor(step.result).verdict).toBe("look_again");
+  });
+
+  it("reports a change that never came as sent but failed, and sends nothing again", async () => {
+    const { takeLook, send } = stepper([editing]);
+    const step = await sendWithExpectedChange({
+      action: click, expect: { condition: savedText, timeoutMs: 250 }, takeLook, send, clock: fakeClock(), pollIntervalMs: 100,
+    });
+    if (!step.ok) throw new Error("expected the step to run");
+    expect(step.wait).toMatchObject({ met: false, verdict: "failed", elapsedMs: 250, reads: 3 });
+    expect(step.result).toMatchObject({ outcome: "failed_after_send", disposition: makeDisposition("delivered_unverified") });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(verdictFor(step.result).verdict).toBe("look_again");
+  });
+
+  it("returns a step that did not go out as the driver said, with no wait", async () => {
+    const refused: ActionResult = {
+      action: click, disposition: makeDisposition("not_delivered"), outcome: "policy_refused", policyRefusalCode: "read_only",
+    };
+    const lost: ActionResult = { action: click, disposition: makeDisposition("uncertain"), outcome: "lost_reply" };
+    for (const reply of [refused, lost]) {
+      const { takeLook, send } = stepper([editing, saved], () => reply);
+      const step = await sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock: fakeClock() });
+      expect(step).toEqual({ ok: true, result: reply, expectation: saveExpected, wait: null });
+      expect(takeLook).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("reads and sends nothing for a bad condition, a step that is not input, or a bad poll interval", async () => {
+    const { takeLook, send } = stepper([editing]);
+    const clock = fakeClock();
+    const badCondition = await sendWithExpectedChange({
+      action: click, expect: { condition: { absent: "Saved" }, timeoutMs: 1_000 }, takeLook, send, clock,
+    });
+    expect(badCondition).toMatchObject({ ok: false, errorCode: "bad_condition" });
+    const notInput = await sendWithExpectedChange({ action: { verb: "look" }, expect: saveExpected, takeLook, send, clock });
+    expect(notInput).toMatchObject({ ok: false, errorCode: "bad_condition", issues: [{ path: "action.verb" }] });
+    await expect(
+      sendWithExpectedChange({ action: click, expect: saveExpected, takeLook, send, clock, pollIntervalMs: 1 }),
+    ).rejects.toThrow();
+    expect(takeLook).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the baseline look is refused", async () => {
+    const send = jest.fn(async (action: ComputerUseAction) => delivered(action));
+    const step = sendWithExpectedChange({
+      action: click, expect: saveExpected, send, clock: fakeClock(),
+      takeLook: async () => { throw new Error("policy refused the look"); },
+    });
+    await expect(step).rejects.toThrow("policy refused the look");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps a sent step unverifiable when a look after it is refused, without echoing the error", async () => {
+    let looked = 0;
+    const takeLook = async () => {
+      looked += 1;
+      if (looked > 1) throw new Error("policy refused the look at https://example.test/?token=secret");
+      return editing;
+    };
+    const step = await sendWithExpectedChange({
+      action: click, expect: saveExpected, takeLook, send: async (action) => delivered(action), clock: fakeClock(),
+    });
+    if (!step.ok) throw new Error("expected the step to run");
+    expect(step.wait).toBeNull();
+    expect(step.result).toMatchObject({ outcome: "unverifiable", disposition: makeDisposition("delivered_unverified") });
+    expect(step.result.detail).toBe("The step was sent, but its expected change could not be read after it (terminal).");
+  });
+
+  it("counts the baseline read and the send against the session's time left", async () => {
+    const clock = fakeClock();
+    const read = jest.fn(async () => saved);
+    let first = true;
+    const takeLook = async () => {
+      if (first) { first = false; clock.advance(60); return editing; }
+      return read();
+    };
+    const step = await sendWithExpectedChange({
+      action: click, expect: saveExpected, takeLook, clock, remainingMs: 100,
+      send: async (action) => { clock.advance(40); return delivered(action); },
+    });
+    if (!step.ok) throw new Error("expected the step to run");
+    expect(step.wait).toMatchObject({ met: false, verdict: "unknown", reads: 0 });
+    expect(step.result.outcome).toBe("unverifiable");
+    expect(read).not.toHaveBeenCalled();
   });
 });
