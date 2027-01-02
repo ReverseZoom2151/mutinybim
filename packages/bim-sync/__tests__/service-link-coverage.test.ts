@@ -1,7 +1,7 @@
 /** @jest-environment node */
-import { asElementId, sliceModel, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, finishSteps, sliceModel, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
-import { summarizeModel, SyncClient, validationIssues } from "../src";
+import { summarizeModel, summarizeModelSteps, SyncClient, validationIssues } from "../src";
 import { serverProtocol } from "../src/protocol-version";
 
 function twoStoreys(): ModelState {
@@ -102,4 +102,16 @@ it("checks placement on a planned import whose type is outside the loaded area",
     expect.objectContaining({ code: "unsupported_geometry", message: expect.stringContaining("local isn't placed") }),
   ]);
   expect(validateModel(partial)).toContainEqual(expect.objectContaining({ code: "element_not_found", elementIds: ["local"] }));
+});
+
+it("resumes interleaved whole-model and visible summaries without mixing their validation coverage", () => {
+  const model = twoStoreys();
+  const slice = sliceModel(model, { areas: [{ level: "Upper" }] });
+  const full = summarizeModelSteps(model);
+  const visible = summarizeModelSteps(slice, "visible-slice");
+  expect(full.next().done).toBe(false);
+  expect(visible.next().done).toBe(false);
+  expect(finishSteps(full)).toEqual(summarizeModel(model));
+  expect(finishSteps(visible)).toEqual(summarizeModel(slice, "visible-slice"));
+  expect(summarizeModel(slice).openIssues).toBeGreaterThan(summarizeModel(slice, "visible-slice").openIssues);
 });

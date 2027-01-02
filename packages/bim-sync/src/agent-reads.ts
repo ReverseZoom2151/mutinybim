@@ -29,6 +29,11 @@ import {
   sizeLabel,
   systemRules,
   validateModel,
+  validateModelSteps,
+  finishSteps,
+  timedWork,
+  elementCount,
+  type Steps,
   orphanedMarkups,
   type BimElement,
   type ValidationCoverage,
@@ -117,12 +122,19 @@ export interface ModelSummary {
 }
 
 export function summarizeModel(model: ModelState, coverage: ValidationCoverage = "whole-model"): ModelSummary {
+  return timedWork("model summary", elementCount(model.elements), () => finishSteps(summarizeModelSteps(model, coverage)));
+}
+
+/** Hold one snapshot throughout, allowing hosts to serve other connections between records. */
+export function* summarizeModelSteps(model: ModelState, coverage: ValidationCoverage = "whole-model"): Steps<ModelSummary> {
   const countsByKind: Record<string, number> = {};
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
   const routedSystems: { id: string; name: string; system: string; carriedIn: string }[] = [];
   let liveCount = 0;
+  let visited = 0;
   for (const el of elementValues(model.elements)) {
+    if (++visited % 128 === 0) yield;
     if (!isLiveElement(el)) continue;
     liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
@@ -152,7 +164,7 @@ export function summarizeModel(model: ModelState, coverage: ValidationCoverage =
       .sort((a, b) => `${a.level}|${a.zone}|${a.discipline}`.localeCompare(`${b.level}|${b.zone}|${b.discipline}`)),
     systems,
     routedSystems,
-    openIssues: validateModel(model, coverage).length + orphanedMarkups(model, coverage).length,
+    openIssues: (yield* validateModelSteps(model, coverage)).length + orphanedMarkups(model, coverage).length,
     pinned_add_ons,
   };
 }

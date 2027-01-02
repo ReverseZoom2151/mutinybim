@@ -2,9 +2,10 @@ import { layoutBrief } from "../layout-review";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { branchModelId, buildClassIndex, builtinRegistry, storybookIndex, summarizeLinkedModels, type BranchRef, type Discipline, type LinkedSurfaceSource, type ModelState, type Registry } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { draftQuestionsEmail } from "@permitzip/bim-editor/contracts/bim/questions/draft-email";
-import { elementKindRefusal, inspectNetwork, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
-import { evaluateModelSavedOperations, modelHasSavedOperations, savedOperationMessage } from "@permitzip/bim-lint";
+import { elementKindRefusal, inspectNetwork, queryElements, summarizeModelSteps, validationIssues } from "@permitzip/bim-sync";
+import { inTurns, stepsWithin, evaluateModelSavedOperations, modelHasSavedOperations, savedOperationMessage } from "@permitzip/bim-lint";
 import { explain, failure, text } from "../answers";
 import { READ_ONLY_TOOL } from "../annotations";
 import { validateBranchModelArgs, withBranchRouting } from "../branches";
@@ -155,6 +156,8 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
               ...(coordinationSummary ? { coordination: coordinationSummary } : {}),
             };
           }
+          const steps = summarizeModelSteps(model, level === undefined ? "whole-model" : "visible-slice");
+          const summary = await inTurns(stepsWithin((run) => withDefaultModelStatePacks(model, run), steps), extra.signal);
           const includePrivateNotes = (await host.reads?.includePrivateNotes?.(extra, args.project_id, model.modelId)) === true;
           const sb = storybookIndex(model, { limit: 8, includePublicNotes: true, includePrivateNotes });
           const provenance =
@@ -192,7 +195,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
           }
           const linkedModels = summarizeLinkedModelsForSummary(model, linkedSources);
           return text({
-            ...summarizeModel(model, level === undefined ? "whole-model" : "visible-slice"),
+            ...summary,
             ...(servedFrom.count > 0 ? { serviceLinks: servedFrom } : {}),
             ...(linkedNote ? { linked_note: linkedNote } : {}),
             ...(linkedModels.length > 0 ? { linked_models: linkedModels } : {}),
