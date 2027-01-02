@@ -7110,6 +7110,25 @@ export default defineScript({
     topics: ["multi-level plan", "plan set", "readPlanSet", "several sheets", "one plan per level", "residual per level", "grid residual", "vertical alignment", "stacked walls", "shifted sheet", "misaligned floor", "multi-storey plan", "multi-story plan", "DWG plan set", "DXF plan set", "PDF plan set"],
   },
   {
+    name: "building.placePlanRead",
+    summary: "Places a plan read as walls with their doors and windows hosted on them: a documents.readPlan report, one level of documents.readPlanSet (set.levels[n]), or a read built by hand. Walls of the accepted kinds only (`accept`, default paired and gap_closed; single_face and layer_only have an assumed thickness), each at the read's centreline and thickness, or with `wallType`'s thickness. Each door goes on the wall the read found it in at the read's station (alongMm), with its width, hinge and swing side; each window at its station and width. `height`, `doorType`, `doorHeight`, `windowType`, `windowHeight` and `windowSill` apply to every one. Returns the level, each placed wall, door and window with its read id (W1, D1, WIN1) and element id, and `skipped`: every item left out with its read id and the reason in words (a kind not accepted, an unknown kind, a zero-length wall, no thickness, an opening on no wall or on a wall that was not placed, one that runs past its wall's end, one that overlaps an opening already placed on that wall). Edits like any script: preview, then apply on the person's approval. Level defaults to the read's own; give `level` for a hand-built read. Read `wall` and `opening`. See the place-plan-read example.",
+    signature: "placePlanRead(ctx: ScriptContext, read: PlanReadToPlace | PlanSetLevelToPlace, spec?: PlacePlanReadSpec): PlacedPlanRead",
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // A read built by hand: two walls, a door in the first, and a one-line wall that is skipped.
+    const read = {
+      walls: [
+        { id: "W1", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, thicknessMm: 200, confidence: "paired" },
+        { id: "W2", start: { x: 6000, y: 0 }, end: { x: 6000, y: 4000 }, thicknessMm: 200, confidence: "paired" },
+        { id: "W3", start: { x: 3000, y: 0 }, end: { x: 3000, y: 4000 }, thicknessMm: 100, confidence: "single_face" },
+      ],
+      doors: [{ id: "D1", wallIndex: 0, alongMm: 1450, widthMm: 900, hingeSide: "left", swingSide: 1 }],
+      windows: [{ id: "WIN1", wallIndex: 1, alongMm: 2000, widthMm: 1200 }],
+    };
+    const placed = building.placePlanRead(ctx, read, { level, height: units.mm(3000), windowSill: units.mm(900) });
+    ctx.report("Placed", { walls: placed.walls, doors: placed.doors, windows: placed.windows, skipped: placed.skipped });`, '{ levels: true, kinds: ["wall", "opening"] }'),
+    topics: ["place plan read", "placePlanRead", "plan read to model", "plan to walls", "walls from plan", "doors from plan", "windows from plan", "hosted openings", "place read walls", "skipped", "skip reason", "accept", "single_face", "layer_only", "paired", "gap_closed", "readPlan result", "readPlanSet level", "vector PDF to model", "DXF to model", "DWG to model", "redraw walls", "scan to model"],
+  },
+  {
     name: "documents.pcfLinework",
     summary: "Reads the straight PIPE records in a PCF (piping component file) the script supplies as text: end points as reference linework in model millimetres, nominal bore as written and in mm, pipeline reference and source line. Places nothing. The file's coordinate and bore units are reported separately and never assumed. Elbows, tees, valves, supports and straight pipes it can't read are counted in skipped by keyword and listed in notRead with their line and reason. A file it can't trust (no units, units after the pipeline, a control character, past the size, line or pipe limits) is refused with the line. With underlay, the pipes are placed through that calibrated linked drawing's frame (its calibration source origin, in mm, lands on its model origin; elevation follows its normal). documents.placePcfLinework puts the same read on a sheet as a live table.",
     signature: "pcfLinework(ctx: ScriptContext, spec: PcfLineworkSpec): PcfLineworkRead",

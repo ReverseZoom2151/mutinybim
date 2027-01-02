@@ -7,7 +7,8 @@ import { readRegisteredPlan, type Command, type ModelState, type RegisteredPlan,
  * A synthetic four-room plan at 1/2" = 1'-0" (one PDF point is 4 in.) is linked to Level 1, away from the campus.
  * Three planted cases: the south wall's west half is broken for 8 in. with no door (gap_closed), the north wall over
  * room 104 is one line (single_face), and room 102 holds a hatched square (a note). The seed reads it with the same
- * kernel read as documents.readPlan and places only paired and gap_closed walls. The one-line wall and the hatch stay
+ * kernel read as documents.readPlan and places only paired and gap_closed walls, the walls building.placePlanRead places
+ * from the same read (checked in bim-script's place-plan-read test). The one-line wall and the hatch stay
  * in the report, not in the model. Each label is traced the way building.spaceInWalls traces it, on a copy of the
  * model: 101 to 103 close and 104 is reported open. The rooms are not kept, so they stay out of Showcase's room and
  * HVAC schedules; the plan-read-rooms example places them.
@@ -132,7 +133,7 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
         columns: columns.map((c) => ({ kind: "field" as const, id: c.key, path: c.key, heading: c.label, widthMm: c.widthMm })),
         filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
         presentation: { kind: "list" }, display: { textSizeMm: 2.2, emptyText: "—" },
-        footerNotes: ["Segments are s<index> into the linked drawing's stored linework. Run plan-read-rooms to read a plan with documents.readPlan."],
+        footerNotes: ["Segments are s<index> into the linked drawing's stored linework. Run plan-read-rooms to read a plan with documents.readPlan, and place-plan-read to place one with building.placePlanRead."],
       } },
     },
     {
@@ -144,7 +145,7 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
       paragraphs: [
         { runs: [{ text: "WALLS AND ROOMS READ FROM A LINKED VECTOR PDF PLAN  /  SYNTHETIC", bold: true }] },
         { runs: [{ text: "The read places nothing. Each wall says why it was read and which drawing segments it came from." }] },
-        { runs: [{ text: "Placed: paired walls, and the south wall across its 8 in. break (gap_closed). Not placed: the north wall over 104, drawn as one line (single_face), and the hatch." }] },
+        { runs: [{ text: "Placed as building.placePlanRead places a read: paired walls, and the south wall across its 8 in. break (gap_closed). Not placed: the north wall over 104, drawn as one line (single_face), and the hatch." }] },
         { runs: [{ text: "Each drawing label is traced the way building.spaceInWalls traces it. 101 to 103 close. 104 is open without its north wall, so it is reported, not forced." }] },
         { runs: [{ text: `Checked on three grid points: largest miss ${Math.max(...read.residualsMm).toFixed(2)} mm.` }] },
       ],

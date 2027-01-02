@@ -91,6 +91,7 @@ export type {
   RouteBasisStatus,
 } from "@permitzip/bim-kernel";
 export * from "./kit-building";
+export type { PlacedPlanRead, PlacedPlanReadItem, PlacePlanReadSpec, PlanReadToPlace, PlanSetLevelToPlace, SkippedPlanReadItem } from "./kit-place-plan-read";
 export type {
   CivilBoundQuantityRow,
   CivilDetailCategory,

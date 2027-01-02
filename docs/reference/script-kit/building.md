@@ -220,6 +220,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setSiteLocation`](#buildingsetsitelocation): Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`).
 - [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, virtual air-walls / adiabatic overrides via `boundaryOverride` & `adjacency.kind === "air_boundary"`, Open-to-Below voids via `spaceRole === "void_open_to_below"` + `verticalVoidLinks` + `excludedVoidAreaM2` / `occupiedFloorAreaM2`, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model. `shadingSurfaces` holds the parts of roofs, slabs and canopies past the rooms, whatever else stands on the site; `shadingOmissions` lists the freestanding walls that are left out.
 - [`building.envelopeAudit`](#buildingenvelopeaudit): Measures round wall openings by circular area, including portions split across rooms.
+- [`building.placePlanRead`](#buildingplaceplanread): Places a plan read as walls with their doors and windows hosted on them: a documents.readPlan report, one level of documents.readPlanSet (set.levels[n]), or a read built by hand.
 - [`building.setValueBasis`](#buildingsetvaluebasis): Record where one value, or a whole record, came from (#2315).
 - [`building.valueBasisResult`](#buildingvaluebasisresult): Work out a value from model inputs and earlier results, and return it with what it depends on.
 - [`building.setUnitSystem`](#buildingsetunitsystem): Sets the model display unit system (`"imperial"` or `"metric"`) via `set_model_unit_system`, reading the current unit system automatically and acting as a no-op when already set.
@@ -10346,6 +10347,44 @@ export default defineScript({
   run(ctx) {
     const audit = building.envelopeAudit(ctx);
     ctx.report("Envelope audit", { totals: audit.totals, nonConvex: audit.nonConvexSpaces.length, legacyThermal: audit.legacyThermalValues.length, openingFits: audit.openingGeometryIssues });
+  },
+});
+```
+
+</details>
+
+## building.placePlanRead
+
+Places a plan read as walls with their doors and windows hosted on them: a documents.readPlan report, one level of documents.readPlanSet (set.levels[n]), or a read built by hand. Walls of the accepted kinds only (`accept`, default paired and gap_closed; single_face and layer_only have an assumed thickness), each at the read's centreline and thickness, or with `wallType`'s thickness. Each door goes on the wall the read found it in at the read's station (alongMm), with its width, hinge and swing side; each window at its station and width. `height`, `doorType`, `doorHeight`, `windowType`, `windowHeight` and `windowSill` apply to every one. Returns the level, each placed wall, door and window with its read id (W1, D1, WIN1) and element id, and `skipped`: every item left out with its read id and the reason in words (a kind not accepted, an unknown kind, a zero-length wall, no thickness, an opening on no wall or on a wall that was not placed, one that runs past its wall's end, one that overlaps an opening already placed on that wall). Edits like any script: preview, then apply on the person's approval. Level defaults to the read's own; give `level` for a hand-built read. Read `wall` and `opening`. See the place-plan-read example.
+
+```ts
+placePlanRead(ctx: ScriptContext, read: PlanReadToPlace | PlanSetLevelToPlace, spec?: PlacePlanReadSpec): PlacedPlanRead
+```
+
+Topics: place plan read, placePlanRead, plan read to model, plan to walls, walls from plan, doors from plan, windows from plan, hosted openings, place read walls, skipped, skip reason, accept, single_face, layer_only, paired, gap_closed, readPlan result, readPlanSet level, vector PDF to model, DXF to model, DWG to model, redraw walls, scan to model
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // A read built by hand: two walls, a door in the first, and a one-line wall that is skipped.
+    const read = {
+      walls: [
+        { id: "W1", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, thicknessMm: 200, confidence: "paired" },
+        { id: "W2", start: { x: 6000, y: 0 }, end: { x: 6000, y: 4000 }, thicknessMm: 200, confidence: "paired" },
+        { id: "W3", start: { x: 3000, y: 0 }, end: { x: 3000, y: 4000 }, thicknessMm: 100, confidence: "single_face" },
+      ],
+      doors: [{ id: "D1", wallIndex: 0, alongMm: 1450, widthMm: 900, hingeSide: "left", swingSide: 1 }],
+      windows: [{ id: "WIN1", wallIndex: 1, alongMm: 2000, widthMm: 1200 }],
+    };
+    const placed = building.placePlanRead(ctx, read, { level, height: units.mm(3000), windowSill: units.mm(900) });
+    ctx.report("Placed", { walls: placed.walls, doors: placed.doors, windows: placed.windows, skipped: placed.skipped });
   },
 });
 ```

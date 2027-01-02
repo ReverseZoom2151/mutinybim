@@ -18844,6 +18844,55 @@ export interface PlanSetRead {
   readonly summary: PlanSetSummary;
   readonly verticalAlignment: PlanVerticalAlignmentReport;
 }
+/** What building.placePlanRead reads from a plan read: a documents.readPlan report and a read built by hand both fit. Kinds and sides are plain strings. */
+export interface PlanReadToPlace {
+  readonly walls: readonly { readonly id: string; readonly start: PlanReadPoint; readonly end: PlanReadPoint; readonly thicknessMm: number; readonly confidence: string }[];
+  readonly doors?: readonly { readonly id: string; readonly wallIndex: number | null; readonly alongMm: number | null; readonly widthMm: number; readonly hingeSide?: string | null; readonly swingSide?: number | null }[];
+  readonly windows?: readonly { readonly id: string; readonly wallIndex: number; readonly alongMm: number; readonly widthMm: number }[];
+  /** The level the drawing is linked to, as documents.readPlan reports it. */
+  readonly levelId?: string;
+}
+/** One level of documents.readPlanSet (set.levels[n]). */
+export interface PlanSetLevelToPlace {
+  readonly levelId: string;
+  readonly plan: PlanReadToPlace;
+}
+export interface PlacePlanReadSpec {
+  /** Level id or name. Default the read's own level. */
+  readonly level?: string;
+  /** Wall confidences to place. Default ["paired", "gap_closed"]. */
+  readonly accept?: readonly PlanWallConfidence[];
+  /** A wall type for every placed wall: its thickness is used, not the read's. */
+  readonly wallType?: string;
+  readonly height?: Measure;
+  readonly doorType?: string;
+  readonly doorHeight?: Measure;
+  readonly windowType?: string;
+  readonly windowHeight?: Measure;
+  /** Window sill above the wall's base. */
+  readonly windowSill?: Measure;
+}
+/** One read item placed: its read id (W1, D1, WIN1) and the element made. */
+export interface PlacedPlanReadItem {
+  readonly readId: string;
+  readonly id: string;
+}
+/** One read item not placed, and why in words. */
+export interface SkippedPlanReadItem {
+  readonly readId: string;
+  readonly kind: "wall" | "door" | "window";
+  readonly reason: string;
+}
+export interface PlacedPlanRead {
+  /** The level id placed on. */
+  readonly level: string;
+  readonly walls: readonly (PlacedPlanReadItem & { readonly confidence: string })[];
+  /** Each door with the wall it is hosted on. */
+  readonly doors: readonly (PlacedPlanReadItem & { readonly wall: string })[];
+  readonly windows: readonly (PlacedPlanReadItem & { readonly wall: string })[];
+  /** Everything not placed, in read order: walls, then doors, then windows. */
+  readonly skipped: readonly SkippedPlanReadItem[];
+}
 /** Extended frame for documents.readPlan with opt-in drawing tags and fixture symbols inside crop. */
 export interface ReadPlanFrame extends PlanFrame {
   /** Opt-in drawing tag read inside frame.crop, projected through the checked grid controls. Read-only. */

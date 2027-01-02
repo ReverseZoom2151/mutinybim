@@ -56,6 +56,7 @@ export type {
   SetColumnHeadCutSpec,
   VerifyMemberJointOptions,
 } from "./kit-member-joint";
+import { placePlanRead as placePlanReadImpl, type PlacedPlanRead, type PlacePlanReadSpec, type PlanReadToPlace, type PlanSetLevelToPlace } from "./kit-place-plan-read";
 import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
 import {
   compareScanProgress as compareScanProgressImpl,
@@ -2993,6 +2994,15 @@ export const building = {
     return chain(ctx, "wall", spec);
   },
   /** One wall from `from` to `to`; returns its id. `top` and `base` as for `walls`. */
+  /**
+   * Place a plan read as walls with their doors and windows hosted on them: a `documents.readPlan` report, one level of
+   * `documents.readPlanSet`, or a read built by hand. Walls of the accepted kinds only (paired and gap_closed by
+   * default); each door and window at the read's station on its wall, with the door's hinge and swing side. Everything
+   * not placed is in `skipped` with its read id and why. It edits like any script: preview, then apply on approval.
+   */
+  placePlanRead(ctx: ScriptContext, read: PlanReadToPlace | PlanSetLevelToPlace, spec: PlacePlanReadSpec = {}): PlacedPlanRead {
+    return placePlanReadImpl(ctx, read, spec, { wall: building.wall, door: building.door, window: building.window });
+  },
   wall(ctx: ScriptContext, spec: WallSpec): string {
     assertKnownOptions(spec, WALL_OPTIONS, "wall");
     const { from, to, ...rest } = spec;
