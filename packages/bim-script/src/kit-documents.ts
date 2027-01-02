@@ -9198,7 +9198,7 @@ export const documents = {
       });
     });
   },
-  /** A tag on one element in a plan view; returns the tag's id. */
+  /** A live tag on a plan, section, elevation or locked 3D view. Returns its id. */
   tag(ctx: ScriptContext, spec: TagSpec): string {
     assertKnownOptions(spec, TAG_OPTIONS, "documents.tag");
     const itemId = spec.id ?? ctx.id("tag");

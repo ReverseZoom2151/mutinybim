@@ -88,7 +88,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.deleteSheetSet`](#documentsdeletesheetset): Delete a saved sheet set by ID or name.
 - [`documents.viewSettings`](#documentsviewsettings): Inspects a view's effective settings (resolved through any bound `view_template`, returning `viewTemplateId`, `viewTemplateName`, `lockedGroups`, effective view range low/high mm & auto top description, browserGroup, sortOrder, hiddenCategories (`hide` in `documents.setView`), hiddenElementIds (`hideElements`), halftoneElementIds, fullInkElementIds, hatchedElementIds and categoryOverrides).
 - [`documents.ceilingView`](#documentsceilingview): A reflected ceiling plan of one level; returns the view's id.
-- [`documents.sectionView`](#documentssectionview): The mark appears on all eligible plans by default.
+- [`documents.sectionView`](#documentssectionview): For live pipe sizes and equipment marks in the section, see the `documents.tag` example.
 - [`documents.elevationView`](#documentselevationview): The mark appears on all eligible plans by default.
 - [`documents.view3d`](#documentsview3d): In Walk, hover over a camera marker for a preview or click it to see the photo.
 - [`documents.setCamera3d`](#documentssetcamera3d): Updates a saved 3D view's camera (`fovDeg` 5–120°, `lookFrom`, `eye`/`target`, `orthoHeight`, or `projection`), preserving any unspecified fields from its current camera.
@@ -126,7 +126,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.quantityHandoff`](#documentsquantityhandoff): Reads the working quantity handoff snapshot for the current model state: native model quantities remain completely separate from PDF reference measurements, while `referenceDuplicates` and `referenceSummary` report unresolved cross-sheet overlap warnings, unregistered underlays, active PDF totals, and measurements explicitly excluded by current human duplicate decisions.
 - [`documents.alignReferenceRevision`](#documentsalignreferencerevision): Aligns two revisions of a linked reference PDF or underlay from >= 2 corresponding landmark pairs (`{ base, revised, label? }` in page units or mm).
 - [`documents.checkReferenceMatchLine`](#documentscheckreferencematchline): Checks the declared match line between two adjacent registered reference sheets (`sheetAId` and `sheetBId`) in world/model coordinates.
-- [`documents.tag`](#documentstag): Use `freeEnd: { x, y }` in the same view coordinates as `at` to place a leader tip anywhere while the tag still reads its element.
+- [`documents.tag`](#documentstag): Place a live tag on a plan, section, elevation or locked 3D view.
 - [`documents.updateTag`](#documentsupdatetag): Set `freeEnd: { x, y }` to move the leader tip independently of the element, head and elbow.
 - [`documents.retargetTags`](#documentsretargettags): Keeps the tags on something you replace: points every tag on `from`, in every view, at `to`, and keeps each tag's place, style, hand-set words and leader.
 - [`documents.assignTagStyle`](#documentsassigntagstyle): Batch-assigns (or clears with `null`) a named Tag Style across one or many existing tags in a single script.
@@ -5695,7 +5695,7 @@ export default defineScript({
 
 ## documents.sectionView
 
-The mark appears on all eligible plans by default. To limit it to one plan set `markOnSourceOnly: true` with the required `referencingView` plan ID. Use `markerLevelId` (level ID) to show the section marker on one floor and keep the whole building in the crop. `level` filters geometry too. Without a `crop`, the section fits the cut length and expands beyond the usual 30 ft for taller buildings. Use `documents.setCrop(ctx, view, { fit: true })` to fit it again. A vertical building section cut from `from` to `to` (direction +1 left / -1 right, depth default 20 ft); supports `referencingView`, `showInDisciplines` (e.g. `["architecture"]` to filter which discipline plans print the section marker, `[]` to hide on every plan, or `["all"]`), `categoryOverrides` (e.g. `{ pipe: { detailLevel: "fine" } }`), `headExt`/`tailExt`, `splitGap`, explicit `crop`, and `levelLeftExtMm`/`levelRightExtMm`. Every level in the crop draws its line and head; hide one here with `documents.setView(ctx, view, { hideElements: [levelId] })`. `crop` is `{ from: { x, y }, to: { x, y } }` in the section's own frame, as lengths: x is the distance along the cut from the end at the drawing's left (0 at `from`, or at `to` when `direction` is -1; negative is left of it), y is the elevation above project zero (model z, not above a level); either corner order. Example: `crop: { from: { x: units.ft(-2), y: units.ft(-1) }, to: { x: units.ft(32), y: units.ft(14) } }` shows 2 ft before the cut's start to 32 ft along it, from 1 ft below project zero to 14 ft above. Returns the view's id.
+For live pipe sizes and equipment marks in the section, see the `documents.tag` example. A `drafting.note` leader can follow an element with `drafting.follow`. The section marker appears on all eligible plans by default. To limit it to one plan set `markOnSourceOnly: true` with the required `referencingView` plan ID. Use `markerLevelId` (level ID) to show the section marker on one floor and keep the whole building in the crop. `level` filters geometry too. Without a `crop`, the section fits the cut length and expands beyond the usual 30 ft for taller buildings. Use `documents.setCrop(ctx, view, { fit: true })` to fit it again. A vertical building section cut from `from` to `to` (direction +1 left / -1 right, depth default 20 ft); supports `referencingView`, `showInDisciplines` (e.g. `["architecture"]` to filter which discipline plans print the section marker, `[]` to hide on every plan, or `["all"]`), `categoryOverrides` (e.g. `{ pipe: { detailLevel: "fine" } }`), `headExt`/`tailExt`, `splitGap`, explicit `crop`, and `levelLeftExtMm`/`levelRightExtMm`. Every level in the crop draws its line and head; hide one here with `documents.setView(ctx, view, { hideElements: [levelId] })`. `crop` is `{ from: { x, y }, to: { x, y } }` in the section's own frame, as lengths: x is the distance along the cut from the end at the drawing's left (0 at `from`, or at `to` when `direction` is -1; negative is left of it), y is the elevation above project zero (model z, not above a level); either corner order. Example: `crop: { from: { x: units.ft(-2), y: units.ft(-1) }, to: { x: units.ft(32), y: units.ft(14) } }` shows 2 ft before the cut's start to 32 ft along it, from 1 ft below project zero to 14 ft above. Returns the view's id.
 
 ```ts
 sectionView(ctx: ScriptContext, spec: VerticalViewSpec): string
@@ -7026,13 +7026,13 @@ export default defineScript({
 
 ## documents.tag
 
-Use `freeEnd: { x, y }` in the same view coordinates as `at` to place a leader tip anywhere while the tag still reads its element. For a door or window, the `type` field prints the assigned type name used in its schedule. A tag on one element in a plan view (stored as `kind: "drawing_item"`, `shape: "tag"`, with `tag.elementId`; automatically removed if its target element is deleted), with a leader, optional `anchorT` (fraction along a straight segment) or `anchorPoint`, and optional `showDetailRef` (`SEE DETAIL X/P-501`); returns the tag's id. In plan the leader follows the displayed run when `offsetStackedRuns` separates stacked runs. Omit `anchorT` for automatic placement clear of inline codes. On a section or elevation, the leader of a wall, roof, railing or other body ends at the nearest place the view shows it, and a tag placed on its element draws none. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`), the leader ends on the element's body, at the edge facing the tag or at `anchor3d` (`"center"`, `"top"`, `"bottom"` or a model point `{ x, y, z }`), and the tag is left off the print while the view hides its element.
+Place a live tag on a plan, section, elevation or locked 3D view. For a pipe segment use `fields: ["pipe.size", "pipe.system_code", "pipe.material"]` or `pipe.system` for the full system name. On a fitting `fields: ["size"]` reads the first port only. For a placed part use `template: "mark"`. In a section, `at.x` runs along the cut from the drawing's left end and `at.y` is the elevation above project zero. Place the head away from its target to show the leader. Use `freeEnd: { x, y }` in the same view coordinates as `at` to place a leader tip anywhere while the tag still reads its element. For a door or window, the `type` field prints the assigned type name used in its schedule. Returns the id of a `drawing_item` with shape `tag`. Its `tag.elementId` links it to one element. Deleting the element removes its tag. Use `anchorT` (fraction along a straight segment) or `anchorPoint` for the leader, and `showDetailRef` for `SEE DETAIL X/P-501`. In plan the leader follows the displayed run when `offsetStackedRuns` separates stacked runs. Omit `anchorT` for automatic placement clear of inline codes. On a section or elevation, the leader of a wall, roof, railing or other body ends at the nearest place the view shows it, and a tag placed on its element draws none. On a locked saved 3D view (`documents.setView(ctx, v, { locked: true })`) `at` is a place in the view's picture (`documents.pointIn3dView`), the leader ends on the element's body, at the edge facing the tag or at `anchor3d` (`"center"`, `"top"`, `"bottom"` or a model point `{ x, y, z }`), and the tag is left off the print while the view hides its element.
 
 ```ts
 tag(ctx: ScriptContext, spec: { view: string; element: string; at: { x: Measure; y: Measure }; template?: TagTemplate; fields?: readonly string[]; leader?: boolean; leaderOverride?: boolean; elbow?: "auto" | { x: Measure; y: Measure }; anchorT?: number; anchorPoint?: { x: Measure; y: Measure }; freeEnd?: { x: Measure; y: Measure }; showDetailRef?: boolean; detailViewId?: string; mask?: boolean; textSizeMm?: number; styleId?: string; anchor3d?: ModelPoint3 | BodySpot; id?: string }): string
 ```
 
-Topics: tag, tags, label, mark, annotate, see detail, leader anchor, plan tag, stacked run tags, tag leader, pipe size tag, anchorT, tag in 3d view, isometric tag, locked 3d view, anchor3d
+Topics: tag, tags, label, mark, annotate, see detail, leader anchor, plan tag, section tag, live pipe tag, equipment mark in section, pipe size tag in section, stacked run tags, tag leader, pipe size tag, anchorT, tag in 3d view, isometric tag, locked 3d view, anchor3d
 
 <details><summary>Example script</summary>
 
@@ -7043,9 +7043,20 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
-    const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
-    documents.tag(ctx, { view: plan, element: walls.element(1), at: { x: units.ft(10), y: units.ft(-3) }, showDetailRef: true });
+    const ft = units.ft;
+    const pt = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+    const level = building.level(ctx, { name: "Service floor", elevation: ft(12) });
+    const pipe = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(2), "copper"),
+      system: { id: "cw-example", kind: "domestic_cold_water", name: "Cold water" },
+      height: ft(4), points: [pt(2, 2), pt(10, 2)] });
+    const tank = equipment.place(ctx, { level, type: "builtin:plumbing-water-heater-tank@1", at: pt(14, 2), mark: "WH-1" });
+    const view = documents.sectionView(ctx, { name: "Service section", from: pt(0, 0), to: pt(20, 0),
+      direction: 1, depth: ft(5), scale: 32, crop: { from: pt(0, 10), to: pt(20, 23) } });
+    // The pipe is 4 ft above a 12 ft level. Its leader lands at project elevation 16 ft.
+    documents.tag(ctx, { view, element: pipe.segment(1), at: pt(4, 20), leader: true, anchorT: 0.5,
+      fields: ["pipe.size", "pipe.system_code", "pipe.material"] });
+    documents.tag(ctx, { view, element: tank.id, at: pt(17, 20), template: "mark", leader: true });
+    drafting.note(ctx, { view, at: pt(4, 14), text: "VERIFY CONNECTION", leaders: [{ to: drafting.follow(ctx, pipe.segment(1), "end") }] });
   },
 });
 ```
