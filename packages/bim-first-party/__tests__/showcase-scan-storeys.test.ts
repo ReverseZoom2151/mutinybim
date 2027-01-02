@@ -25,10 +25,12 @@ it("prints every surface, slab and storey on G-974", () => {
   expect([rows.surfaces.length, rows.slabs.length, rows.storeys.length]).toEqual([4, 3, 2]);
   expect(rows.slabs[0]).toMatchObject({ thickness: "300", from: "Stated (bottom slab)" });
   expect(rows.slabs[2]).toMatchObject({ thickness: "400", from: "Stated (top slab)" });
-  const cmds = showcaseScanStoreysSheet();
+  const cmds = showcaseScanStoreysSheet(["L1", "L2"]);
   expect(cmds.find((c) => c.type === "create_sheet")).toMatchObject({ sheetId: SCAN_STOREYS_SHOWCASE_SHEET, number: "G-974" });
   expect(cmds.filter((c) => c.type === "place_viewport")).toHaveLength(4);
-  expect(cmds).toContainEqual(expect.objectContaining({ type: "create_view", viewType: "section", viewId: "view-g974-slab-section" }));
+  expect(cmds.find(c => c.type === "create_view" && c.viewId === "view-g974-slab-section")).toMatchObject({
+    viewType: "section", props: { hiddenElementIds: ["L1", "L2"] },
+  });
   const fit = showcaseScanStoreysFit();
   if (fit.status !== "fitted") throw new Error(fit.detail);
   fit.slabs.forEach((slab, i) => {

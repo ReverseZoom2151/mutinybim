@@ -116,7 +116,7 @@ function table(viewId: string, name: string, columns: readonly { key: string; la
 }
 
 /** A real section through the proposals. Move the study in plan, not in height. */
-function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>): Command[] {
+function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>, hostLevelIds: readonly string[]): Command[] {
   const groupId = "group-g974-fitted-slabs";
   const ids: string[] = [];
   const translate = (p: { x: number; y: number }) => ({ x: p.x + 1_940_000, y: p.y + 1_315_000 });
@@ -140,20 +140,20 @@ function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>): 
     { type: "assign_elements_to_group", groupId, ids },
     { type: "create_view", viewId: "view-g974-slab-section", viewType: "section", name: "Fitted slabs",
       crop: { min: { x: 0, y: Math.min(...fit.slabs.map(s => s.bottomMm)) - 400 }, max: { x: right - left, y: Math.max(...fit.slabs.map(s => s.topMm)) + 400 } },
-      props: { scale: 125, discipline: "architecture", groupDisplay: { [groupId]: "show" },
+      props: { scale: 125, discipline: "architecture", hiddenElementIds: hostLevelIds, groupDisplay: { [groupId]: "show" },
         section: { start: { x: left, y }, end: { x: right, y }, depthMm: 500, direction: 1 } } },
   );
   return commands;
 }
 
 /** Sheet G-974: the synthetic two-storey scan's surfaces, slabs and storeys, as `building.fitStoreys` reads them. */
-export function showcaseScanStoreysSheet(): Command[] {
+export function showcaseScanStoreysSheet(hostLevelIds: readonly string[] = ["L1"]): Command[] {
   const fit = showcaseScanStoreysFit();
   if (fit.status !== "fitted") throw new Error(`G-974: ${fit.detail}`);
   const rows = showcaseScanStoreysRows(fit);
   const threshold = fit.histogram ? `${fit.histogram.thresholdCount} points (0.6 of the fullest ${fit.histogram.binHeightMm} mm bin)` : "none";
   return [
-    ...fittedSlabSection(fit),
+    ...fittedSlabSection(fit, hostLevelIds),
     table(SURFACES, "Horizontal surfaces from the height histogram", SURFACE_COLUMNS, rows.surfaces, [
       `A run of height bins holding more than ${threshold} is one surface, at the median height of its points.`,
     ]),
