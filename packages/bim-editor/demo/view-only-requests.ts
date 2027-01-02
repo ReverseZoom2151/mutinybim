@@ -16,9 +16,21 @@ export function viewOnlyAddress(address: string | URL, page: string): string | U
 export function markViewOnlyRequests(win: Pick<typeof globalThis, 'fetch' | 'location' | 'XMLHttpRequest'>): void {
   const page = () => win.location.href
   const fetch = win.fetch.bind(win)
-  win.fetch = (input, init) => {
-    if (input instanceof Request) return fetch(new Request(viewOnlyAddress(input.url, page()), input), init)
-    return fetch(viewOnlyAddress(input, page()), init)
+  win.fetch = async (input, init) => {
+    if (!(input instanceof Request)) return fetch(viewOnlyAddress(input, page()), init)
+    const address = viewOnlyAddress(input.url, page())
+    if (address === input.url) return fetch(input, init)
+
+    // Apply fetch overrides first. Request.body exposes even a buffered payload as a
+    // stream. Streaming fails with keepalive or no-cors, and Chromium requires HTTP/2
+    // for streaming uploads even for a plain POST to the local HTTP/1.1 server.
+    const request = new Request(input, init)
+    if (!request.body) return fetch(new Request(address, request))
+    const { method, headers, signal, cache, credentials, integrity, keepalive, mode, redirect, referrer, referrerPolicy } = request
+    return fetch(new Request(address, {
+      method, headers, signal, cache, credentials, integrity, keepalive, mode, redirect, referrer, referrerPolicy,
+      body: await request.arrayBuffer(),
+    }))
   }
   const open = win.XMLHttpRequest.prototype.open
   win.XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, address: string | URL, async: boolean = true, username?: string | null, password?: string | null) {

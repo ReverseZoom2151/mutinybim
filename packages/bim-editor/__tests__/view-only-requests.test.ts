@@ -31,3 +31,37 @@ it('marks every fetch and XMLHttpRequest a view-only page sends', async () => {
   ])
   expect(opened).toEqual(['PUT http://127.0.0.1:3751/api/local/linked-models/upload/0b0e1c9e-4a8e-4f61-9f0a-2d7c5f1e3b11?access=view'])
 })
+
+it('preserves buffered POST bytes and fetch overrides and forwards external Requests untouched', async () => {
+  const seen: Request[] = []
+  class FakeXhr { open() {} }
+  const win = {
+    location: { href: page },
+    fetch: async (input: Request) => { seen.push(input); return new Response('{}') },
+    XMLHttpRequest: FakeXhr,
+  } as unknown as Pick<typeof globalThis, 'fetch' | 'location' | 'XMLHttpRequest'>
+  markViewOnlyRequests(win)
+  const target = new URL('/api/local/drawing-sets/status', page)
+  const bytes = new Uint8Array([0, 1, 255, 10])
+  const options = { method: 'POST', body: bytes, headers: { 'Content-Type': 'text/plain' } }
+  const keep = new Request(target, { ...options, keepalive: true })
+  const opaque = new Request(target, { ...options, mode: 'no-cors' })
+  const external = new Request('https://tiles.example.org/preview', { ...options, keepalive: true })
+  await win.fetch(keep)
+  await win.fetch(opaque)
+  await win.fetch(new Request(target, options))
+  await win.fetch(new Request(target, options), { body: 'changed', keepalive: true })
+  await win.fetch(external)
+  expect(seen).toHaveLength(5)
+  for (const request of seen.slice(0, 3)) {
+    expect(request.url).toBe(target.href + '?access=view')
+    expect(request.headers.get('content-type')).toBe('text/plain')
+    expect(new Uint8Array(await request.arrayBuffer())).toEqual(bytes)
+  }
+  expect(seen[0]?.keepalive).toBe(true)
+  expect(seen[1]?.mode).toBe('no-cors')
+  expect(await seen[3]?.text()).toBe('changed')
+  expect(seen[3]?.keepalive).toBe(true)
+  expect(seen[4]).toBe(external)
+  expect(external.bodyUsed).toBe(false)
+})
