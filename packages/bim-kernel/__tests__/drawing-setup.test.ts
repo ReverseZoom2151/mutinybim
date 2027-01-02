@@ -122,7 +122,7 @@ describe("a model's drawing setup", () => {
   });
 });
 
-test.each(["none", "none_including_merges"] as const)("a new model keeps drawing preferences and clears the source model’s %s rule", (branchApprovals) => {
+test.each(["none", "none_including_merges", "project"] as const)("a new model keeps drawing preferences and clears the source model’s %s rule", (branchApprovals) => {
   const model = build([]);
   const source: ModelState = { ...model, settings: { ...model.settings, branchApprovals } };
   for (const copy of [drawingSetupOf(source, "setup"), independentFork(source, "full")]) {

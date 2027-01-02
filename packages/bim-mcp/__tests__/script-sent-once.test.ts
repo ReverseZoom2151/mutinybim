@@ -16,7 +16,7 @@
  */
 import { renderScriptRequests } from "../src/scripts/render-images";
 import { assertBudget, indexBudget } from "../scripts/budgets";
-import { compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, examplePage, FEATURED_EXAMPLES, fitReferenceIndex } from "../src/scripts/example-index";
+import { compactNamespaceHints, compactReferenceHints, compactTaskHints, exampleIndex, examplePage, FEATURED_EXAMPLES, fitReferenceIndex, withReferenceTopic } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
@@ -462,6 +462,12 @@ describe("script-sent-once", () => {
     expect(String(long.message)).toContain("more characters cut");
     expect(long.fix_with).toEqual(expect.stringContaining("replace"));
     await c.close();
+  });
+
+  it("adds one host topic without mutating the guide or accepting a topic list", () => {
+    const guide = Object.freeze({ read_more: "search|topic", examples: exampleIndex([]) });
+    for (const topic of ["search", "   ", "a|b"]) expect(withReferenceTopic(guide, topic)).toBe(guide);
+    expect(withReferenceTopic(guide, "files")).toEqual({ ...guide, read_more: "search|topic|files" });
   });
 
   it("features complete titles once and keeps other titles out of the index", () => {

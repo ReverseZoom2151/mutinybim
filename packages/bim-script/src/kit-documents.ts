@@ -5182,7 +5182,8 @@ export const documents = {
     return { ...reviewTitleBlockFields(profile, discipline, observations), evidenceOrigin: "supplied_observations_only" as const };
   },
   /**
-   * Print Proof: check one sheet against the model that printed it. Labels that collide (estimated text boxes),
+   * Print Proof: check one sheet against the model that printed it. A sheet or viewport referencing a missing
+   * or removed view produces one `missing_view` finding per view on the sheet. Labels that collide (estimated text boxes),
    * automatic part marks with no position inside the annotation crop (`part_mark_omitted`, located at the part),
    * space labels printed outside their outline, printed values that disagree with the model, lengths a metric
    * model still prints in feet and inches, `title_block_overflow` (a title block value too long for its slot even
@@ -9198,7 +9199,7 @@ export const documents = {
       });
     });
   },
-  /** A tag on one element in a plan view; returns the tag's id. */
+  /** A live tag on a plan, section, elevation or locked 3D view. Returns its id. */
   tag(ctx: ScriptContext, spec: TagSpec): string {
     assertKnownOptions(spec, TAG_OPTIONS, "documents.tag");
     const itemId = spec.id ?? ctx.id("tag");

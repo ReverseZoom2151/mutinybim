@@ -6,6 +6,7 @@ Data an imported IFC object kept when it became a native element: every property
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`ifc.positionDrift`](#ifcpositiondrift): Measure IFC round-trip position drift in mm after removing the shared translation and vertical-axis turn.
 - [`ifc.checkIds`](#ifccheckids): Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`.
 - [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2" or "IFC4"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets, plus workSchedules/tasks/milestones/nestedTasks/baselineTasks/taskSequences/taskAssignments when `include4d: true`), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), `approximated` (each element the file would hold other than as the model has it, by id: `kind` "proxy" for IfcBuildingElementProxy, "predefined_type" for an adjusted predefined type, "placeholder_body" for a box, a flat body or a leg per port, "no_body", "mesh" for a modelled solid as triangles, or "without_recesses" for a wall written whole though the model cuts recesses into it, with `ifcClass` and the writer's `why`, decided as it writes each one), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
@@ -25,6 +26,48 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.convertLinkedParts`](#ifcconvertlinkedparts): 1-for-1 linked IFC to native part converter: reads architectural fixtures and equipment (plumbing fixtures, lighting fixtures, receptacles, switches, panelboards, mechanical units) from linked IFC models and places matching native parts at the exact linked IFC coordinates, elevation, and rotation.
 - [`ifc.linkedCopyDeltas`](#ifclinkedcopydeltas): Compares converted native parts and copied elements carrying linked IFC provenance (`provenance.linkedCopy`) against the currently loaded linked IFC revision.
 - [`ifc.syncLinkedParts`](#ifcsynclinkedparts): Re-syncs converted native parts after a linked IFC model updates to a newer revision.
+
+## ifc.positionDrift
+
+Measure IFC round-trip position drift in mm after removing the shared translation and vertical-axis turn. Give each matched object a unique id and original and exported samples. Body points on both sides take precedence over placement origins. Use at least three comparable objects. A null drift means unmeasured. Check notMeasured before interpreting over. Tolerance defaults to 1 mm. Reads no model or files.
+
+```ts
+positionDrift(spec: IfcPositionDriftOptions): IfcPositionDriftRead
+```
+
+Topics: ifc, position drift, round-trip, placement, alignment, tolerance, G-930
+
+Search phrases: IFC round trip position drift, which IFC objects moved after export, ignore the whole model shift
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Showcase G-930. Four columns and a pump all move 1 m east and 2 m north
+// between files. Only the pump also rises 100 mm. Match by persistent IFC ID
+// before using measurements from your files. Coordinates are millimetres.
+import { defineScript, ifc } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const pair = (id: string, x: number, y: number, rise = 0) => ({
+      id,
+      original: { originMm: { x, y, z: 0 } },
+      exported: { originMm: { x: x + 1000, y: y + 2000, z: rise } },
+    });
+    const result = ifc.positionDrift({
+      toleranceMm: 5,
+      pairs: [pair("A", 0, 0), pair("B", 6000, 0), pair("C", 0, 8000), pair("D", 6000, 8000), pair("Pump", 3000, 4000, 100)],
+    });
+    ctx.report("IFC position drift (mm)", result);
+  },
+});
+```
+
+</details>
 
 ## ifc.checkIds
 

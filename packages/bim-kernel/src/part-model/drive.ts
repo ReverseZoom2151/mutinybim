@@ -82,6 +82,8 @@ export const partDriveSchema = z.looseObject({
   turnDegPerSec: z.number().min(5).max(360),
   /** It turns where it stands, as tracks do. Absent: it steers only while it rolls. */
   turnsInPlace: z.boolean().optional(),
+  /** Seated bicycle with sprint, wheelie and bunny hop controls in Walk. */
+  cycle: z.boolean().optional(),
   /** False: it only goes forward. Absent: it reverses, at half its top speed. */
   reverses: z.boolean().optional(),
   controls: z.array(driveControlSchema).max(MAX_DRIVE_CONTROLS).optional(),
@@ -192,6 +194,11 @@ function driveIssues(drive: PartDrive, part: PartBehaviorSubject): PartIssue[] {
       if (body !== undefined && !bodies.includes(body)) issues.push({ field, message: `${drive.name}'s ${what} is on the body ${body}, which the part doesn't have (it has ${bodies.join(", ")})` });
     }
   }
+  if (drive.cycle) {
+    if (driverStands(drive)) issues.push({ field: "cycle", message: "A cycle needs a seated rider. Leave out standing and onFoot." });
+    if (drive.forks) issues.push({ field: "cycle", message: "A cycle cannot lift loads. Leave out forks." });
+    if (drive.controls?.length) issues.push({ field: "cycle", message: "A cycle reserves its controls for riding. Leave out extra controls." });
+  }
   if (drive.onFoot) {
     if (drive.standing === false) issues.push({ field: "standing", message: `Whoever takes ${drive.name} walks with it, so they stand; leave standing out` });
     if (drive.seatBody !== undefined) issues.push({ field: "seatBody", message: `Whoever takes ${drive.name} walks with it on the floor, so no body of it can carry them; leave out the seat's body` });
@@ -236,6 +243,7 @@ export const STATIONARY_DRIVE_BEHAVIOR: PartBehaviorRow<PartDrive> = {
     accelerationMmPerSec2: z.literal(0, ON_A_FIXED_BASE),
     turnDegPerSec: z.literal(0, ON_A_FIXED_BASE),
     turnsInPlace: z.literal(false, ON_A_FIXED_BASE).optional(),
+    cycle: z.literal(false, { error: "A cycle cannot run on a fixed base" }).optional(),
     reverses: z.literal(false, ON_A_FIXED_BASE).optional(),
     rolled: z.never(ON_A_FIXED_BASE).optional(),
     steered: z.never(ON_A_FIXED_BASE).optional(),
@@ -299,6 +307,10 @@ export interface DriveTravel {
 }
 
 export interface DriveInput {
+  /** Cycles only. Sprint reaches the authored top speed. */
+  readonly sprint?: boolean;
+  readonly hop?: boolean;
+  readonly wheelie?: boolean;
   /** 1 forward, -1 back. */
   readonly throttle: number;
   /** 1 left, -1 right. */
@@ -343,7 +355,8 @@ export function travelDrive(drive: PartDrive, state: DriveState, input: DriveInp
   const elapsed = Math.min(seconds, MAX_STEP_SECONDS);
   const throttle = one(input.throttle);
   const top = drive.topSpeedMmPerSec;
-  const wanted = input.brake ? 0 : throttle > 0 ? throttle * top : drive.reverses === false ? 0 : throttle * top * REVERSE_SPEED;
+  const forward = drive.cycle && !input.sprint ? top * 0.5 : top;
+  const wanted = input.brake ? 0 : throttle > 0 ? throttle * forward : drive.reverses === false ? 0 : throttle * top * REVERSE_SPEED;
   const { speedMmPerSec: was } = state;
   const braking = input.brake || throttle * was < 0;
   // Brake to a stop before going the other way.

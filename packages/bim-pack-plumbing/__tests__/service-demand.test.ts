@@ -138,7 +138,11 @@ describe("a jurisdiction overrides the rates", () => {
 
   it("withholds both service recommendations when some fixture units are missing", () => {
     const calc = run({ ...single, unit_mix: { "1BR": 1, "2BR": 1 } });
-    expect(report(calc).water).toMatchObject({ meter: null, service: null });
+    expect(report(calc).water).toMatchObject({ peakGpm: null, meter: null, service: null });
+    expect(value(calc, "peak_gpm")).toBeNull();
+    expect(report(calc).table.rows.find(row => row.item === "Peak water demand")).toMatchObject({ qty: "—", basis: "" });
+    expect(report(calc).table.rows.find(row => row.item === "Total")?.wsfu).toMatch(/^≥ /);
+    expect(calc.steps.some(step => step.label === "Peak water demand")).toBe(false);
     expect(report(calc).table.footerNotes.join(" ")).toContain("Missing fixture units");
   });
 
@@ -176,6 +180,16 @@ describe("a jurisdiction overrides the rates", () => {
     expect(report(r).water).toMatchObject({ meter: null, service: null });
     expect(report(r).table.footerNotes.join(" ")).toContain("Demand exceeds the curve");
     expect(r.issues.some((i) => i.severity === "warning" && /past the last point of Curve C: apartment houses \(400 WSFU\)/.test(i.message))).toBe(true);
+  });
+
+  it.each(["ipc_e_tank", "ipc_e_valve", "firm"])("withholds a missing %s peak in both report units while retaining sewer demand", (curve) => {
+    const r = run({ unit_mix: { "1BR": 1 }, unit_types: { "1BR": { wsfu: 10 } }, curve });
+    expect(errors(r)).toHaveLength(1);
+    expect(value(r, "peak_gpm")).toBeNull();
+    expect(report(r).water).toMatchObject({ peakGpm: null, meter: null, service: null });
+    expect(report(r).table.rows.find(row => row.item === "Peak water demand")).toMatchObject({ qty: "—", basis: "" });
+    expect(report(r).table.footerNotes.join(" ")).toContain("Peak water demand unavailable");
+    expect(value(r, "sewer_avg_gpd")).toBe(150);
   });
 
   it("a firm's Appendix E import replaces the curve", () => {

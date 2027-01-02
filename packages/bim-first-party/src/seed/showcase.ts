@@ -9719,7 +9719,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDrivablePartsSheet());
   // G-445: a trampoline whose weave, stitching, badge, seams and rating plate a script drew, one with its pad lifted.
   m = runCmds(m, showcasePaintedPartsSheet());
-  // G-446: a scissor lift to drive or call, the mezzanine it reaches and a dock leveler.
+  // G-446: a cycle to ride, a scissor lift to drive or call, the mezzanine it reaches and a dock leveler.
   m = runCmds(m, showcaseSiteVehiclesSheet());
   m = runCmds(m, serviceBaySheet());
   // G-473: actual recorded declared changing-articulation checks, exposed by the script kit.

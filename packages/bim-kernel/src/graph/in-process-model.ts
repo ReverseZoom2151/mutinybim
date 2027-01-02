@@ -16,7 +16,8 @@
  * records are replaced, never edited, so an edit costs the records it changed.
  */
 import { z } from "zod";
-import { ownRecordOf } from "../store";
+import type { Steps } from "../steps";
+import { ownRecordOf, readonlyElementValues } from "../store";
 import type { BimElement, Connection, ModelState } from "../types";
 import { mayCarryPrivateNotes, withoutInternalNotesOnWire } from "./audience-projection";
 
@@ -59,19 +60,37 @@ function freezeAll(value: unknown): void {
   else for (const inner of Object.values(value)) freezeAll(inner);
 }
 
+function canShare(record: object): boolean {
+  const known = shareable.get(record);
+  if (known !== undefined) return known;
+  const shared = plainData(record);
+  if (shared) freezeAll(record);
+  shareable.set(record, shared);
+  return shared;
+}
+
+// Only a hint for preparation. Every handover still checks the actual records and keys.
+const preparedHeads = new WeakSet<object>();
+
+/** Check committed records in small groups. No reader's copy or note decision survives a pause. */
+export function* prepareInProcessModel(model: Pick<ModelState, "elements" | "connections">): Steps<void> {
+  if (preparedHeads.has(model)) return;
+  let checked = 0;
+  for (const records of [readonlyElementValues(model.elements), model.connections]) {
+    for (const record of records) {
+      if (shareable.has(record)) continue;
+      canShare(record);
+      if (++checked % 128 === 0) yield;
+    }
+  }
+  preparedHeads.add(model);
+}
+
 /** `record`, held under `key`, as this reader may have it; undefined when the note rule drops it whole. */
 function readerCopy<T extends object>(key: string, record: T, includePrivateNotes: boolean): T | undefined {
   // The rule goes by field name, so a record under such a key is dropped whatever it holds. Never kept: the key isn't the record's own.
   const named = mayCarryPrivateNotes(key);
-  if (!named) {
-    let shared = shareable.get(record);
-    if (shared === undefined) {
-      shared = plainData(record);
-      if (shared) freezeAll(record);
-      shareable.set(record, shared);
-    }
-    if (shared) return record;
-  }
+  if (!named && canShare(record)) return record;
   const kept = includePrivateNotes ? copies.all : copies.withheld;
   const known = named ? undefined : kept.get(record);
   if (known) return known as T;

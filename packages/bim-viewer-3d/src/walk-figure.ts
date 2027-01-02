@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import type { WalkInteraction } from "@permitzip/bim-sync";
-import type { GroundTouch } from "@permitzip/bim-kernel";
+import { DRIVER_EYE_MM, type GroundTouch, type StanceStep } from "@permitzip/bim-kernel";
+import type { Held } from "./walk-grip";
+import { placeOf } from "./walk-climb";
 import type { Spread } from "./walk-foot-shadows";
 
 /**
@@ -11,6 +13,41 @@ export interface FigureHold {
   readonly at: THREE.Vector3;
   /** Out of its face, toward whoever holds it: one metre long. */
   readonly out: THREE.Vector3;
+}
+
+/** The pose of the bicycle as drawn, in radians. Phase advances one turn per roll parameter range. */
+export interface CyclePose {
+  readonly yaw: number;
+  readonly pitch: number;
+  readonly phase: number;
+}
+
+/** Stay on the saddle when looking aside or lifting the front wheel. */
+export function sitOnCycle(root: THREE.Object3D, eyes: THREE.Vector3, height: number, cycle: CyclePose): void {
+  root.rotation.set(cycle.pitch, cycle.yaw, 0, "YXZ");
+  root.position.set(0, -height, 0).applyQuaternion(root.quaternion).add(eyes);
+}
+
+/** Standard cycle geometry in the saddle frame (mm). The ankle sits 100 behind and 90 above the pedal. */
+export function onPedals(cycle: CyclePose | undefined, eyeHeightM: number, stature = 1): StanceStep["seatedAt"] {
+  if (!cycle) return undefined;
+  const saddle = eyeHeightM * 1000 - DRIVER_EYE_MM;
+  const angle = 42 * Math.PI / 180 - cycle.phase;
+  const ankle = (side: number) => [140 - 100 + side * 150 * Math.cos(angle), -side * 120, (saddle - 560 + 90 + side * 150 * Math.sin(angle)) / stature] as const;
+  return { hips: (saddle + 80) / stature, left: ankle(-1), right: ankle(1) };
+}
+
+/** Keep both hands on a driver's moving controls. */
+export function driverHolds(hands: Held, driven: [FigureHold | null, FigureHold | null]): void {
+  for (const side of [0, 1] as const) {
+    const hold = hands[side];
+    if (!hold) driven[side] = null;
+    else {
+      const to = (driven[side] ??= { at: new THREE.Vector3(), out: new THREE.Vector3() });
+      to.at.copy(placeOf(hold));
+      to.out.copy(hold.grip.out).transformDirection(hold.frame.matrixWorld);
+    }
+  }
 }
 
 /** Someone climbing by what their hands hold. */
@@ -35,6 +72,7 @@ export interface FigureStep {
   readonly airborne: boolean;
   /** At the wheel of something: their eyes are where a seated person's are. */
   readonly seated: boolean;
+  readonly cycle?: CyclePose | undefined;
   /** What the left and the right hand hold. Absent: nothing. */
   readonly holds?: readonly [left: FigureHold | null, right: FigureHold | null] | undefined;
   /** Their body stays turned the way they look, whichever way they go: they carry something in front of them, say. */

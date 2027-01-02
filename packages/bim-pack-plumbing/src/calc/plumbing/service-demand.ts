@@ -216,7 +216,8 @@ export interface ServiceDemandReport {
   readonly water: {
     readonly totalWsfu: number;
     readonly curve: string;
-    readonly peakGpm: number;
+    /** Null when the demand curve or fixture units are missing. */
+    readonly peakGpm: number | null;
     readonly beyondCurve: boolean;
     readonly averageDayGpd: number;
     readonly averageDayGpm: number;
@@ -541,10 +542,13 @@ export function runServiceDemand(input: ServiceDemandInput, model: ModelState | 
   // Water: fixture units → peak gpm on the curve.
   const curve: DemandCurve | { reason: string } = input.curve ? curveById(input.curve, input.firm_curve_points, input.firm_curve_note) : (Object.values(ASHRAE_CURVES).find((c) => c.appliesTo.includes(input.building_type)) ?? { reason: `No default curve for building type "${input.building_type}"; give curve.` });
   const totalWsfu = round(rows.reduce((s, r) => s + r.wsfu, 0), 3);
+  // A curve can estimate a partial load but it cannot establish a peak for
+  // the project when some of the fixture units are unknown.
+  const missingUnits = rows.some(row => row.wsfuEach === null);
   let peakGpm = 0;
   let beyond = false;
   if ("reason" in curve) issues.push({ severity: "error", message: curve.reason, cite: [] });
-  else {
+  else if (!missingUnits) {
     const reading = readCurve(curve, totalWsfu);
     peakGpm = reading.gpm;
     beyond = reading.beyondRange;
@@ -560,7 +564,8 @@ export function runServiceDemand(input: ServiceDemandInput, model: ModelState | 
   const schedule: readonly MeterRating[] = input.meter_schedule ? input.meter_schedule.map((m) => ({ size: m.size, sizeIn: m.size_in, maxGpm: m.max_gpm })) : AWWA_C700_METERS;
   const meterCite: Citation = input.meter_schedule ? { source: "design_criteria", code: input.meter_schedule_source ?? "Utility meter schedule", edition: null, clause: "meter maximum flow", text: `${input.meter_schedule_source ?? "Utility meter schedule"} (as given)` } : AWWA_C700_CITE;
   const sorted = [...schedule].sort((a, b) => a.maxGpm - b.maxGpm);
-  const canSize = peakGpm > 0 && !beyond && rows.every(r => r.wsfuEach !== null);
+  const peakAvailable = !("reason" in curve) && !missingUnits;
+  const canSize = peakAvailable && peakGpm > 0 && !beyond;
   const meter = canSize ? (sorted.find((m) => m.maxGpm >= peakGpm - 1e-9) ?? null) : null;
   if (canSize && !meter) issues.push({ severity: "error", message: `${round(peakGpm, 1)} gpm is over the largest meter in the schedule (${sorted[sorted.length - 1]?.size ?? "none"}, ${sorted[sorted.length - 1]?.maxGpm ?? 0} gpm). Give the utility's compound or turbine meter schedule (meter_schedule).`, cite: [meterCite] });
   if (meter) steps.push({ label: "Meter", detail: `${round(peakGpm, 1)} gpm peak: ${meter.size} meter (up to ${meter.maxGpm} gpm)`, cite: [meterCite] });
@@ -611,8 +616,9 @@ export function runServiceDemand(input: ServiceDemandInput, model: ModelState | 
   if (citations.includes(defaults.text)) notes.push("Virginia Table 5.1 covers subsurface soil absorption. Confirm the utility accepts this design basis.");
   if (input.peak_factor === undefined) notes.push(`Equivalent population uses ${person.value} gpd per person (${title(person.cite)}). The study limits the Harmon factor to ${HARMON_PEAKING_MIN}–${HARMON_PEAKING_MAX}.`);
   if (usedBedroomRate) notes.push(`Dwelling rate ${keysFor(bedroomCites.map(c => c.text))} ${bedroomBasis}`);
+  if ("reason" in curve) notes.push(`Peak water demand unavailable. ${curve.reason}`);
   if (beyond) notes.push("Demand exceeds the curve. The endpoint is a lower bound. Meter and service sizing withheld.");
-  if (rows.some(r => r.wsfuEach === null)) notes.push("Missing fixture units. Peak water demand is incomplete. Meter and service sizing withheld.");
+  if (missingUnits) notes.push("Missing fixture units. Peak water demand is incomplete. Meter and service sizing withheld.");
 
   const fmt = (n: number, d = 0) => round(n, d).toLocaleString("en-US");
   // Static snapshots cannot reformat after a model unit switch. Retain the
@@ -631,8 +637,10 @@ export function runServiceDemand(input: ServiceDemandInput, model: ModelState | 
       sewer: fmt(r.sewerGpd),
       basis: [keysFor(r.cites), r.sewerBasis].filter(Boolean).join(" "),
     })),
-    { item: "Total", qty: `${fmt(dwellingUnits)} unit${dwellingUnits === 1 ? "" : "s"}, ${fmt(bedrooms)} BR`, source: "", wsfu: fmt(totalWsfu, 1), sewer: fmt(sewerAvg), basis: "" },
-    { item: "Peak water demand", qty: `${beyond ? "≥ " : ""}${fmt(peakGpm, 1)} gpm`, source: curveLabel, wsfu: "", sewer: "", basis: `${beyond ? "≥ " : ""}${litres(peakGpm)}` },
+    { item: "Total", qty: `${fmt(dwellingUnits)} unit${dwellingUnits === 1 ? "" : "s"}, ${fmt(bedrooms)} BR`, source: "", wsfu: (missingUnits ? "≥ " : "") + fmt(totalWsfu, 1), sewer: fmt(sewerAvg), basis: "" },
+    !peakAvailable
+      ? { item: "Peak water demand", qty: "—", source: curveLabel, wsfu: "", sewer: "", basis: "" }
+      : { item: "Peak water demand", qty: `${beyond ? "≥ " : ""}${fmt(peakGpm, 1)} gpm`, source: curveLabel, wsfu: "", sewer: "", basis: `${beyond ? "≥ " : ""}${litres(peakGpm)}` },
     { item: "Average-day water", qty: `${fmt(waterAvg)} gpd`, source: `${input.water_to_sewer_ratio} × sewer flow`, wsfu: "", sewer: "", basis: litres(waterAvg / MIN_PER_DAY) },
     // Meter and service sizes are trade sizes; the service row names its material with the size.
     { item: "Water meter", qty: meter ? `${meter.maxGpm} gpm max` : "—", source: meter ? (input.meter_schedule ? "given schedule" : "AWWA C700") : "", wsfu: "", sewer: "", basis: meter ? `Nominal meter size (inches) ${meter.sizeIn}. Maximum flow ${litres(meter.maxGpm)}` : "" },
@@ -654,7 +662,7 @@ export function runServiceDemand(input: ServiceDemandInput, model: ModelState | 
     water: {
       totalWsfu: round(totalWsfu, 2),
       curve: curveLabel,
-      peakGpm: round(peakGpm, 1),
+      peakGpm: peakAvailable ? round(peakGpm, 1) : null,
       beyondCurve: beyond,
       averageDayGpd: round(waterAvg, 0),
       averageDayGpm: round(waterAvg / MIN_PER_DAY, 2),

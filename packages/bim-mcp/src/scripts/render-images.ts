@@ -19,6 +19,7 @@ import {
   type DrawingItem,
   type LinkedSurfaceSource,
   type ModelState,
+  type SheetPdf,
   type SheetScene,
   type Vec2,
   type ViewBackgrounds,
@@ -355,6 +356,8 @@ export function renderDpi(longestIn: number, req: Pick<ScriptRenderRequest, "dpi
   return { dpi: asked, sizedBy: target / longestIn > RENDER_DPI_LIMIT ? "dpi_limit" : "long_edge_px" };
 }
 
+type PdfPreview = (pdf: SheetPdf, longEdgePx: number) => Promise<string | null>;
+
 async function rasterizeScene(
   scene: SheetScene,
   req: ScriptRenderRequest,
@@ -362,7 +365,8 @@ async function rasterizeScene(
   fontFiles: readonly string[],
   fontDirs: readonly string[],
   asked: PaperBox | undefined = req.regionMm,
-): Promise<{ png: Buffer; widthPx: number; heightPx: number; dpi: number; sizedBy: RenderSizedBy; region: PaperBox }> {
+  previewPdf?: PdfPreview,
+): Promise<{ pdfPlaceholderCount: number; png: Buffer; widthPx: number; heightPx: number; dpi: number; sizedBy: RenderSizedBy; region: PaperBox }> {
   const resvgMod = await loadResvg();
   if (!resvgMod) {
     throw new Error(
@@ -379,7 +383,23 @@ async function rasterizeScene(
   // pixels. Fit portrait targets and capped pictures by their long axis.
   const cap = req.maxPx ?? DEFAULT_MAX_PX;
   const byHeight = hMm > wMm && (req.longEdgePx !== undefined || sizedBy === "max_px" || Math.round(widthPx * hMm / wMm) > cap);
-  const svg = cropSvg(sceneToSvg(scene, { monochrome: req.monochromeSheet ?? false }), region, highlights);
+  // Resolve only placements that overlap the final crop, including any
+  // expansion for review labels. Limit page decodes even on a crowded sheet.
+  const previews = new Map<string, string>();
+  let pdfPlaceholderCount = 0;
+  for (const { pdf, at, size, itemId } of scene.images ?? []) {
+    if (!pdf || at.x >= region.max.x || at.y >= region.max.y || at.x + size.x <= region.min.x || at.y + size.y <= region.min.y) continue;
+    const longEdgePx = Math.ceil(Math.max(size.x, size.y) * dpi / MM_PER_IN);
+    const uri = previewPdf && previews.size + pdfPlaceholderCount < 8
+      ? await previewPdf(pdf, longEdgePx).catch(() => null)
+      : null;
+    if (uri) previews.set(itemId, uri);
+    else pdfPlaceholderCount++;
+  }
+  const svg = cropSvg(sceneToSvg(scene, {
+    monochrome: req.monochromeSheet ?? false,
+    pdfPreview: id => previews.get(id) ?? null,
+  }), region, highlights);
   const resvg = new resvgMod.Resvg(svg, {
     fitTo: byHeight ? { mode: "height", value: Math.max(1, Math.round((hMm / MM_PER_IN) * dpi)) } : { mode: "width", value: widthPx },
     background: "#ffffff",
@@ -395,6 +415,7 @@ async function rasterizeScene(
   });
   const rendered = resvg.render();
   return {
+    pdfPlaceholderCount,
     png: Buffer.from(rendered.asPng()),
     widthPx: rendered.width,
     heightPx: rendered.height,
@@ -465,6 +486,8 @@ export async function renderScriptRequests(
   model: ModelState,
   requests: readonly ScriptRenderRequest[],
   opts: RenderScriptRequestsOptions = {},
+  /** Only the isolated worker supplies a decoder. Other hosts keep labelled frames. */
+  previewPdf?: PdfPreview,
 ): Promise<readonly ScriptRenderedImage[]> {
   if (requests.length === 0) return [];
   const fontDirs = opts.fontDirs ?? [];
@@ -485,14 +508,8 @@ export async function renderScriptRequests(
         includeResolvedMarkups: req.includeResolvedMarkups ?? false,
         ...(linked3d.length > 0 && req.linkedModels !== false ? { linked3d } : {}),
       });
-      const rendered = await rasterizeScene(scene, req, highlightBoxesForSheet(model, sheet.id, req.highlightIds), fontFiles, fontDirs);
-      // This SVG path has no PDF preview resolver. Count only frames in the
-      // final crop, including any expansion for review labels.
-      const { min, max } = rendered.region;
-      let pdfPlaceholderCount = 0;
-      for (const { pdf, at, size } of scene.images ?? []) {
-        if (pdf && at.x < max.x && at.y < max.y && at.x + size.x > min.x && at.y + size.y > min.y) pdfPlaceholderCount++;
-      }
+      const rendered = await rasterizeScene(scene, req, highlightBoxesForSheet(model, sheet.id, req.highlightIds), fontFiles, fontDirs, req.regionMm, previewPdf);
+      const { pdfPlaceholderCount } = rendered;
       const scope = sheetNumberingScopeOf(sheet);
       out.push({
         ...(pdfPlaceholderCount ? { pdfPlaceholderCount } : {}),

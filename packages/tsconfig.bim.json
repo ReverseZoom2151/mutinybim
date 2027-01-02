@@ -61,6 +61,7 @@
       "@permitzip/bim-ifc": ["./bim-ifc/src/index.ts"],
       "@permitzip/bim-ifc/revit-mep": ["./bim-ifc/src/import/revit-mep.ts"],
       "@permitzip/bim-ifc/step-reader": ["./bim-ifc/src/step-reader.ts"],
+      "@permitzip/bim-ifc/round-trip-positions": ["./bim-ifc/src/round-trip-positions.ts"],
       "@permitzip/bim-ifc/ids-check": ["./bim-ifc/src/ids-check.ts"],
       "@permitzip/bim-cad": ["./bim-cad/src/index.ts"],
       "@permitzip/bim-cad/export": ["./bim-cad/src/export-cad.ts"],

@@ -271,8 +271,8 @@ describe("c6x-lint-order", () => {
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
       if (row[0] === "outside-building") return [row[0], row[1], row[2], 12, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
-      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 9, ["space"], row[5]];
-      if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 4, row[4], row[5]];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 10, ["space"], row[5]];
+      if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 5, row[4], row[5]];
       // Source edits recheck remote sewers. Only the two missing-protection checks changed which loads qualify.
       if (row[0] === "sewer-floor-needs-pump" || row[0] === "sewer-floor-needs-backwater") return [row[0], row[1], row[2], 2, ["load_point"], row[5]];
       if (row[0] === "sewer-floor-through-backwater" || row[0] === "building-drain-over-capacity" || row[0] === "sewage-pump-inflow-unknown") return [row[0], row[1], row[2], row[3], ["load_point"], row[5]];

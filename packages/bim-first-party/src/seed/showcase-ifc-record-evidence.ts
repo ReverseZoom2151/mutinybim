@@ -76,6 +76,15 @@ export function showcaseIfcRecordEvidenceSheet(): Command[] {
         { runs: [{ text: "The bytes of the file are the same with or without it. It does not check the IFC schema, geometry, properties or links." }] },
       ],
     },
+    {
+      type: "create_text_note", itemId: "note-g930-position-drift", ownerId: SHEET, at: { x: 19, y: 191 }, width: 310, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "IFC ROUND TRIP    /    WHICH OBJECT MOVED?", bold: true }] },
+        { runs: [{ text: "Worked example   •   Four columns and a pump shift 1 m east and 2 m north. The pump also rises 100 mm." }] },
+        { runs: [{ text: "After alignment      A    0 mm       B    0 mm       C    0 mm       D    0 mm       PUMP    100 mm    ↑", bold: true }] },
+        { runs: [{ text: "At a 5 mm tolerance, check the pump. Run ifc-position-drift to reproduce this example with ifc.positionDrift." }] },
+      ],
+    },
     { type: "place_viewport", viewportId: "vp-g930-ifc-record-evidence", sheetId: SHEET, viewId: TABLE, center: { x: 166, y: 130 }, title: "none" },
   ];
 }

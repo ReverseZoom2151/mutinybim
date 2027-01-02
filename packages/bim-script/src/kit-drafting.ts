@@ -440,7 +440,7 @@ export interface DraftLeaderSpec {
    * Where the arrow points, in the owner's coordinates. On a locked saved 3D view it can instead be a
    * place in the model, which the arrow then follows: a model point `{ x, y, z }`, or a point on an
    * element `{ element, at?: "center" | "top" | "bottom" | { x, y, z } }`. On a plan, section, elevation or detail it can
-   * be `drafting.follow(target, anchor)`: the arrow then follows that element or item, and is only drawn where it last
+   * be `drafting.follow(ctx, target, anchor)`: the arrow then follows that element or item, and is only drawn where it last
    * pointed if the target is gone.
    */
   readonly to: DraftPoint | Model3dTarget | DraftFollow;
@@ -2068,7 +2068,7 @@ export const drafting = {
     });
   },
 
-  /** A target for a note leader to follow on a plan, section, elevation or detail: `drafting.follow("wall-3", "mid")`, `drafting.follow(lineId, "end")`. */
+  /** A target for a note leader to follow on a plan, section, elevation or detail: `drafting.follow(ctx, "wall-3", "mid")`, `drafting.follow(ctx, lineId, "end")`. */
   follow(_ctx: ScriptContext, target: string, anchor?: string, index?: number): DraftFollow {
     return { follows: target, ...(anchor ? { anchor } : {}), ...(index !== undefined ? { index } : {}) };
   },

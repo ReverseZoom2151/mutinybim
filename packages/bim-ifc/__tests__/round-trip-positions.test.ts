@@ -12,6 +12,7 @@ import {
   type IfcRoundTripScore, type RoundTripExport, type ScoreIfcRoundTripOptions,
 } from "../src";
 import { IfcText } from "./i9-fixtures";
+import { outlineOf } from "../src/round-trip-positions";
 
 const DIGEST = `sha384:${"b".repeat(96)}`;
 const run = (text: string, opts: Partial<ScoreIfcRoundTripOptions> = {}) => scoreIfcRoundTrip(text, { fileName: "drift.ifc", digest: DIGEST, ...opts }).score;
@@ -85,6 +86,25 @@ describe("round-trip score: position drift", () => {
     expect(driftOf(tight, "L1")).toBeGreaterThan(0.1);
   });
 
+  it("does not let one object's own movement hide a small excess or round it to a pass", () => {
+    for (const by of [1, 1.0004, 1.1, 1.2504]) {
+      const s = run(model(), { exportModel: always(model({}, { name: "C3", by: [0, 0, by] })), positions: true });
+      expect(s.positions?.over).toBe(by > 1 ? 1 : 0);
+      if (by > 1) {
+        expect(driftOf(s, "C3")).toBeGreaterThan(1);
+        expect(driftOf(s, "C1")).toBe(0);
+      }
+      expect(isIfcRoundTripScore(JSON.parse(JSON.stringify(s)))).toBe(true);
+    }
+  });
+
+  it("refuses an inconsistent count or a measured score without the fitted move", () => {
+    const s = run(model(), { exportModel: always(model()), positions: true });
+    for (const patch of [{ notMeasured: 1 }, { fittedTo: -1 }, { fittedTo: 2 }, { wholeModel: null }]) {
+      expect(isIfcRoundTripScore({ ...s, positions: { ...s.positions, ...patch } })).toBe(false);
+    }
+  });
+
   it("is off by default: the score has no positions and says position wasn't compared", () => {
     const s = run(model(), { exportModel: always(model({}, { name: "C3", by: [50, 0, 0] })) });
     expect(s.positions).toBeUndefined();
@@ -127,5 +147,50 @@ describe("round-trip score: position drift", () => {
     expect(compareIfcRoundTripScores(after, before).objectsWorse).toEqual([]);
     const other = run(model(), { exportModel: always(model({ dx: 100 })), positions: { toleranceMm: 2 } });
     expect(compareIfcRoundTripScores(before, other).mismatch).toEqual([expect.stringContaining("different tolerances")]);
+  });
+});
+
+describe("position fit controls", () => {
+  const point = (x: number, y: number) => ({ x, y, z: 0 });
+  const single = (x: number, y: number) => outlineOf([point(x, y)])!;
+  const corners = [single(0, 0), single(6000, 0), single(6000, 8000), single(0, 8000)];
+
+  it("retains three anchors when one of four objects moves", () => {
+    const pairs = corners.map((original, i) => ({ original, exported: i === 1 ? single(6003, 4) : original }));
+    expect(fitDrift(pairs)).toMatchObject({ fittedTo: 3, driftMm: [0, 5, 0, 0] });
+  });
+
+  it("measures the rounded bend, independent of how it was written", () => {
+    const a = 200 / Math.SQRT2, y = 1000 - 200 * (Math.SQRT2 - 1);
+    const start = point(0, 0), end = point(2000, 0);
+    const original = outlineOf([], [{ pointsMm: [start, point(1000, 1000), end], radiusMm: 10, filletRadiusMm: 200 }])!;
+    const arc = outlineOf([], [{
+      pointsMm: [start, point(1000 - a, 1000 - a), point(1000, y), point(1000 + a, 1000 - a), end],
+      radiusMm: 10, arcs: [{ start: 1, end: 3, sweepRad: Math.PI / 2 }],
+    }])!;
+    for (const exported of [arc, single(1000, y / 2)]) {
+      const pairs = corners.map(c => ({ original: c, exported: c }));
+      expect(fitDrift([...pairs, { original, exported }])?.driftMm).toEqual([0, 0, 0, 0, 0]);
+    }
+  });
+
+  it("fits rotated stacked L profiles whose original boxes have one plan centre", () => {
+    const shape = [[-1000,-750],[1000,-750],[1000,-250],[-500,-250],[-500,750],[-1000,750]] as const;
+    const rotated = (deg: number, z: number) => {
+      const a = deg * Math.PI / 180;
+      return outlineOf(shape.map(([x,y]) => ({ x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a), z })))!;
+    };
+    const pairs = [0, 90, 180, 270].map((d, i) => ({ original: rotated(d, i * 3000), exported: rotated(d + 37, i * 3000) }));
+    const centre = single(0, 0);
+    expect(fitDrift([...pairs, { original: centre, exported: centre }])).toMatchObject({ move: { rotationDeg: 37 }, driftMm: [0,0,0,0,0] });
+  });
+
+  it("rejects a stored measurement without a matching source identity", () => {
+    const score = run(model(), { exportModel: always(model()), positions: true });
+    const saved = JSON.parse(JSON.stringify(score));
+    const row = saved.positions.objects[0];
+    delete row.globalId;
+    row.stepId = 999999;
+    expect(isIfcRoundTripScore(saved)).toBe(false);
   });
 });

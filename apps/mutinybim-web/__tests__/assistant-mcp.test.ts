@@ -1115,6 +1115,8 @@ test("hosted upload folders filter reads and approve each shared Files change ag
 test("hosted PDF uploads require approval by default and respect an owner grant on one connection and model", async () => {
   await app?.close();
   const original = await readFile(path.resolve("packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf"));
+  const dxf = Buffer.from("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n");
+  const cadDigest = "sha384:" + createHash("sha384").update(dxf).digest("hex");
   const digest = "sha384:" + createHash("sha384").update(original).digest("hex");
   const encoded = original.toString("base64");
   const values: Record<string, string> = { name: "sample.pdf" };
@@ -1127,7 +1129,9 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     if (pathname.includes("/bucket/")) return Response.json({ public: false });
     if (pathname.endsWith("/rpc/web_reserve_upload")) {
       const body = JSON.parse(String(init?.body));
-      if (body.p_model !== model || body.p_size !== original.length || body.p_category !== "drawing") return Response.json("denied");
+      const cad = body.p_name === "example.dxf";
+      if (body.p_model !== model || body.p_size !== (cad ? dxf : original).length || body.p_category !== "drawing" ||
+          body.p_audience !== (cad ? "editors" : "all")) return Response.json("denied");
       reserved = body.p_id;
       return Response.json("reserved");
     }
@@ -1166,12 +1170,22 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
   const { access, clientId } = await signInAssistant(owner);
   const client = await connect(access, "/mcp", message => {
     asked.push(message);
-    return accept ? "accept" : "decline";
+    return accept ? "accept" : "cancel";
   });
   const reader = await connect((await signInAssistant(viewer)).access);
   try {
     const call = async (name: string, args: Record<string, unknown>, who = client) =>
       JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const guide = await call("bim_script_reference", {});
+    expect(guide.read_more).toContain("pdf-upload|cad-upload");
+    expect((await call("bim_script_reference", { search: "files" })).hits.slice(0, 2))
+      .toMatchObject([{ name: "host.pdf-upload" }, { name: "host.cad-upload" }]);
+    expect(JSON.stringify(guide).length).toBeLessThan(7000);
+    for (const search of ["files", "project files", "PDF attachments", "attach files", "file upload", "upload files"]) {
+      expect((await call("bim_script_reference", { search })).hits[0].name).toBe("host.pdf-upload");
+    }
+    expect((await call("bim_script_reference", { search: "pdf-markup" })).hits.slice(0, 2))
+      .toMatchObject([{ name: "pdf-markup" }, { name: "host.pdf-upload" }]);
     const { script } = await call("bim_script_reference", { topic: "pdf-upload" });
     const target = { branch: "main", model_id: model, script };
     expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
@@ -1187,7 +1201,21 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
     expect(await call(tool, { ...args, values: { ...args.values, name: "other.pdf" } })).toMatchObject({ status: "refused" });
     expect(asked).toHaveLength(0);
-    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    // An unanswered box leaves a page open. The response must reach clients that hide tool errors.
+    const waiting = await client.callTool({ name: tool, arguments: args });
+    expect(waiting.isError).not.toBe(true);
+    const waitingBody = JSON.parse(textOf(waiting));
+    expect(waitingBody).toMatchObject({
+      status: "pending", waiting_for: "approval", nothing_changed: true,
+      next: expect.stringContaining("apply_with.args"),
+    });
+    expect(waiting.structuredContent).toEqual(waitingBody);
+    const idMatch = String(waitingBody.approval_url).match(new RegExp(`^${base}/approvals/([0-9a-f-]{36})$`));
+    expect(idMatch).not.toBeNull();
+    expect(JSON.stringify(waiting)).not.toContain(args.values.preview);
+    expect(JSON.stringify(waiting)).not.toContain(encoded.slice(0, 80));
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect((await post(`/approvals/${idMatch?.[1]}`, { decision: "decline" }, owner)).status).toBe(200);
     expect(reserved).toBe("");
     accept = true;
     const chunks = { name: "sample.pdf", totalBytes: String(original.length), expectedDigest: digest };
@@ -1223,7 +1251,7 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     const reply = await call(tool, next, resumed).finally(() => resumed.close());
     expect(concurrent).toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/already.*approval/i) });
     expect(savesWhileWaiting).toBe(0);
-    expect(asked).toHaveLength(1); // The initial decline only.
+    expect(asked).toHaveLength(1); // The initial unanswered box only.
     expect(prompts.join(" ")).not.toContain(encoded.slice(0, 80));
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(digest);
@@ -1262,13 +1290,59 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(await call(tool, enabled.apply_with.args)).toMatchObject({ status: "saved", standingApproval: true, digest });
     expect(await call(tool, enabled.apply_with.args)).toMatchObject({ status: "refused" });
     expect(count).toBe(2);
+    // Standing PDF access cannot authorize a different file format or broaden the sharing scope.
+    const cad = await call("bim_script_reference", { topic: "cad-upload" });
+    expect(cad.script).toEqual({ key: "host.cad-upload", version: "1" });
+    const transfer = { ...target, script: cad.script, values: {
+      name: "example.dxf", part0: dxf.toString("base64"), expectedDigest: cadDigest, audience: "editors",
+    } };
+    expect(await call("bim_run_script", transfer, reader)).toMatchObject({ status: "refused" });
+    const review = await call("bim_run_script", transfer);
+    expect(review.standingApproval).toBeUndefined();
+    expect(JSON.stringify(review)).not.toContain(transfer.values.part0);
+    expect(await call(tool, review.apply_with.args)).toMatchObject({ status: "saved", audience: "editors", digest: cadDigest });
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain(cadDigest);
+    expect(objects.get(saved + "/0")).toEqual(Uint8Array.from(dxf));
     const pending = await call("bim_run_script", preview);
     expect((await post(pathForChoice, { model, previous, action: "ask" }, owner)).status).toBe(303);
     expect((await post(pathForChoice, permission, owner)).status).toBe(409);
     expect(await call(tool, pending.apply_with.args)).toMatchObject({ status: "refused" });
-    expect(asked).toHaveLength(1);
-    expect(count).toBe(2);
+    expect(asked).toHaveLength(2);
+    expect(count).toBe(3);
     expect(await settings()).toContain("Allow PDF uploads");
+
+    const main = (await app.models.host(model)).main.sequencer;
+    const setRule = async (expected: "each_step" | "none_including_merges", approvals: "none_including_merges" | "project") => {
+      const result = await main.submit({
+        idempotencyKey: randomUUID(), actor: { id: ownerId, name: "Owner", kind: "human" },
+        baseRevision: (await main.head()).revision, command: { type: "set_branch_approvals", approvals, expected },
+      });
+      expect(result.status).toBe("committed");
+    };
+    const deny = jest.fn(() => "decline" as const);
+    const fresh = await connect((await signInAssistant(owner)).access, "/mcp", deny);
+    try {
+      await setRule("each_step", "none_including_merges");
+      const legacy = await call("bim_run_script", preview, fresh);
+      expect(legacy.standingApproval).toBeUndefined();
+      await setRule("none_including_merges", "project");
+      // The rule change invalidates the old preview. Replaying it cannot silently add a file.
+      expect(await call(tool, legacy.apply_with.args, fresh)).toMatchObject({ status: "refused" });
+      for (const upload of [preview, preview, transfer]) {
+        const inherited = await call("bim_run_script", upload, fresh);
+        expect(inherited).toMatchObject({ standingApproval: true, approvalSource: "project" });
+        const receipt = await call(tool, inherited.apply_with.args, fresh);
+        expect(receipt).toMatchObject({ status: "saved", standingApproval: true, approvalSource: "project" });
+        if (upload === transfer) expect(receipt).toMatchObject({ digest: cadDigest, audience: "editors" });
+        else expect(receipt.digest).toBe(digest);
+      }
+      expect(deny).not.toHaveBeenCalled();
+      expect(count).toBe(6);
+      const restricted = await call("bim_run_script", preview);
+      expect(restricted.status).toBe("preview");
+      expect(restricted.standingApproval).toBeUndefined(); // Explicit revocation wins.
+    } finally { await fresh.close(); }
   } finally { await client.close(); await reader.close(); }
 }, 60_000);
 

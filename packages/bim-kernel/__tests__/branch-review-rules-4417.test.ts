@@ -61,7 +61,7 @@ describe("branch review submission rules (#4417)", () => {
     expect(allowsBranchCreation(saved, "A-01")).toBe(true);
     expect(allowsBranchCreation(saved, "A-1")).toBe(false);
     expect(allowsBranchCreation(model.settings, "A-01")).toBe(false);
-    for (const branchApprovals of ["none", "none_including_merges"] as const) {
+    for (const branchApprovals of ["none", "none_including_merges", "project"] as const) {
       expect(allowsBranchCreation({ branchApprovals }, "A-01")).toBe(true);
       expect(allowsBranchCreation({ branchApprovals }, " Main ")).toBe(false);
       expect(allowsBranchCreation({ ...saved, branchApprovals }, "P-01")).toBe(false);

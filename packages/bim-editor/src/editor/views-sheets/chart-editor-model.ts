@@ -163,6 +163,7 @@ export function tableDraftFromParams(params: Readonly<Record<string, unknown>> |
 
 export interface SourceInspection {
   readonly ok: true
+  readonly hasElementRows: boolean
   readonly columns: readonly ChartColumn[]
   readonly rowCount: number
   readonly status: ChartStatus
@@ -183,13 +184,14 @@ export function inspectChartSource(
   if (!src) return { ok: false, refused: `Chart source "${sourceType}" is not registered in this model.` }
   const result = src.read(model, params)
   if ('refused' in result) return { ok: false, refused: result.refused }
-  return { ok: true, columns: result.columns, rowCount: result.rowCount, status: result.status }
+  return { ok: true, hasElementRows: result.elementIds?.some(Boolean) ?? false, columns: result.columns, rowCount: result.rowCount, status: result.status }
 }
 
 /** Pick sensible default channel-to-column bindings for a space given a source's live columns. */
 export function suggestLayerFields(
   spaceId: string,
   columns: readonly ChartColumn[],
+  hasElementRows = false,
 ): { readonly fields: Record<string, string>; readonly mark: ChartMark; readonly aggregate: ChartAggregate | '' } {
   const space = chartSpace(spaceId)
   const firstPos = space?.positions[0] ?? [
@@ -201,6 +203,15 @@ export function suggestLayerFields(
   if (spaceId === 'xy') {
     const textCol = columns.find((c) => c.values.type === 'text')
     const numCols = columns.filter((c) => c.values.type === 'quantity')
+    // Numeric-XY curve sources lead with two quantity columns (e.g. WSFU + flow, flow + head loss, head + capacity)
+    // and use a trailing text column to split curves into series.
+    if (columns[0]?.values.type === 'quantity' && columns[1]?.values.type === 'quantity') {
+      fields.x = columns[0].id
+      fields.y = columns[1].id
+      if (textCol) fields.series = textCol.id
+      // Rows linked to separate elements are observations. Connecting them implies a curve between unrelated objects.
+      return { fields, mark: hasElementRows ? 'scatter' : 'line', aggregate: '' }
+    }
     if (textCol && numCols[0]) {
       fields.x = textCol.id
       fields.y = numCols[0].id
@@ -270,7 +281,7 @@ export function defaultChartDraft(model: ModelState): ChartEditorDraft {
 
   const inspected = inspectChartSource(model, sourceType, sourceParams)
   const columns = inspected.ok ? inspected.columns : []
-  const suggested = suggestLayerFields(defaultSpace, columns)
+  const suggested = suggestLayerFields(defaultSpace, columns, inspected.ok && inspected.hasElementRows)
 
   return {
     name,

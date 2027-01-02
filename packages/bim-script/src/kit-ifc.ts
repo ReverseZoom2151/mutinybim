@@ -3,6 +3,8 @@ import { ExportTargetError, exportReportOf, exportTargets, projectModelForExport
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { prepareIdsCheck, readIfcForIds, type IdsFindingReason, type IdsIfcFile, type IdsRule } from "@permitzip/bim-ifc/ids-check";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { positionDrift } from "./ifc-drift";
+export type { IfcPositionPoint, IfcPositionSample, IfcPositionDriftOptions, IfcPositionDriftRead } from "./ifc-drift";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
@@ -398,6 +400,7 @@ function assertRepairSliceReads(ctx: ScriptContext, helper: string, field: IfcPl
 }
 
 export const ifc = {
+  positionDrift,
   /**
    * Check the IFC file an export of the whole model would write against a buildingSMART IDS 1.0 document, given as
    * its XML text (a script can't open files). It runs the same writer as documents.exportModel(ctx, { format: "ifc" })

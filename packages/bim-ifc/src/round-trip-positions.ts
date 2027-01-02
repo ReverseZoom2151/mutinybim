@@ -1,5 +1,6 @@
-import { MESH_GEOMETRY, type ImportPoint } from "@permitzip/bim-kernel";
-import { GeometryReader } from "./import/geometry";
+import { convexHullCcw, MESH_GEOMETRY, type ImportPoint, type ImportSweptDisk, sweptDiskBoundsMm } from "@permitzip/bim-kernel";
+import { IDENTITY } from "./import/frame";
+import { boundsIn, GeometryReader } from "./import/geometry";
 import { lengthScale } from "./import/read-products";
 import type { StepFile } from "./read";
 
@@ -26,6 +27,8 @@ export interface ObjectOutline {
   readonly hull: readonly { readonly x: number; readonly y: number }[];
   readonly zMin: number;
   readonly zMax: number;
+  /** Keep bends analytic until the measuring axes are known. */
+  readonly disks?: readonly ImportSweptDisk[];
 }
 
 export interface ObjectPositionReading {
@@ -48,9 +51,7 @@ export function positionReader(step: StepFile): (stepId: number) => ObjectPositi
       if (!shape.unread || shape.unread === MESH_GEOMETRY) {
         const points: ImportPoint[] = [...shape.points];
         for (const mesh of shape.meshes) for (let i = 0; i + 2 < mesh.positionsMm.length; i += 3) points.push({ x: Number(mesh.positionsMm[i]), y: Number(mesh.positionsMm[i + 1]), z: Number(mesh.positionsMm[i + 2]) });
-        // A pipe's box centre is its centreline's: its radius widens it the same on every side.
-        for (const disk of shape.sweptDisks) points.push(...disk.pointsMm);
-        body = outlineOf(points);
+        body = outlineOf(points, shape.sweptDisks);
       }
     } catch {
       body = null;
@@ -60,31 +61,15 @@ export function positionReader(step: StepFile): (stepId: number) => ObjectPositi
 }
 
 /** The plan hull and height range of `points`, or null when there are none or one isn't finite. */
-export function outlineOf(points: readonly ImportPoint[]): ObjectOutline | null {
-  if (points.length === 0 || !points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) return null;
-  let zMin = Infinity, zMax = -Infinity;
+export function outlineOf(points: readonly ImportPoint[], disks: readonly ImportSweptDisk[] = []): ObjectOutline | null {
+  const box = disks.length ? sweptDiskBoundsMm(disks) : null;
+  if ((disks.length && !box) || (!points.length && !box) || !points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) return null;
+  let zMin = box?.min.z ?? Infinity, zMax = box?.max.z ?? -Infinity;
   for (const p of points) {
     zMin = Math.min(zMin, p.z);
     zMax = Math.max(zMax, p.z);
   }
-  return { hull: convexHull(points), zMin, zMax };
-}
-
-/** Andrew's monotone chain: the plan corners that bound every point, counter-clockwise. One or two points are their own hull. */
-function convexHull(points: readonly ImportPoint[]): { x: number; y: number }[] {
-  const sorted = [...new Map(points.map((p) => [`${p.x},${p.y}`, { x: p.x, y: p.y }])).values()].sort((a, b) => a.x - b.x || a.y - b.y);
-  if (sorted.length <= 2) return sorted;
-  const turn = (o: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const half = (list: readonly { x: number; y: number }[]) => {
-    const out: { x: number; y: number }[] = [];
-    for (const p of list) {
-      while (out.length >= 2 && turn(out[out.length - 2] as { x: number; y: number }, out[out.length - 1] as { x: number; y: number }, p) <= 0) out.pop();
-      out.push(p);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(sorted), ...half([...sorted].reverse())];
+  return { hull: convexHullCcw(points).map(({ x, y }) => ({ x, y })), zMin, zMax, ...(box ? { disks } : {}) };
 }
 
 /** One object of both files, as it is in the original and in the export. */
@@ -122,6 +107,11 @@ interface Point3 { readonly x: number; readonly y: number; readonly z: number }
 /** The centre of `o`'s box once turned by `angle` about the vertical through the origin. */
 function turnedCentre(o: ObjectOutline, cos: number, sin: number): Point3 {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  if (o.disks?.length) {
+    const box = boundsIn({ ...IDENTITY, x: { x: cos, y: -sin, z: 0 }, y: { x: sin, y: cos, z: 0 } }, [], o.disks);
+    if (!box) return { x: NaN, y: NaN, z: NaN };
+    minX = box.min.x; minY = box.min.y; maxX = box.max.x; maxY = box.max.y;
+  }
   for (const p of o.hull) {
     const x = p.x * cos - p.y * sin, y = p.x * sin + p.y * cos;
     minX = Math.min(minX, x);
@@ -141,6 +131,30 @@ function fitOn(pairs: readonly DriftPair[], use: readonly number[], targets: rea
     const cos = Math.cos(a), sin = Math.sin(a);
     return use.map((i) => turnedCentre((pairs[i] as DriftPair).original, cos, sin));
   };
+  // Vertically stacked asymmetric bodies can have coincident box centres in
+  // one projection only. The mean of a hull's vertices rotates with the body.
+  const initial = centres(0);
+  const first = initial[0];
+  if (first && initial.every(p => Math.hypot(p.x - first.x, p.y - first.y) < 1e-8)) {
+    const anchor = (o: ObjectOutline) => {
+      if (!o.hull.length) return centreOf(o);
+      let x = 0, y = 0;
+      for (const p of o.hull) { x += p.x; y += p.y; }
+      return { x: x / o.hull.length, y: y / o.hull.length };
+    };
+    const anchors = use.map(i => pairs[i] as DriftPair).map(p => [anchor(p.original), anchor(p.exported)] as const);
+    const mean = (k: 0 | 1) => ({
+      x: anchors.reduce((s, a) => s + a[k].x, 0) / anchors.length,
+      y: anchors.reduce((s, a) => s + a[k].y, 0) / anchors.length,
+    });
+    const a = mean(0), b = mean(1);
+    let cross = 0, dot = 0;
+    for (const [p, q] of anchors) {
+      cross += (p.x - a.x) * (q.y - b.y) - (p.y - a.y) * (q.x - b.x);
+      dot += (p.x - a.x) * (q.x - b.x) + (p.y - a.y) * (q.y - b.y);
+    }
+    if (Math.hypot(cross, dot) > 1e-10) angle = Math.atan2(cross, dot);
+  }
   // A box's centre follows a turn exactly only for a shape symmetric about it, so the turn is found again from the turned boxes until it settles.
   for (let round = 0; round < 32; round++) {
     const from = centres(angle);
@@ -155,7 +169,7 @@ function fitOn(pairs: readonly DriftPair[], use: readonly number[], targets: rea
       cross += ax * by - ay * bx;
       dot += ax * bx + ay * by;
     }
-    const step = cross === 0 && dot === 0 ? 0 : Math.atan2(cross, dot);
+    const step = Math.hypot(cross, dot) < 1e-12 ? 0 : Math.atan2(cross, dot);
     angle += step;
     if (Math.abs(step) < 1e-13) break;
   }
@@ -178,7 +192,11 @@ const round3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
  * object doesn't pull the fit and show its drift on the others. Null for fewer than `DRIFT_MIN_OBJECTS` pairs.
  */
 export function fitDrift(pairs: readonly DriftPair[], toleranceMm = DRIFT_TOLERANCE_MM): DriftFit | null {
+  if (!Number.isFinite(toleranceMm) || toleranceMm < 0) throw new RangeError("Drift tolerance must be a finite, nonnegative distance.");
   if (pairs.length < DRIFT_MIN_OBJECTS) return null;
+  const valid = (o: ObjectOutline) => (o.hull.length > 0 || !!o.disks?.length) && Number.isFinite(o.zMin) && Number.isFinite(o.zMax)
+    && o.zMin <= o.zMax && o.hull.every(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (!pairs.every(p => valid(p.original) && valid(p.exported))) return null;
   const targets = pairs.map((p) => centreOf(p.exported));
   const all = pairs.map((_, i) => i);
   const measure = (fit: { angle: number; t: Point3 }) => {
@@ -195,7 +213,7 @@ export function fitDrift(pairs: readonly DriftPair[], toleranceMm = DRIFT_TOLERA
     // Those within the tolerance, or, while more than half are out of it, the nearer half: the fit then moves towards
     // the objects that agree with each other, and away from the one that moved.
     const sorted = [...drift].sort((x, y) => x - y);
-    const limit = Math.max(toleranceMm, sorted[Math.floor((sorted.length - 1) / 2)] ?? 0) + 1e-9;
+    const limit = Math.max(toleranceMm, sorted[Math.max(DRIFT_MIN_OBJECTS - 1, Math.floor((sorted.length - 1) / 2))] ?? 0) + 1e-9;
     const within = all.filter((i) => (drift[i] as number) <= limit);
     if (within.length === use.length && within.every((i, k) => use[k] === i)) break;
     if (within.length < DRIFT_MIN_OBJECTS) break;
@@ -203,11 +221,35 @@ export function fitDrift(pairs: readonly DriftPair[], toleranceMm = DRIFT_TOLERA
     fit = fitOn(pairs, use, targets);
     drift = measure(fit);
   }
+  // One displaced object also moves the mean, so it can appear just inside the limit.
+  // Try one additional fit, independent of model size. Accept it only when every
+  // remaining object agrees to numerical precision and the omitted one actually fails.
+  const noiseMm = 1e-9;
+  if (use.length === all.length && all.length > DRIFT_MIN_OBJECTS) {
+    const worst = all.reduce((a, b) => (drift[a] as number) >= (drift[b] as number) ? a : b);
+    if ((drift[worst] as number) > noiseMm) {
+      const rest = all.filter(i => i !== worst);
+      const candidate = fitOn(pairs, rest, targets);
+      const distances = measure(candidate);
+      if ((distances[worst] as number) > toleranceMm + noiseMm && rest.every(i => (distances[i] as number) <= noiseMm)) {
+        use = rest;
+        fit = candidate;
+        drift = distances;
+      }
+    }
+  }
+  if (!drift.every(Number.isFinite)) return null;
+  // Keep the original measurement when rounding to a micron would change the decision.
+  const reported = (mm: number) => {
+    if (mm <= noiseMm) return 0;
+    const shown = round3(mm);
+    return (shown > toleranceMm) === (mm > toleranceMm) ? shown : mm;
+  };
   let deg = (fit.angle * 180) / Math.PI;
   deg = ((((deg + 180) % 360) + 360) % 360) - 180;
   return {
     move: { dxMm: round3(fit.t.x), dyMm: round3(fit.t.y), dzMm: round3(fit.t.z), rotationDeg: Math.round(deg * 1e6) / 1e6 + 0 },
-    driftMm: drift.map(round3),
+    driftMm: drift.map(reported),
     fittedTo: use.length,
   };
 }

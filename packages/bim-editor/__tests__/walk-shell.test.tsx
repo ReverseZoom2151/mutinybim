@@ -436,3 +436,18 @@ test('Escape can dismiss a native dialog without taking the user out of Walk', (
   fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' })
   expect(viewer.gameWalking()).toBe(false)
 })
+
+test('a cycle shows the riding keys and keeps the speed off the rider', () => {
+  const { as3d, set, say } = viewerWith()
+  render(<Page viewer={as3d} />)
+  act(() => set(true))
+  act(() => say('Get off · Bicycle · 11 mph', { partId: 'cycle', name: 'Bicycle', cycle: true, travels: true, controls: [], stopped: null }))
+  const keys = screen.getByTestId('walk-controls-hud')
+  expect(keys).toHaveTextContent('Space Brake')
+  expect(keys).toHaveTextContent('X Wheelie')
+  expect(keys).not.toHaveTextContent('Jump')
+  expect(screen.getByTestId('walk-use-hint')).toHaveClass('bottom-20')
+  act(() => say('Open door'))
+  expect(keys).not.toHaveTextContent('Wheelie')
+  expect(screen.getByTestId('walk-use-hint')).toHaveClass('top-20')
+})

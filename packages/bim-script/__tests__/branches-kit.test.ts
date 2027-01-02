@@ -425,7 +425,7 @@ describe("bim-script branches kit (#672)", () => {
     expect(dts).toContain("setReviewRules(ctx: ScriptContext, spec: BranchReviewRulesSpec): void;");
   });
 
-  it("requires a separate Main change to include unattended merges and pins the current setting", async () => {
+  it.each(["none_including_merges", "project"] as const)("requires a separate Main change for %s and pins the current setting", async approvals => {
     const model = { ...baseModel(), settings: { ...DEFAULT_SETTINGS, branchApprovals: "none" as const } };
     const setScript = defineScript({
       kind: "layout",
@@ -433,7 +433,7 @@ describe("bim-script branches kit (#672)", () => {
       parameters: {},
       run(ctx) {
         ctx.report("before", branches.approvals(ctx));
-        branches.setApprovals(ctx, { approvals: "none_including_merges" });
+        branches.setApprovals(ctx, { approvals });
       },
     });
     const run = (branch: SliceBranchInfo | null) => runScript(setScript, {
@@ -445,11 +445,14 @@ describe("bim-script branches kit (#672)", () => {
     expect(output).toMatchObject({
       kind: "edits",
       report: [{ label: "before", value: "none" }],
-      batches: [{ commands: [{ type: "set_branch_approvals", approvals: "none_including_merges", expected: "none" }] }],
+      batches: [{ commands: [{ type: "set_branch_approvals", approvals, expected: "none" }] }],
     });
     await expect(run(KNOWN_BRANCHES[0]!)).rejects.toThrow("the rule is set on Main");
     expect(kitDeclarations()).toContain('"none_including_merges"');
-    expect(searchReference("yolo merge")[0]?.name).toBe("branches.setApprovals");
+    for (const query of ["project yolo", "yolo pdf", "YOLO", "yolo mode", "yolo branch", "yolo merge", "approve once", "stop asking for approval", "unattended branch work"]) {
+      expect(searchReference(query)[0]?.name).toBe("branches.setApprovals");
+    }
+    expect(searchReference("yolo reconciliation")[0]?.name).toBe("branches.setReviewRules");
   });
 
   it("supports branches.reviewRules, branches.setReviewRules, confirm on proposeMerge, and rank 1-2 discovery (#4417)", async () => {

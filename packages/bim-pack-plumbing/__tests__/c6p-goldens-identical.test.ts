@@ -7,6 +7,7 @@
  * - The riser and isometric goldens the moved suites compare against are the
  *   bytes they were before the move (sha-256 of each file at the round's base).
  *   The isometric's was taken again when its labels were moved off its pipes.
+ *   The two sanitary risers were taken again after the open ends stopped naming a sewer.
  * - 7492 Sample Market gas golden: 1,024,407 Btu/h and the 1-1/4" manifold, read
  *   through the built-in calc registry (what agents and the Plumbing tab run)
  *   and through this add-on's own calc row in a set holding only it: the
@@ -25,11 +26,11 @@ import { PLUMBING_GAS_PACK, type GasSystemSizing } from "../src";
 const GOLDEN_SHA256: Readonly<Record<string, string>> = {
   "isometric-stack.svg": "6d2af6209bad8193444b0bd7dfe75b5e18cbef99d68b7823e97c1a2b1deccd69",
   "riser-gas-propane.svg": "897cfb0917d8c627c686d993d2461f1e3527b48e196cd48a159e62b5e22a1336",
-  "riser-stack-sanitary.svg": "9a3c7a6661006b71da9acb34ea8540000114ce3d86e6e71551478f9ddf0abd27",
+  "riser-stack-sanitary.svg": "ed420c2a86d9df6d9c1493d38e092e887cd0083af098d2313e3047dc7d8894ae",
   "riser-sample-market-dcw.svg": "bd7a44024f22196be54d93b884122029a8eabecdbc98747caf1647dae568cf1b",
   "riser-sample-market-dhw.svg": "7c49d1782a530ad28c2d0f22517b486610dfa31faadfaf66bd58ffcaf509bfe3",
   "riser-sample-market-gas.svg": "bdc1403c2c475351e7ebdc4e337e83453c225e5f04d2354269db0f20bf678f54",
-  "riser-sample-market-sanitary.svg": "5e3484f73d5ee5a0245e9675e50e4350e205832feb3616f76a3e5080c3760b75",
+  "riser-sample-market-sanitary.svg": "73a6879855ee95863806a5fde9d96936b9503d158e72c62aeda91ed939b0c6f5",
 };
 
 function gasSizing(registry: CalcRegistry): GasSystemSizing {

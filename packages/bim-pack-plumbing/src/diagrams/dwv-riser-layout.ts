@@ -13,7 +13,7 @@ import {
   type RectBox,
 } from "./crossing-breaks";
 import { branchIntervals, drainCapacityDfu, type DrainRole } from "../calc/plumbing/drain-capacity";
-import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, type PlumbingDeviceKind, type PlumbingFixtureClass } from "./plumbing-topology";
+import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, NO_OUTFALL, type PlumbingDeviceKind, type PlumbingFixtureClass } from "./plumbing-topology";
 import { stackLines, stackNumbers } from "./riser-stacks";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -135,21 +135,20 @@ function drainMetaOf(service: string): {
   readonly weight: Pen;
   readonly dashed: boolean;
   readonly legendLabel: string;
-  readonly defaultOutfall: string;
 } {
   if (service === "grease_waste") {
-    return { code: "GW", weight: "heavy", dashed: false, legendLabel: "GREASE WASTE (GW)", defaultOutfall: "TO GREASE INTERCEPTOR" };
+    return { code: "GW", weight: "heavy", dashed: false, legendLabel: "GREASE WASTE (GW)" };
   }
   if (service === "storm") {
-    return { code: "ST", weight: "medium", dashed: false, legendLabel: "STORM DRAIN (ST)", defaultOutfall: "TO STORM" };
+    return { code: "ST", weight: "medium", dashed: false, legendLabel: "STORM DRAIN (ST)" };
   }
   if (service === "indirect_waste") {
-    return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)", defaultOutfall: "TO INDIRECT RECEPTOR" };
+    return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)" };
   }
   if (service === "condensate") {
-    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)", defaultOutfall: "TO APPROVED RECEPTOR" };
+    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)" };
   }
-  return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)", defaultOutfall: "TO SEWER" };
+  return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)" };
 }
 
 function fixtureSortRank(fc: PlumbingFixtureClass): number {
@@ -180,6 +179,7 @@ interface DwvFixture {
   readonly node: DiagramNode;
   readonly sanEdge: DiagramEdge | undefined;
   readonly fixtureClass: PlumbingFixtureClass;
+  readonly trap?: DiagramNode;
   ventNode?: DiagramNode;
   ventEdge?: DiagramEdge;
   stackIndex: number;
@@ -631,6 +631,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
 
     const walkDrain = (list: readonly DiagramNode[], topLevel: boolean, activeStack: number) => {
       let lastEdge: DiagramEdge | undefined;
+      let pendingTrap: DiagramNode | undefined;
       for (const s of list) {
         if (s.service === "vent") continue;
         const b = band(s);
@@ -654,7 +655,8 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
             continue;
           }
           const dk = classifyPlumbingDevice(s);
-          if (dk === "cleanout") cleanouts.push(s);
+          if (dk === "fixture_trap") pendingTrap = s;
+          else if (dk === "cleanout") cleanouts.push(s);
           else if (dk === "grease_interceptor") greaseInterceptorNode = s;
           else if (dk === "backwater_valve") backwaterValves.push(s);
           else if (isOutfallKind(dk)) outfallNode = s;
@@ -662,6 +664,9 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
         }
         const eff = s.feed?.label ? s.feed : (lastEdge ?? s.feed);
         lastEdge = undefined;
+        // Only the next fixture on this leg owns the trap. Never carry it through a branch.
+        const trap = pendingTrap;
+        pendingTrap = undefined;
         if (s.role === "terminal") {
           if (isCapOrOpen(s)) {
             if (s.name.toUpperCase() === "CAP") ensureStackFloor(Math.max(0, activeStack), b).hasCap = true;
@@ -696,6 +701,7 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
               node: s,
               sanEdge: eff,
               fixtureClass: fc,
+              ...(trap ? { trap } : {}),
               stackIndex: assignedStack,
               order: orderSeq++,
             });
@@ -1144,9 +1150,9 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           const tag = (outfallNode as DiagramNode).name.trim().toUpperCase();
           return !tag || tag === base ? base : `${base} (${tag})`;
         })()
-      : greaseInterceptorNode && drainRoot.service === "grease_waste"
-        ? `TO SEWER VIA ${(greaseInterceptorNode as DiagramNode).name.toUpperCase()}`
-        : (drainRoot.lines[1]?.text ?? dm.defaultOutfall);
+      : greaseInterceptorNode
+        ? NO_OUTFALL
+        : (drainRoot.lines[1]?.text ?? NO_OUTFALL);
     items.push({
       shape: "text",
       at: round({ x: outX + 3.5, y: outY + 3.2 }),
@@ -1269,6 +1275,14 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
             });
             placedBoxes.push({ minX: cx - BOX_W / 2 - 1, maxX: cx + BOX_W / 2 + 1, minY: fBotY - 1, maxY: fTopY + 1 });
             nodes.push({ id: f.node.id, kind: f.node.kind, name: f.node.name, center: round({ x: cx0, y: fBotY0 + BOX_H / 2 }), depth: 0 });
+          }
+          if (f.trap) {
+            const at = round({ x: cx, y: fBotY - 5 });
+            nodes.push({ id: f.trap.id, kind: f.trap.kind, name: f.trap.name, center: at, depth: 0 });
+            items.push({ shape: "polyline", points: [
+              { x: cx, y: at.y + 1 }, { x: cx + 1, y: at.y }, { x: cx, y: at.y - 1 }, { x: cx - 1, y: at.y },
+            ], closed: true, weight: "medium", nodeId: f.trap.id });
+            labelText(f.trap.id, ["P-TRAP"], { x: cx + 1.6, y: at.y + 1.4 }, 14, undefined, at);
           }
           if (!pinned) ranges[f.node.id] = [t0, items.length];
         }

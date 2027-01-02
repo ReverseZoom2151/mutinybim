@@ -243,7 +243,7 @@ export function allowsBranchCreation(settings: Pick<import("../types").ModelSett
   if (!trimmed || trimmed.toLowerCase() === "main" || hasControlCharacters(trimmed)) return false;
   const patterns = settings.branchReviewRules?.autoCreateBranches;
   return patterns === undefined
-    ? settings.branchApprovals === "none" || settings.branchApprovals === "none_including_merges"
+    ? settings.branchApprovals === "none" || settings.branchApprovals === "none_including_merges" || settings.branchApprovals === "project"
     : patterns.some(pattern => matchBranchPattern(trimmed, pattern));
 }
 

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   IFC_IMPORT_RULE_POINT,
   activeClassRegistry,
@@ -373,7 +374,8 @@ function measurePositions(originalText: string, exportedText: string, present: r
   const notMeasured = present.length - measured.length;
   if (notMeasured > 0) notes.push(`${notMeasured} ${notMeasured === 1 ? "object in the export has" : "objects in the export have"} no placement that can be read in one of the files, so ${notMeasured === 1 ? "its" : "their"} position is not measured.`);
   const fit = fitDrift(measured.map((m) => m.pair), toleranceMm);
-  if (!fit && measured.length > 0) notes.push(`Only ${measured.length} ${measured.length === 1 ? "object" : "objects"} could be measured: at least ${DRIFT_MIN_OBJECTS} are needed to tell a move of the whole model from a move of one, so no drift is given.`);
+  if (!fit && measured.length >= DRIFT_MIN_OBJECTS) notes.push("The measured outlines do not establish a reliable whole-model move. No drift is given.");
+  else if (!fit && measured.length > 0) notes.push(`Only ${measured.length} ${measured.length === 1 ? "object" : "objects"} could be measured: at least ${DRIFT_MIN_OBJECTS} are needed to tell a move of the whole model from a move of one, so no drift is given.`);
   const objects = fit ? measured.map((m, i): IfcRoundTripDrift => {
     const driftMm = fit.driftMm[i] ?? 0;
     return { stepId: m.row.stepId, globalId: m.row.globalId, entity: m.row.entity, name: m.row.name, basis: m.basis, driftMm, ...(driftMm > toleranceMm ? { over: true as const } : {}) };
@@ -466,19 +468,24 @@ function sameNumbers(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(y).length && keys.every((k) => sameNumbers(x[k], y[k]));
 }
 
-const BASES: readonly string[] = ["body", "placement"];
-const distance = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const driftSchema = z.object({
+  stepId: z.number().int().positive(), globalId: z.string().min(1), entity: z.string(), name: z.string().nullable(),
+  basis: z.enum(["body", "placement"]), driftMm: z.number().finite().nonnegative(), over: z.literal(true).optional(),
+});
 
-/** Saved positions fit to compare with: each row is one present object, and the totals are counted again. */
+/** A measurement must belong to the original present object. Unknown IDs cannot match a missing field. */
 function isPositions(v: unknown, rows: readonly IfcRoundTripObject[]): v is IfcRoundTripPositions {
   const p = record(v);
-  if (!p || !distance(p.toleranceMm) || !Array.isArray(p.objects)) return false;
-  const present = new Map(rows.filter((r) => r.status === "present").map((r) => [r.stepId, r.globalId]));
-  const tolerance = Number(p.toleranceMm);
+  if (!p || typeof p.toleranceMm !== "number" || !Number.isFinite(p.toleranceMm) || p.toleranceMm < 0 || !Array.isArray(p.objects)) return false;
+  const present = new Map(rows.filter(r => r.status === "present").map(r => [r.stepId, r]));
+  const tolerance = p.toleranceMm;
   const isDrift = (d: unknown): d is IfcRoundTripDrift => {
-    const o = record(d);
-    return o !== null && Number.isSafeInteger(o.stepId) && present.get(Number(o.stepId)) === o.globalId && typeof o.entity === "string" && oneOf(o.basis, BASES) && distance(o.driftMm)
-      && (o.over === undefined ? Number(o.driftMm) <= tolerance : o.over === true && Number(o.driftMm) > tolerance);
+    const parsed = driftSchema.safeParse(d);
+    if (!parsed.success) return false;
+    const o = parsed.data;
+    const original = present.get(o.stepId);
+    return !!original && original.globalId === o.globalId && original.entity === o.entity && original.name === o.name
+      && (o.over === true) === (o.driftMm > tolerance);
   };
   const drifts: readonly unknown[] = p.objects;
   const list = drifts.filter(isDrift);
@@ -486,7 +493,9 @@ function isPositions(v: unknown, rows: readonly IfcRoundTripObject[]): v is IfcR
   const move = record(p.wholeModel);
   return p.measured === list.length && p.over === list.filter((o) => o.over).length
     && p.byBody === list.filter((o) => o.basis === "body").length && p.byPlacement === list.filter((o) => o.basis === "placement").length
-    && Number.isSafeInteger(p.notMeasured) && Number(p.notMeasured) >= 0 && Number.isSafeInteger(p.fittedTo) && Number(p.fittedTo) <= list.length
+    && Number.isSafeInteger(p.notMeasured) && Number(p.notMeasured) === present.size - list.length
+    && Number.isSafeInteger(p.fittedTo) && (list.length === 0 ? p.fittedTo === 0 && p.wholeModel === null
+      : Number(p.fittedTo) >= DRIFT_MIN_OBJECTS && Number(p.fittedTo) <= list.length && move !== null)
     && (list.length === 0 ? p.maxMm === null && p.meanMm === null : p.maxMm === driftMax(list) && p.meanMm === driftMean(list))
     && (p.wholeModel === null || (move !== null && ["dxMm", "dyMm", "dzMm", "rotationDeg"].every((k) => typeof move[k] === "number" && Number.isFinite(move[k]))));
 }
