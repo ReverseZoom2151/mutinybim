@@ -404,6 +404,16 @@ function buildAllowedTempRoots(allowedTempDir?: string): readonly string[] {
   return [...roots];
 }
 
+// A preserved token is printed verbatim. Check the visible spelling as
+// well as the resolved location: ".." can remove a private folder name.
+function mentionsPrivatePath(text: string, root: string): boolean {
+  if (!root) return false;
+  const spelling = (value: string) => value.replace(/\\/g, "/").replace(/\/+/g, "/")
+    .split("/").filter((part) => part !== ".").join("/")
+    .replace(WINDOWS_DRIVE_PREFIX_RE, (prefix) => prefix.toLowerCase());
+  return spelling(text).includes(spelling(root));
+}
+
 function isAllowedTempPath(
   candidatePath: string,
   allowedTempRoots: readonly string[],
@@ -411,12 +421,12 @@ function isAllowedTempPath(
   homeDir: string,
 ): boolean {
   const normCandidate = normalizePathForCompare(candidatePath);
-  if (repoRoot && isPathWithinDir(normCandidate, repoRoot)) return false;
+  if (repoRoot && (mentionsPrivatePath(candidatePath, repoRoot) || isPathWithinDir(normCandidate, repoRoot))) return false;
   // Never treat a path inside homeDir as an allowed temp path unless allowedTempRoots
   // itself is explicitly inside homeDir (never true on standard POSIX/macOS tmpdir).
   const inTemp = allowedTempRoots.some((root) => isPathWithinDir(normCandidate, root));
   if (!inTemp) return false;
-  if (homeDir && isPathWithinDir(normCandidate, homeDir)) {
+  if (homeDir && (mentionsPrivatePath(candidatePath, homeDir) || isPathWithinDir(normCandidate, homeDir))) {
     const tempExplicitlyInsideHome = allowedTempRoots.some((root) => isPathWithinDir(root, homeDir));
     if (!tempExplicitlyInsideHome) return false;
   }
@@ -581,10 +591,10 @@ export function findPreflightReportLeaks(
       }
       // Strip sanitized http(s) URLs before checking for filesystem paths.
       const withoutUrls = value.replace(HTTP_URL_RE, "");
-      if (repoRoot && withoutUrls.includes(repoRoot)) {
+      if (repoRoot && mentionsPrivatePath(withoutUrls, repoRoot)) {
         leaks.push(`${currentPath}: leaks repository path outside temp folder`);
       }
-      if (homeDir && homeDir.length > 1 && withoutUrls.includes(homeDir)) {
+      if (homeDir && homeDir.length > 1 && mentionsPrivatePath(withoutUrls, homeDir)) {
         const tempInHome = allowedTempRoots.some((r) => isPathWithinDir(r, homeDir));
         if (!tempInHome) {
           leaks.push(`${currentPath}: leaks home directory path outside temp folder`);

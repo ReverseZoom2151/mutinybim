@@ -759,6 +759,22 @@ describe("Temp folder allowlist resolves '..' and '.' before comparing paths", (
     });
   });
 
+  it.each(["repoRoot", "homeDir"] as const)("redacts visible %s names even after climbing back into temp", (key) => {
+    withTempRoot((tempRoot) => {
+      const options = { allowedTempDir: tempRoot, homeDir: fakeHome, repoRoot: fakeRepo, [key]: tempRoot + "/private" };
+      for (const raw of [tempRoot + "/private/../trace.json", tempRoot + "\\.\\private\\..\\trace.json"]) {
+        const detail = sanitizePreflightText(raw, options);
+        expect(detail).toBe("<redacted-path>");
+        const report = rollupPreflightChecks(
+          [{ name: "trace_folder", tier: "core", status: "pass", detail: raw }],
+          { sanitize: options },
+        );
+        expect(findPreflightReportLeaks(report, options)).toEqual([]);
+        expect(JSON.stringify(report)).not.toContain("private");
+      }
+    });
+  });
+
   it("keeps a path that is genuinely inside the temp folder, with '.' segments or either separator", () => {
     withTempRoot((tempRoot) => {
       const inside = `${tempRoot}/run-1/trace.json`;
