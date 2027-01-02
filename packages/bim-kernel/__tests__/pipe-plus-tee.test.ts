@@ -60,8 +60,25 @@ describe("+ on a pitched drain bend", () => {
     expect(validateModel(model)).toEqual([]);
   });
 
-  // A 45° wye needs route_run to join a run's side at 45° (routing/commands.ts, after mech-air merges).
-  it.todo("a 1/8 bend becomes a wye: the branch already meets the run at 45°");
+  it.each([450, 750])("a 1/8 bend becomes a lateral wye on a %d mm drain without losing fall", (length) => {
+    const size: RunSize = { shape: "pipe", nominalMm: 4 * IN, material: "cast_iron" };
+    const m = routed(size, SAN, [{ x: -400, y: -400 }, { x: 0, y: 0 }, { x: length, y: 0 }, { x: length + 900, y: 900 }]);
+    const { model, trunkId } = plus(m);
+    const joint = fits(model).find((f) => f.host?.segmentId === trunkId);
+    expect(joint?.family).toBe("dwv.wye");
+    expect(joint?.angleDeg).toBe(45);
+    const original = m.elements[trunkId];
+    const trunk = model.elements[trunkId];
+    if (original?.kind !== "run_segment" || trunk?.kind !== "run_segment") throw new Error("trunk");
+    expect(trunk.end).toEqual(original.end);
+    expect(trunk.links.end).toEqual(original.links.end);
+    expect(trunk.start.x).toBeLessThan(0);
+    expect(trunk.links.start).toBeUndefined();
+    // 1/8 in per foot = 1:96. Round the entire fall to the nearest micrometre once.
+    const fall = Math.round(((trunk.end.x - trunk.start.x) / 96) * 1000) / 1000;
+    expect(trunk.start.z - trunk.end.z).toBeCloseTo(fall, 6);
+    expect(validateModel(model)).toEqual([]);
+  });
 
   it("the trunk runs on upstream at the same fall, and ends open there for the next branch or a cleanout", () => {
     const m = routed(PVC4, SAN, [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: -15 * FT }]);

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { partDefinition, type Command, type ParamValue, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { playBack } from "@permitzip/bim-pack-architecture";
+import { RECORDED_CYCLE } from "./showcase-cycle.recorded";
 import { RECORDED_VEHICLES } from "./showcase-site-vehicles.recorded";
 import { motionComparisons } from "./showcase-motion";
 
+const vehicles = { ...RECORDED_VEHICLES, ...RECORDED_CYCLE };
+const cycleViewId = "view-g446-cycle";
 const sheetId = "sheet-g446-site-vehicles";
 const planId = "view-g446-site-vehicles-plan";
 const yardId = "view-g446-site-vehicles-3d";
@@ -12,9 +15,9 @@ const groupId = "group-g446-site-vehicles";
 const origin = { x: 60_000, y: 460_000 };
 const at = (x: number, y: number) => ({ x: origin.x + x, y: origin.y + y });
 
-/** A part of the `site-vehicles` script example, which is recorded because this package runs no scripts. */
-export function showcaseVehicleType(name: keyof typeof RECORDED_VEHICLES): PartTypeDefinition {
-  const recorded = RECORDED_VEHICLES[name];
+/** Parts from the site-vehicles and ride-a-cycle examples, recorded because this package runs no scripts. */
+export function showcaseVehicleType(name: keyof typeof vehicles): PartTypeDefinition {
+  const recorded = vehicles[name];
   const { familyName, typeName, instanceParams, behaviors, interactions } = recorded;
   return partDefinition(familyName, {
     typeName, category: "generic", instanceParams, ...(behaviors ? { behaviors } : {}), ...(interactions ? { interactions } : {}), typeParams: [], typeValues: {}, connectors: [], geometry: [], symbol: [],
@@ -23,13 +26,13 @@ export function showcaseVehicleType(name: keyof typeof RECORDED_VEHICLES): PartT
   });
 }
 
-/** G-446: a scissor lift to drive or call, the mezzanine it reaches, a pickup to drive, a pallet jack to walk with and a dock leveler, in a yard away from the building and hidden everywhere but here. */
+/** G-446: a bicycle, a scissor lift to drive or call, the mezzanine it reaches, a pickup to drive, a pallet jack to walk with and a dock leveler, in a yard away from the building and hidden everywhere but here. */
 export function showcaseSiteVehiclesSheet(): readonly Command[] {
   const show = { discipline: "architecture", groupDisplay: { [groupId]: "show" } } as const;
   const floorId = "showcase-vehicle-floor";
   const placed = new Set<string>();
   const ids: string[] = [floorId];
-  const place = (id: string, name: keyof typeof RECORDED_VEHICLES, x: number, y: number, mark: string, more: { readonly values?: Record<string, ParamValue>; readonly offsetMm?: number; readonly rotationDeg?: number } = {}): Command => {
+  const place = (id: string, name: keyof typeof vehicles, x: number, y: number, mark: string, more: { readonly values?: Record<string, ParamValue>; readonly offsetMm?: number; readonly rotationDeg?: number } = {}): Command => {
     const partId = `showcase-vehicle-${id}`;
     const first = !placed.has(name);
     placed.add(name);
@@ -50,12 +53,19 @@ export function showcaseSiteVehiclesSheet(): readonly Command[] {
     place("truck", "truck", 13_500, 4600, "PICKUP-1", { rotationDeg: -75 }),
     place("jack", "jack", 7100, 1200, "JACK-1"),
     place("pallet", "pallet", 5950, 1200, "LOAD-1"),
+    place("cycle", "cycle", 2800, 9990, "BIKE-1"),
   ];
   return [
     { type: "create_group", groupId, name: "G-446 Site vehicles", description: "Synthetic yard; show on its own views only.", defaultVisibility: "hide" },
     { type: "create_element", elementId: floorId, levelId: "L1", kind: "slab", placement: { kind: "area", outline: [at(-4000, -5000), at(20_000, -5000), at(20_000, 15_000), at(-4000, 15_000)] }, size: { thicknessMm: 150 } },
     ...parts,
     { type: "assign_elements_to_group", groupId, ids },
+    {
+      type: "create_3d_view", viewId: cycleViewId, name: "Cycle ride", projection: "perspective", showCropBox: false,
+      camera: { eye: { ...at(2350, 8790), z: 1540 }, target: { ...at(2800, 9990), z: 650 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 64, orthoHeightMm: 5000 },
+      cropBox: walkBox,
+    },
+    { type: "set_view_properties", viewId: cycleViewId, props: { ...show, visualStyle: "realistic", detailLevel: "fine" } },
     // One to walk in, with every bolt and tread, and line work for the sheet: at its scale they would be specks, and thousands of them.
     ...([[yardId, "Site vehicles, walk", "realistic", "fine", walkBox], [printedId, "Site vehicles", "hidden_line", "coarse", sheetBox]] as const).flatMap(([viewId, name, visualStyle, detailLevel, cropBox]): Command[] => [{
       type: "create_3d_view", viewId, name, projection: "perspective", showCropBox: false,
@@ -71,7 +81,7 @@ export function showcaseSiteVehiclesSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g446-site-vehicles", ownerId: sheetId, at: { x: 22, y: 20 }, width: 310, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC YARD", bold: true }] },
-        { runs: [{ text: "Open the 3D view \"Site vehicles, walk\", start a walk, face LIFT-1 and press E. W A S D drives it, Space brakes, R and F raise and lower the platform, and T and G roll its deck out. E gets off: on the ground when it is down, on MEZZ-1 when it is level with it, else on the platform. PICKUP-1 drives the same way, and R and F work its tailgate. You walk with JACK-1 at its handle: W pushes its forks under LOAD-1, holding R pumps them up and lifts it, S tows it away and F sets it down. CALL-1 and CALL-2 send LIFT-1 up and down. The button by DOCK-1 works its leveler. Whatever moves stops short of a person in its way, and goes on once they step aside. Sizes are nominal, no maker's. None of it edits the model. Each is an ordinary part, built by the site-vehicles script example. Copy it to make your own." }] },
+        { runs: [{ text: "Open Cycle ride, start Walk, face BIKE-1 and press E. W cruises, Shift+W sprints, A and D steer, Space brakes, X holds a wheelie, F hops and E gets off. In the Site vehicles, walk view use E and W A S D on LIFT-1. R and F raise and lower it, T and G extend the deck. E steps onto MEZZ-1 when level, else onto the platform or ground. CALL-1 and CALL-2 send the lift up and down. R and F work the PICKUP-1 tailgate. On JACK-1 use W under LOAD-1, hold R to lift, S to tow and F to lower. The button by DOCK-1 works its leveler. Moving parts stop for people. Sizes are nominal. Walking leaves the model unchanged. See the site-vehicles and ride-a-cycle scripts." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g446-3d", sheetId, viewId: printedId, center: { x: 122, y: 118 }, scale: 90 },

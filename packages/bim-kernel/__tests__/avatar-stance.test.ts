@@ -181,3 +181,22 @@ describe("someone who goes another way than they look", () => {
     expect([facing({ headedDeg: 90, faces: true }), facing({ headedDeg: 90, reach: 1 })]).toEqual([0, 0]);
   });
 });
+
+it("seats a part with each ankle on its own support independent of leg order", () => {
+  const { legs, pose } = standing([-100, 100]), still = pose({});
+  if (!legs || !still) throw new Error("missing legs");
+  const stance = new PartStance(legs);
+  const step = { seconds: 1 / 60, ahead: 0, left: 0, turned: 0, facing: 0, stands: false };
+  const ground = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
+  const seatedAt = { hips: 930, left: [80, 120, 280], right: [0, -120, 580] } as const;
+  const seated = stance.step(still, [...ground], { ...step, seatedAt });
+  expect(seated?.dropMm).toBe(70);
+  for (const [i, goal] of [seatedAt.right, seatedAt.left].entries()) {
+    const foot = seated?.posed.find(({ id }) => id === `leg${i}_foot`)?.transform;
+    if (!foot) throw new Error("missing foot");
+    expect(foot[12]).toBeCloseTo(goal[0]);
+    expect(foot[13] + (i ? 100 : -100)).toBeCloseTo(goal[1]);
+    expect(foot[14] + 50 - 70).toBeCloseTo(goal[2]);
+  }
+  expect(stance.step(still, [...ground], step)).toBeNull();
+});

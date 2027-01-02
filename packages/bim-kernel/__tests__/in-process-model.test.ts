@@ -5,7 +5,7 @@
  * text. It must see what the text would have told it, and be unable to reach
  * the server's copy.
  */
-import { draftElements, elementValues, freezeElements, inProcessModel, ownRecordOf, withoutInternalNotesOnWire, type BimElement, type ModelState } from "../src";
+import { draftElements, elementValues, freezeElements, inProcessModel, prepareInProcessModel, ownRecordOf, withoutInternalNotesOnWire, type BimElement, type ModelState } from "../src";
 import { createShowcaseDemoModel } from "../../bim-first-party/src/seed";
 
 type Records = Pick<ModelState, "elements" | "connections">;
@@ -90,4 +90,25 @@ test("a record of one's own reads the same through its index as through its keys
   expect(Object.keys(own)).toEqual(Object.keys(oddElements).filter((id) => id !== "class"));
   expect(elementValues(own)).toEqual(Object.values(own));
   expect(Object.getPrototypeOf(own)).toBe(Object.prototype);
+});
+
+test("only complete preparation can skip a later scan, and it never decides what the reader sees", () => {
+  const entries = Array.from({ length: 300 }, (_, n) => odd(String(n), { height: n }));
+  let scans = 0;
+  const elements = new Proxy(Object.fromEntries(entries.map(el => [el.id, el])), {
+    ownKeys(target) { scans++; return Reflect.ownKeys(target); },
+  });
+  const model: Records = { elements, connections: [] };
+  const abandoned = prepareInProcessModel(model);
+  expect(abandoned.next().done).toBe(false);
+  abandoned.return();
+  expect([...prepareInProcessModel(model)].length).toBeGreaterThan(0);
+  const after = scans;
+  expect(after).toBeGreaterThan(0);
+  expect([...prepareInProcessModel(model)]).toHaveLength(0);
+  expect(scans).toBe(after);
+  elements.note = odd("note", { privateNote: NOTE });
+  for (const notes of [true, false]) {
+    expect(JSON.stringify(inProcessModel(model, notes))).toBe(JSON.stringify(overText(model, notes)));
+  }
 });

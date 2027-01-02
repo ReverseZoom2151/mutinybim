@@ -45,6 +45,7 @@ export interface BranchApprovalControl {
 const approvalLabels: Record<BranchApprovals, { option: string; saved: string; action: string }> = {
   each_step: { option: 'Ask at each step (default)', saved: 'approval at each step', action: 'Require approval at each step' },
   none: { option: 'Unattended branch work only', saved: 'unattended branch work only', action: 'Allow branch work only' },
+  project: { option: 'Project YOLO · Branches, Main merges and shared PDF, DWG and DXF files', saved: 'unattended branch work, Main merges and shared PDF, DWG and DXF uploads', action: 'Allow unattended project work and shared PDF, DWG and DXF files' },
   none_including_merges: { option: 'Unattended + Main merges', saved: 'unattended branch work and merges into Main', action: 'Allow unattended merges into Main' },
 }
 
@@ -110,9 +111,10 @@ export function BranchApprovalDialog({ main, pending, submit, onClose }: BranchA
         </Field>
         {choice !== 'each_step' && <Alert variant="destructive"><AlertDescription>
           <p>Agents can edit, delete, rebase and merge between development branches.</p>
-          {choice === 'none_including_merges'
+          {(choice === 'none_including_merges' || choice === 'project')
             ? <p>Agents can submit and merge into Main. Required human reviews and merge checks still apply.</p>
             : <p>Merging into Main still requires confirmation.</p>}
+          {choice === 'project' && <p>All current and future owner assistants can add new PDF, DWG and DXF files using owner storage. Everyone on every branch can read them. Connect restrictions still apply.</p>}
         </AlertDescription></Alert>}
         <Field>
           <Label htmlFor={creationId}>Create branches and stage reconciliation</Label>
@@ -133,7 +135,7 @@ export function BranchApprovalDialog({ main, pending, submit, onClose }: BranchA
           <Input id={reviewId} value={form.reviews} placeholder="No extra branches" disabled={pending}
             onChange={event => update({ reviews: event.currentTarget.value })} />
           <FieldHint>Separate names with commas. Put double quotes around a name containing a comma. Use * for any text or ? for one character.
-            {choice === 'none_including_merges' && ' Main merges already include submission.'}</FieldHint>
+            {(choice === 'none_including_merges' || choice === 'project') && ' Main merges already include submission.'}</FieldHint>
         </Field>
         <Separator />
         <details data-testid="coordination-policy-controls">

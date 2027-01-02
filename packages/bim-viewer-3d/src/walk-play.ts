@@ -47,6 +47,7 @@ import {
 } from "@permitzip/bim-kernel";
 import type { WalkState } from "@permitzip/bim-sync";
 import type { GameWalkController } from "./game-walk";
+import type { CyclePose } from "./walk-figure";
 import type { Riding } from "./walk-behind";
 import type { PartBodySolid } from "./native-geometry";
 import type { SkinShapes, WornSkins } from "./skin-meshes";
@@ -99,6 +100,7 @@ export interface WalkDriving {
   readonly partId: string;
   readonly name: string;
   readonly travels: boolean;
+  readonly cycle?: boolean;
   /** Each pair increases/decreases a joint parameter, not necessarily a vertical movement. */
   readonly controls: readonly { readonly name: string; readonly keys: readonly [string, string] }[];
   readonly stopped: string | null;
@@ -784,7 +786,7 @@ export class WalkPlay implements SharedDriving {
     if (ride) {
       if (delta) return null;
       if (this.getOff(ride, walker)) return this.prompt && { prompt: this.prompt, state: 0, local: true };
-      this.loads.note = "There isn't room to get off here";
+      this.loads.note = ride.driven.lifted() ? "Land before getting off" : "There isn't room to get off here";
       this.sinceAim = Infinity;
       return null;
     }
@@ -828,7 +830,15 @@ export class WalkPlay implements SharedDriving {
   /** How big what they drive is and whether they stand to it. Null when they are on their feet. */
   riding(): Riding | null {
     const driven = this.ride?.driven;
-    return driven ? { sizeM: driven.sizeM(), standing: driven.drive.standing === true } : null;
+    return driven ? { sizeM: driven.sizeM(), standing: driven.drive.standing === true, ...(driven.drive.cycle ? { cycle: this.cycling(driven), hands: driven.hands } : {}) } : null;
+  }
+
+  /** Read the same roll that poses the crank, including on a peer's bike. */
+  private cycling(driven: DrivenPart): CyclePose {
+    const rolled = driven.followers?.rolled;
+    const value = rolled && this.play.valuesOf(driven.id)[rolled.param];
+    const turns = rolled && rolled.max > rolled.min ? ((typeof value === "number" ? value : rolled.start) - rolled.min) / (rolled.max - rolled.min) : 0;
+    return { yaw: driven.yaw(), pitch: driven.pitch(), phase: 2 * Math.PI * turns };
   }
 
   /** What the hands of someone driving hold: null when they are on their feet. */
@@ -937,7 +947,7 @@ export class WalkPlay implements SharedDriving {
   seatOf(connection: string): ReturnType<SharedDriving["seatOf"]> {
     for (const [id, { by, first }] of this.peers) {
       const driven = by?.connection === connection && !first ? this.driven.get(id) : undefined;
-      if (driven) return { eyes: driven.eye(this.eye), topM: driven.topM(), standing: driverStands(driven.drive), onFoot: driven.drive.onFoot === true, hands: driven.hands };
+      if (driven) return { eyes: driven.eye(this.eye), topM: driven.topM(), standing: driverStands(driven.drive), onFoot: driven.drive.onFoot === true, hands: driven.hands, ...(driven.drive.cycle ? { cycle: this.cycling(driven) } : {}) };
     }
     return null;
   }
@@ -1099,12 +1109,16 @@ export class WalkPlay implements SharedDriving {
     const keys = new Set<string>();
     const press = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (drive.cycle && (e.code === "KeyF" || e.code === "KeyX")) {
+        e.preventDefault();
+        if (e.code === "KeyF" && !e.repeat) keys.add("hop");
+      }
       keys.add(e.code);
     };
     const release = (e: KeyboardEvent) => { keys.delete(e.code); };
     const drop = () => keys.clear();
     const page = typeof window === "undefined" ? null : window;
-    page?.addEventListener("keydown", press);
+    page?.addEventListener("keydown", press, { capture: !!drive.cycle });
     page?.addEventListener("keyup", release, { capture: true });
     const stopWatching = page && onWalkFocusLost(page, drop);
     this.driven.set(id, driven);
@@ -1118,7 +1132,7 @@ export class WalkPlay implements SharedDriving {
     this.ride = {
       driven, keys, controls: driveControls(drive), from: camera.position.clone(), aboard: 0, yaw: driven.yaw(), steer: 0, eye: new THREE.Vector3(Infinity, Infinity, Infinity), rolling: false, redrawn: false, contactStop: null,
       stop: () => {
-        page?.removeEventListener("keydown", press);
+        page?.removeEventListener("keydown", press, { capture: !!drive.cycle });
         page?.removeEventListener("keyup", release, { capture: true });
         stopWatching?.();
       },
@@ -1143,6 +1157,7 @@ export class WalkPlay implements SharedDriving {
 
   /** Step down beside it, wherever there is room to stand. False when there is none. */
   private getOff(ride: Ride, walker: GameWalkController): boolean {
+    if (ride.driven.lifted()) return false;
     const room = this.landing(ride.driven, walker);
     if (!room) return false;
     walker.stepOff(room);
@@ -1297,7 +1312,11 @@ export class WalkPlay implements SharedDriving {
     ride.redrawn = false;
     const { throttle, steer, brake } = walker.steering();
     ride.steer = steer;
-    const moved = driven.step({ throttle, steer, brake }, seconds, near);
+    const cycle = driven.drive.cycle && {
+      sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+      wheelie: keys.has("KeyX"), hop: keys.delete("hop") || keys.has("KeyF"),
+    };
+    const moved = driven.step({ throttle, steer, brake, ...cycle }, seconds, near);
     if (moved) {
       rig.carry(driven.carry);
       this.loads.follow(id);
@@ -1624,7 +1643,9 @@ export class WalkPlay implements SharedDriving {
       const keys = controls.map((c) => ` · ${c.keys.join(" / ")} ${c.name}`).join("");
       const stopped = contactStop ?? this.loads.note ?? this.stoppedBy(this.ride.driven);
       const load = this.loads.on(id);
-      this.prompt = { partId: id, interactionId: DRIVE_USE_ID, name: `${drive.name}${load === null ? "" : ` with ${this.host.nameOf?.(load) || load}`}${keys}${drive.topSpeedMmPerSec === 0 ? "" : " · Space Brake"}`, action: "Get off", at: eye.clone(), driving: { partId: id, name: drive.name, travels: drive.topSpeedMmPerSec !== 0, controls: controls.map(({ name, keys }) => ({ name, keys })), stopped }, ...(stopped ? { text: `Get off · ${stopped}` } : {}) };
+      const speed = Math.round(Math.abs(this.ride.driven.state.speedMmPerSec) / 447.04);
+      const riding = drive.cycle ? ` · ${speed} mph` : "";
+      this.prompt = { partId: id, interactionId: DRIVE_USE_ID, name: `${drive.name}${load === null ? "" : ` with ${this.host.nameOf?.(load) || load}`}${keys}${riding}${drive.cycle || drive.topSpeedMmPerSec === 0 ? "" : " · Space Brake"}`, action: "Get off", at: eye.clone(), driving: { partId: id, name: drive.name, ...(drive.cycle ? { cycle: true } : {}), travels: drive.topSpeedMmPerSec !== 0, controls: controls.map(({ name, keys }) => ({ name, keys })), stopped }, ...(stopped ? { text: `Get off · ${stopped}` } : {}) };
       return;
     }
     this.ray.set(eye, camera.getWorldDirection(this.direction));

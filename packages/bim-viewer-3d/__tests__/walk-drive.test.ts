@@ -84,7 +84,7 @@ function block(size: readonly [number, number, number], at: readonly [number, nu
   return mesh;
 }
 
-type Key = "W" | "A" | "S" | "D" | "R" | "F" | "T" | "G" | "U" | "J" | "Space";
+type Key = "ShiftLeft" | "X" | "W" | "A" | "S" | "D" | "R" | "F" | "T" | "G" | "U" | "J" | "Space";
 
 /** The truck at the origin, its front toward -z, and a person at its left side facing it. */
 function yard(obstacles: readonly THREE.Mesh[] = [], place: { readonly drive?: PartDrive; /** Drive this in place of the truck. */ readonly type?: PartTypeDefinition; /** The walker's eyes at the start. */ readonly at?: readonly [number, number, number]; readonly mount?: "on_side"; readonly floor?: readonly [number, number]; /** This many more of them, far away. */ readonly parked?: number; readonly people?: readonly THREE.Vector3[]; readonly uses?: readonly Usable[]; /** What other parts draw that goes along with it. */ readonly riders?: () => WalkRider[]; readonly shadowsFollow?: boolean } = {}) {
@@ -133,7 +133,7 @@ function yard(obstacles: readonly THREE.Mesh[] = [], place: { readonly drive?: P
   walk.start(camera, null, () => [still, ...world]);
   running.push(() => { play.stop(); walk.stop(); });
   const press = (type: "keydown" | "keyup", key: Key) => {
-    window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code: key === "Space" ? key : `Key${key}`, key }));
+    window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code: key === "Space" || key === "ShiftLeft" ? key : `Key${key}`, key }));
   };
   const tick = (seconds: number, ...keys: Key[]) => {
     for (const key of keys) press("keydown", key);
@@ -1821,5 +1821,58 @@ describe("a seat that moves, and wheels that turn", () => {
     // Toward the wall, whose face is at 730 mm.
     tick(2, "W", "D");
     expect(where().max.x).toBeLessThan(0.9);
+  });
+});
+
+
+describe("riding a cycle in Walk", () => {
+  const drive: PartDrive = { ...HOW, controls: [], cycle: true, rolled: "rolled", steered: "steer" };
+  it("cruises, sprints on Shift, lifts the front, brakes and settles before dismounting", () => {
+    const { tick, use, play, camera } = yard([], { drive });
+    use();
+    tick(1, "W");
+    const start = camera.position.z;
+    tick(0.5, "W");
+    expect(start - camera.position.z).toBeCloseTo(1);
+    tick(0.5, "ShiftLeft", "W");
+    const sprint = camera.position.z;
+    tick(0.5, "ShiftLeft", "W");
+    expect(sprint - camera.position.z).toBeCloseTo(2);
+    tick(0.4, "X", "W");
+    const floor = play.said()?.drive?.floor;
+    expect(floor?.frontMm).toBeGreaterThan(300);
+    expect(floor?.backMm).toBeCloseTo(0);
+    tick(0.5, "Space");
+    expect(play.said()?.drive?.floor.frontMm).toBeCloseTo(0);
+    use();
+    expect(play.driving()).toBeNull();
+  });
+
+  it("hops once per press, carrying the rider and settling back on the road", () => {
+    const { tick, use, play, camera } = yard([], { drive });
+    use();
+    tick(0.8);
+    const up = camera.position.y;
+    tick(0.26, "F");
+    expect(camera.position.y - up).toBeCloseTo(0.33);
+    expect(play.said()?.drive?.floor.backMm).toBeGreaterThan(300);
+    use();
+    expect(play.driving()).toBe("Truck");
+    tick(0.5, "F");
+    expect(camera.position.y).toBeCloseTo(up);
+    tick(0.02);
+    tick(0.26, "F");
+    expect(camera.position.y - up).toBeCloseTo(0.33);
+  });
+
+  it("does not sprint through walls or take the rider up through a low ceiling", () => {
+    const { tick, use, camera } = yard([block([6, 3, 0.1], [0, 1.5, -5]), block([6, 0.2, 8], [0, 1.98, 0])], { drive });
+    use();
+    tick(0.8);
+    const start = camera.position.y;
+    tick(0.26, "F");
+    expect(camera.position.y).toBeLessThan(start + 0.25);
+    tick(2, "ShiftLeft", "W", "X");
+    expect(camera.position.z).toBeGreaterThan(-4);
   });
 });

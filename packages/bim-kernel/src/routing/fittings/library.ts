@@ -115,6 +115,13 @@ export function fittingFamily(id: string): FittingFamily | null {
   return packFittingFamily(id);
 }
 
+/** A length declared by the active fitting family. Unknown keys, units and invalid values supply no dimension. */
+export function isFittingLength(familyId: string | undefined, key: string, value: unknown): boolean {
+  if (familyId === undefined || typeof value !== "number") return false;
+  const spec = fittingFamily(familyId)?.params.find((p) => p.key === key);
+  return spec?.kind === "number" && spec.unit === "mm" && fittingValueIssue(spec, value) === null;
+}
+
 /** True when an add-on in force makes fittings for `domain` (a bare kernel makes none, so its fittings are kept as stored, unchecked). */
 export function domainHasFamilies(domain: RunDomain): boolean {
   return fittingFamilies().some((f) => f.domain === domain);
