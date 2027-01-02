@@ -399,6 +399,11 @@ describe("KindSurfaceQueryFace, terrain-query, and surface binding to terrain", 
     ]);
   }
 
+  it("allows a kind to declare material bodies per record and rejects a constant flag", () => {
+    expect(kindRowFaceProblems("test.mixed", { hasBody: () => false })).toEqual([]);
+    expect(kindRowFaceProblems("test.bad", { hasBody: false })).toEqual(["element kind test.bad: hasBody must be a function"]);
+  });
+
   it("validates surfaceQuery in kindRowFaceProblems", () => {
     expect(kindRowFaceProblems("test.ok", { surfaceQuery: () => null })).toEqual([]);
     expect(kindRowFaceProblems("test.bad", { surfaceQuery: 42 })).toEqual(["element kind test.bad: surfaceQuery must be a function"]);
