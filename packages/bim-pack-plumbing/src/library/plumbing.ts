@@ -240,7 +240,9 @@ function fixture(spec: FixtureSpec, version: string): LibraryEntry {
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: version },
   };
-  return { id: `builtin:plumbing-${spec.slug}@1`, definition };
+  // The grate is flush with the finish even for an outlet-origin fixture.
+  const flush = spec.slug === "floor-drain" || spec.slug === "floor-sink";
+  return { id: `builtin:plumbing-${spec.slug}@1`, definition, ...(flush ? { floorContact: "top" as const } : {}) };
 }
 
 const FIXTURES: readonly FixtureSpec[] = [
@@ -380,7 +382,9 @@ function drainagePart(spec: DrainageSpec, version: string): LibraryEntry {
     tagFields: ["mark"],
     source: { kind: "builtin", libraryVersion: version },
   };
-  return { id: `builtin:plumbing-${spec.slug}@1`, definition };
+  // The grate is flush with the finish even for an outlet-origin fixture.
+  const flush = spec.slug === "floor-drain" || spec.slug === "floor-sink";
+  return { id: `builtin:plumbing-${spec.slug}@1`, definition, ...(flush ? { floorContact: "top" as const } : {}) };
 }
 
 /**

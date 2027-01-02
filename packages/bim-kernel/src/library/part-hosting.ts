@@ -1,6 +1,6 @@
 import type { PartInstance } from "../types";
 import { canonicalJson } from "../canonical";
-import { isHungHosting, knownHostingMode, type PartCategory, type PartHostingMode, type PartTypeDefinition } from "../parts";
+import { isHungHosting, knownHostingMode, paramNamed, type PartCategory, type PartHostingMode, type PartTypeDefinition } from "../parts";
 import { mountPoint, type PartMount } from "../part-mount";
 import { builtinPartType, isLibraryCopy } from "./builtin";
 
@@ -70,4 +70,22 @@ export function partHosting(typeId: string, definition: PartTypeDefinition, moun
 export function onlyAddsLibraryHosting(typeId: string, saved: PartTypeDefinition, sent: PartTypeDefinition): boolean {
   if (saved.hosting !== undefined || sent.hosting === undefined || !isLibraryCopy(sent) || sent.hosting !== libraryHosting(typeId, saved)) return false;
   return canonicalJson(sent) === canonicalJson({ ...saved, hosting: sent.hosting, source: sent.source });
+}
+
+/**
+ * Face of the placed solid that meets the finished floor. A type can specify
+ * floor_contact in its local frame. As for hosting, only a library copy can
+ * inherit the catalog value. A vertical face makes no floor support claim.
+ */
+export function partFloorContact(typeId: string, definition: PartTypeDefinition, mount?: PartMount): "top" | "bottom" | undefined {
+  const field = paramNamed(definition, "floor_contact");
+  const declared = field?.kind === "choice" && definition.typeParams.includes(field);
+  let face = declared ? definition.typeValues.floor_contact ?? field.default : undefined;
+  if (face === undefined && isLibraryCopy(definition)) {
+    const library = builtinPartType(typeId);
+    if (library?.definition.category === definition.category) face = library.floorContact;
+  }
+  if (face !== "top" && face !== "bottom") return undefined;
+  const z = mountPoint(mount, [0, 0, face === "top" ? 1 : -1])[2];
+  return z > 0 ? "top" : z < 0 ? "bottom" : undefined;
 }
