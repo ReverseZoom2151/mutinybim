@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readRegisteredPlan, type Command, type ModelState, type RegisteredPlan, type UnderlayVectorData } from "@permitzip/bim-kernel";
+import { readRegisteredPlan, scorePlanRead, type Command, type ModelState, type PlanReadScore, type PlanScoreInput, type RegisteredPlan, type UnderlayVectorData } from "@permitzip/bim-kernel";
 
 /**
  * A-1260: walls and rooms read from a linked vector PDF plan, with the read's report beside them (#2260).
@@ -11,6 +11,9 @@ import { readRegisteredPlan, type Command, type ModelState, type RegisteredPlan,
  * in the report, not in the model. Each label is traced the way building.spaceInWalls traces it, on a copy of the
  * model: 101 to 103 close and 104 is reported open. The rooms are not kept, so they stay out of Showcase's room and
  * HVAC schedules; the plan-read-rooms example places them.
+ *
+ * A second table scores the read against the plan's answer key (its twelve walls as drawn, corner to corner) with
+ * the same kernel score as documents.scorePlanRead (#5286): every wall read, then only the walls placed.
  */
 export const PLAN_READ_GROUP = "group-a1260-plan-read";
 
@@ -19,6 +22,7 @@ const UNDERLAY_ID = "a1260-plan-pdf";
 const SHEET_ID = "sheet-a1260-plan-read";
 const PLAN_VIEW = "view-a1260-plan-read";
 const TABLE_VIEW = "view-a1260-plan-read-report";
+const SCORE_VIEW = "view-a1260-plan-read-score";
 // Grid A/1 of the drawing lands here in the model; nothing else on Level 1 is near.
 const BASE = { x: -240_000, y: 600_000 };
 // Grid A/1 sits 36 pt from the sheet's corner; lines are in points from there.
@@ -61,6 +65,28 @@ export function showcasePlanRead(): RegisteredPlan {
 }
 
 const placedWall = (confidence: string) => confidence === "paired" || confidence === "gap_closed";
+
+const keyAt = (sx: number, sy: number) => ({ x: BASE.x + sx * MM_PER_PT, y: BASE.y + sy * MM_PER_PT });
+/** The plan's answer key: its twelve wall centrelines as drawn, corner to corner (points on the sheet, then model mm). */
+export const PLAN_READ_ANSWER_KEY: PlanScoreInput = {
+  walls: ([
+    ["S-101", 0, 0, 48, 0], ["S-102", 48, 0, 96, 0], ["M-101", 0, 36, 48, 36], ["M-102", 48, 36, 96, 36],
+    ["N-103", 0, 72, 48, 72], ["N-104", 48, 72, 96, 72], ["W-101", 0, 0, 0, 36], ["W-103", 0, 36, 0, 72],
+    ["C-101", 48, 0, 48, 36], ["C-103", 48, 36, 48, 72], ["E-102", 96, 0, 96, 36], ["E-104", 96, 36, 96, 72],
+  ] as const).map(([id, x1, y1, x2, y2]) => ({ id, start: keyAt(x1, y1), end: keyAt(x2, y2) })),
+  doors: [],
+  windows: [],
+};
+
+/** The read scored against the key: every wall read, and only the walls the seed places. */
+export function showcasePlanReadScores(): { readonly read: PlanReadScore; readonly placed: PlanReadScore } {
+  const read = showcasePlanRead();
+  const placedWalls = read.walls.filter((w) => placedWall(w.confidence));
+  return {
+    read: scorePlanRead(read, PLAN_READ_ANSWER_KEY),
+    placed: scorePlanRead({ walls: placedWalls, doors: [], windows: [] }, PLAN_READ_ANSWER_KEY),
+  };
+}
 
 /** The linked plan and the walls the read accepts. */
 export function showcasePlanReadSetup(): readonly Command[] {
@@ -117,6 +143,25 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
     { key: "sources", label: "SOURCE SEGMENTS", widthMm: 60 },
     { key: "placed", label: "OUTCOME", widthMm: 40 },
   ];
+  const scores = showcasePlanReadScores();
+  const ratio = (v: number | null) => (v === null ? "—" : v.toFixed(2));
+  const scoreRow = (what: string, s: PlanReadScore) => ({
+    what,
+    counts: `${s.walls.matched} of ${s.walls.keyCount} key, ${s.walls.readCount} read`,
+    precision: ratio(s.walls.precision), recall: ratio(s.walls.recall), f1: ratio(s.walls.f1),
+    error: s.walls.maxEndpointErrorMm === null ? "—" : `${s.walls.maxEndpointErrorMm.toFixed(1)} mm`,
+    missing: s.walls.missing.join(" ") || "none",
+  });
+  const scoreRows = [scoreRow("Walls read", scores.read), scoreRow("Walls placed", scores.placed)];
+  const scoreColumns = [
+    { key: "what", label: "SCORED", widthMm: 20 },
+    { key: "counts", label: "MATCHED", widthMm: 34 },
+    { key: "precision", label: "PRECISION", widthMm: 17 },
+    { key: "recall", label: "RECALL", widthMm: 14 },
+    { key: "f1", label: "F1", widthMm: 10 },
+    { key: "error", label: "END ERROR", widthMm: 18 },
+    { key: "missing", label: "MISSING", widthMm: 16 },
+  ];
   const at = (x: number, y: number) => ({ x: BASE.x + x, y: BASE.y + y });
   return [
     {
@@ -136,6 +181,19 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
       } },
     },
     {
+      type: "create_view", viewId: SCORE_VIEW, name: "Plan read score", viewType: "schedule",
+      props: { discipline: "architecture", scheduleV2: {
+        name: "PLAN READ SCORE AGAINST THE ANSWER KEY",
+        source: { kind: "static", columns: scoreColumns, rows: scoreRows },
+        columns: scoreColumns.map((c) => ({ kind: "field" as const, id: c.key, path: c.key, heading: c.label, widthMm: c.widthMm })),
+        filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+        presentation: { kind: "list" }, display: { textSizeMm: 2.2, emptyText: "—" },
+        footerNotes: [
+          `One to one (Hungarian method) within ${scores.read.tolerances.wallToleranceMm} mm, ${scores.read.tolerances.angleToleranceDeg} deg, ${scores.read.tolerances.minOverlap * 100}% overlap. Alignment ${scores.read.alignment.method}: offset ${scores.read.alignment.offsetMm.x}, ${scores.read.alignment.offsetMm.y} mm. End error is the largest.`,
+        ],
+      } },
+    },
+    {
       type: "create_sheet", sheetId: SHEET_ID, number: "A-1260", name: "VECTOR PDF PLAN READ", discipline: "architecture",
       group: "Architectural", sortOrder: 1260, titleBlock: "ansi_b_mutinybim",
     },
@@ -147,9 +205,11 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
         { runs: [{ text: "Placed: paired walls, and the south wall across its 8 in. break (gap_closed). Not placed: the north wall over 104, drawn as one line (single_face), and the hatch." }] },
         { runs: [{ text: "Each drawing label is traced the way building.spaceInWalls traces it. 101 to 103 close. 104 is open without its north wall, so it is reported, not forced." }] },
         { runs: [{ text: `Checked on three grid points: largest miss ${Math.max(...read.residualsMm).toFixed(2)} mm.` }] },
+        { runs: [{ text: `Scored against the plan's answer key: walls read F1 ${ratio(scores.read.walls.f1)}. Walls placed F1 ${ratio(scores.placed.walls.f1)}: the one-line wall over 104 is left out, so it is missing. No doors or windows are drawn or read. Run plan-read-score to score a read with documents.scorePlanRead.` }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-a1260-plan-read", sheetId: SHEET_ID, viewId: PLAN_VIEW, center: { x: 85, y: 165 }, scale: 96, title: "none" },
     { type: "place_viewport", viewportId: "vp-a1260-plan-read-report", sheetId: SHEET_ID, viewId: TABLE_VIEW, center: { x: 242, y: 158 } },
+    { type: "place_viewport", viewportId: "vp-a1260-plan-read-score", sheetId: SHEET_ID, viewId: SCORE_VIEW, center: { x: 85, y: 82 } },
   ];
 }

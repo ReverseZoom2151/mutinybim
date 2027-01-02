@@ -18844,6 +18844,83 @@ export interface PlanSetRead {
   readonly summary: PlanSetSummary;
   readonly verticalAlignment: PlanVerticalAlignmentReport;
 }
+/** A plan read or its answer key for documents.scorePlanRead: the shape documents.readPlan returns, model mm, ids optional. */
+export interface PlanScoreInput {
+  readonly walls: readonly { readonly id?: string; readonly start: PlanReadPoint; readonly end: PlanReadPoint }[];
+  /** A door's position is the middle of hinge and strike. wallIndex: index into walls, null on no wall, absent to compare position only. */
+  readonly doors?: readonly { readonly id?: string; readonly hinge: PlanReadPoint; readonly strike: PlanReadPoint; readonly wallIndex?: number | null }[];
+  readonly windows?: readonly { readonly id?: string; readonly center: PlanReadPoint; readonly wallIndex?: number | null }[];
+}
+export interface ScorePlanReadOptions {
+  /** Farthest apart two wall centrelines may lie and still match, mm. Default 150. */
+  readonly wallToleranceMm?: number;
+  /** Largest difference in wall direction that still matches, degrees. Default 5. */
+  readonly angleToleranceDeg?: number;
+  /** Least overlap along the key wall, shared length over combined length (0 to 1). Default 0.5. */
+  readonly minOverlap?: number;
+  /** Farthest apart a door's or window's positions may lie and still match, mm. Default 150. */
+  readonly openingToleranceMm?: number;
+  /** Move the read before matching: "none" (default), "centroid" of the wall ends, or an offset { x, y } in mm. Always reported. */
+  readonly align?: "none" | "centroid" | PlanReadPoint;
+}
+export interface PlanScoreCounts {
+  readonly keyCount: number;
+  readonly readCount: number;
+  readonly matched: number;
+  /** matched / readCount, or null when the read has none of this class. */
+  readonly precision: number | null;
+  /** matched / keyCount, or null when the key has none of this class. */
+  readonly recall: number | null;
+  /** Harmonic mean of precision and recall, or null when either is null. */
+  readonly f1: number | null;
+}
+export interface PlanScoreWallMatch {
+  readonly readId: string;
+  readonly keyId: string;
+  /** Mean distance between matched ends (either end order, the closer), mm. */
+  readonly endpointErrorMm: number;
+  readonly maxEndpointErrorMm: number;
+  /** Mean distance of each midpoint from the other wall's line, mm. */
+  readonly offsetMm: number;
+  readonly angleDeg: number;
+  /** Shared length along the key wall over combined length, 0 to 1. */
+  readonly overlap: number;
+}
+export interface PlanScoreWalls extends PlanScoreCounts {
+  readonly meanEndpointErrorMm: number | null;
+  readonly maxEndpointErrorMm: number | null;
+  /** Shared wall length over the combined length of every key and read wall, 0 to 1. */
+  readonly overlapRatio: number;
+  readonly matches: readonly PlanScoreWallMatch[];
+  /** Key wall ids with no match. */
+  readonly missing: readonly string[];
+  /** Read wall ids with no match. */
+  readonly extra: readonly string[];
+}
+export interface PlanScoreOpeningMatch {
+  readonly readId: string;
+  readonly keyId: string;
+  readonly positionErrorMm: number;
+  /** False when the key gives no host wall, so only the position was compared. */
+  readonly hostChecked: boolean;
+}
+export interface PlanScoreOpenings extends PlanScoreCounts {
+  readonly meanPositionErrorMm: number | null;
+  readonly maxPositionErrorMm: number | null;
+  readonly matches: readonly PlanScoreOpeningMatch[];
+  readonly missing: readonly string[];
+  readonly extra: readonly string[];
+}
+export interface PlanReadScore {
+  /** The move applied to the read before matching: method "none", "centroid" or "given", offset in mm. */
+  readonly alignment: { readonly method: "none" | "centroid" | "given"; readonly offsetMm: PlanReadPoint };
+  readonly tolerances: { readonly wallToleranceMm: number; readonly angleToleranceDeg: number; readonly minOverlap: number; readonly openingToleranceMm: number };
+  /** How pairs were chosen, in words. */
+  readonly matching: string;
+  readonly walls: PlanScoreWalls;
+  readonly doors: PlanScoreOpenings;
+  readonly windows: PlanScoreOpenings;
+}
 /** Extended frame for documents.readPlan with opt-in drawing tags and fixture symbols inside crop. */
 export interface ReadPlanFrame extends PlanFrame {
   /** Opt-in drawing tag read inside frame.crop, projected through the checked grid controls. Read-only. */

@@ -7110,6 +7110,37 @@ export default defineScript({
     topics: ["multi-level plan", "plan set", "readPlanSet", "several sheets", "one plan per level", "residual per level", "grid residual", "vertical alignment", "stacked walls", "shifted sheet", "misaligned floor", "multi-storey plan", "multi-story plan", "DWG plan set", "DXF plan set", "PDF plan set"],
   },
   {
+    name: "documents.scorePlanRead",
+    summary: "Scores a plan read against an answer key in the same shape (walls with start and end; doors with hinge, strike and wallIndex; windows with center and wallIndex; model mm; ids optional in the key). Pass what documents.readPlan returns, or one level of documents.readPlanSet. Each class is matched one to one by optimal assignment (Hungarian method: the most pairs the gates allow, then the least total cost; ties go to list order). Walls match on centreline distance (wallToleranceMm, default 150), angle (angleToleranceDeg, default 5) and overlap along the key wall (minOverlap, default 0.5), costed by the mean endpoint distance in either end order; doors and windows on position (openingToleranceMm, default 150) and a host wall that agrees with the wall matching. Returns precision, recall and F1 per class, mean and max endpoint error in mm, the wall overlap ratio, every pair, and the missing and extra ids. No alignment unless asked (align: \"centroid\" or { x, y } mm), and the offset used is always in the result. Pure: reads no model, places nothing. A malformed key is refused naming the field.",
+    signature: "scorePlanRead(ctx: ScriptContext, read: PlanRead | PlanSetLevelRead, answerKey: PlanScoreInput, options?: ScorePlanReadOptions): PlanReadScore",
+    example: layout(`    // A read (here built by hand: documents.readPlan returns this shape) and the plan's answer key, in model mm.
+    const read = {
+      walls: [
+        { id: "W1", start: { x: 0, y: 30 }, end: { x: 6000, y: 30 } },
+        { id: "W2", start: { x: 6000, y: 4000 }, end: { x: 6000, y: 0 } },
+        { id: "W3", start: { x: 0, y: 2000 }, end: { x: 2500, y: 2000 } },
+      ],
+      doors: [{ id: "D1", hinge: { x: 6000, y: 1500 }, strike: { x: 6000, y: 2400 }, wallIndex: 1 }],
+      windows: [],
+    };
+    const answerKey = {
+      walls: [
+        { id: "S", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+        { id: "E", start: { x: 6000, y: 0 }, end: { x: 6000, y: 4000 } },
+        { id: "N", start: { x: 6000, y: 4000 }, end: { x: 0, y: 4000 } },
+      ],
+      doors: [{ id: "D-101", hinge: { x: 6000, y: 1500 }, strike: { x: 6000, y: 2400 }, wallIndex: 1 }],
+      windows: [{ id: "WIN-1", center: { x: 3000, y: 4000 }, wallIndex: 2 }],
+    };
+    const score = documents.scorePlanRead(ctx, read, answerKey, { wallToleranceMm: 100 });
+    ctx.report("Plan read score", {
+      alignment: score.alignment,
+      walls: { f1: score.walls.f1, precision: score.walls.precision, recall: score.walls.recall, maxEndpointErrorMm: score.walls.maxEndpointErrorMm, missing: score.walls.missing, extra: score.walls.extra },
+      doors: score.doors.f1, windows: { recall: score.windows.recall, missing: score.windows.missing },
+    });`),
+    topics: ["score plan read", "plan read accuracy", "answer key", "ground truth", "precision", "recall", "F1", "endpoint error", "one to one matching", "Hungarian", "optimal assignment", "wall matching", "door matching", "window matching", "alignment offset", "benchmark plan read", "evaluate plan read", "scorePlanRead"],
+  },
+  {
     name: "documents.pcfLinework",
     summary: "Reads the straight PIPE records in a PCF (piping component file) the script supplies as text: end points as reference linework in model millimetres, nominal bore as written and in mm, pipeline reference and source line. Places nothing. The file's coordinate and bore units are reported separately and never assumed. Elbows, tees, valves, supports and straight pipes it can't read are counted in skipped by keyword and listed in notRead with their line and reason. A file it can't trust (no units, units after the pipeline, a control character, past the size, line or pipe limits) is refused with the line. With underlay, the pipes are placed through that calibrated linked drawing's frame (its calibration source origin, in mm, lands on its model origin; elevation follows its normal). documents.placePcfLinework puts the same read on a sheet as a live table.",
     signature: "pcfLinework(ctx: ScriptContext, spec: PcfLineworkSpec): PcfLineworkRead",

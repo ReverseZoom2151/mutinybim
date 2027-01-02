@@ -193,6 +193,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
 - [`documents.readPlan`](#documentsreadplan): Reads wall candidates, doors, windows, room labels, and optional drawing tags (`tags`) and fixture symbols (`fixtures`) from one checked window on a level-hosted vector PDF or CAD (DWG/DXF) underlay.
 - [`documents.readPlanSet`](#documentsreadplanset): Reads several level-hosted vector PDF or CAD (DWG/DXF) plan sheets in one read-only call, checking shared or per-level grid controls and returning a grid residual per level (maxMm, rmsMm, perPointMm, withinLimit, limitMm), per-level wall/door/window/room candidates ordered by elevation, summary counts with exceededLevelIds and worstResidualMm, and cross-level verticalAlignment comparing stacked vs offset high-confidence walls between adjacent levels.
+- [`documents.scorePlanRead`](#documentsscoreplanread): Scores a plan read against an answer key in the same shape (walls with start and end; doors with hinge, strike and wallIndex; windows with center and wallIndex; model mm; ids optional in the key).
 - [`documents.pcfLinework`](#documentspcflinework): Reads the straight PIPE records in a PCF (piping component file) the script supplies as text: end points as reference linework in model millimetres, nominal bore as written and in mm, pipeline reference and source line.
 - [`documents.placePcfLinework`](#documentsplacepcflinework): Places a live sheet table of a PCF's straight pipes (the documents.pcfLinework read, stored text up to 64 KiB).
 - [`documents.compareUnderlayLinework`](#documentscompareunderlaylinework): Compares stored segments and vector text from two placed vector underlays on the same plane.
@@ -9205,6 +9206,56 @@ export default defineScript({
       stackToleranceMm: 150,
     });
     ctx.report("Multi-level plan read", { summary: set.summary, residuals: set.levels.map((lv) => [lv.levelName, lv.gridResidual]), alignment: set.verticalAlignment });
+  },
+});
+```
+
+</details>
+
+## documents.scorePlanRead
+
+Scores a plan read against an answer key in the same shape (walls with start and end; doors with hinge, strike and wallIndex; windows with center and wallIndex; model mm; ids optional in the key). Pass what documents.readPlan returns, or one level of documents.readPlanSet. Each class is matched one to one by optimal assignment (Hungarian method: the most pairs the gates allow, then the least total cost; ties go to list order). Walls match on centreline distance (wallToleranceMm, default 150), angle (angleToleranceDeg, default 5) and overlap along the key wall (minOverlap, default 0.5), costed by the mean endpoint distance in either end order; doors and windows on position (openingToleranceMm, default 150) and a host wall that agrees with the wall matching. Returns precision, recall and F1 per class, mean and max endpoint error in mm, the wall overlap ratio, every pair, and the missing and extra ids. No alignment unless asked (align: "centroid" or { x, y } mm), and the offset used is always in the result. Pure: reads no model, places nothing. A malformed key is refused naming the field.
+
+```ts
+scorePlanRead(ctx: ScriptContext, read: PlanRead | PlanSetLevelRead, answerKey: PlanScoreInput, options?: ScorePlanReadOptions): PlanReadScore
+```
+
+Topics: score plan read, plan read accuracy, answer key, ground truth, precision, recall, F1, endpoint error, one to one matching, Hungarian, optimal assignment, wall matching, door matching, window matching, alignment offset, benchmark plan read, evaluate plan read, scorePlanRead
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    // A read (here built by hand: documents.readPlan returns this shape) and the plan's answer key, in model mm.
+    const read = {
+      walls: [
+        { id: "W1", start: { x: 0, y: 30 }, end: { x: 6000, y: 30 } },
+        { id: "W2", start: { x: 6000, y: 4000 }, end: { x: 6000, y: 0 } },
+        { id: "W3", start: { x: 0, y: 2000 }, end: { x: 2500, y: 2000 } },
+      ],
+      doors: [{ id: "D1", hinge: { x: 6000, y: 1500 }, strike: { x: 6000, y: 2400 }, wallIndex: 1 }],
+      windows: [],
+    };
+    const answerKey = {
+      walls: [
+        { id: "S", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+        { id: "E", start: { x: 6000, y: 0 }, end: { x: 6000, y: 4000 } },
+        { id: "N", start: { x: 6000, y: 4000 }, end: { x: 0, y: 4000 } },
+      ],
+      doors: [{ id: "D-101", hinge: { x: 6000, y: 1500 }, strike: { x: 6000, y: 2400 }, wallIndex: 1 }],
+      windows: [{ id: "WIN-1", center: { x: 3000, y: 4000 }, wallIndex: 2 }],
+    };
+    const score = documents.scorePlanRead(ctx, read, answerKey, { wallToleranceMm: 100 });
+    ctx.report("Plan read score", {
+      alignment: score.alignment,
+      walls: { f1: score.walls.f1, precision: score.walls.precision, recall: score.walls.recall, maxEndpointErrorMm: score.walls.maxEndpointErrorMm, missing: score.walls.missing, extra: score.walls.extra },
+      doors: score.doors.f1, windows: { recall: score.windows.recall, missing: score.windows.missing },
+    });
   },
 });
 ```

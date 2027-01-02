@@ -133,6 +133,7 @@ import {
   searchUnderlayText, type UnderlayTextBounds, type UnderlayTextMatchMode, type UnderlayTextSearch, type UnderlayTextSearchSpec,
   readRegisteredPlan, readPlanSet, vectorsForPlanRead,
   type PlanFrame, type PlanSetEntrySpec, type PlanSetRead, type PlanSetSpec,
+  scorePlanRead, type PlanReadScore, type ScorePlanReadOptions,
   crossCheckUnderlayPair,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -768,6 +769,13 @@ const PLAN_FRAME_OPTIONS = knownOptionKeys<ReadPlanFrame>({
 });
 const PLAN_CROP_OPTIONS = knownOptionKeys<PlanFrame["crop"]>({ minX: true, minY: true, maxX: true, maxY: true });
 const PLAN_CONTROL_OPTIONS = knownOptionKeys<PlanFrame["controls"][number]>({ sheet: true, modelMm: true });
+const SCORE_PLAN_READ_OPTIONS = knownOptionKeys<ScorePlanReadOptions>({
+  wallToleranceMm: true,
+  angleToleranceDeg: true,
+  minOverlap: true,
+  openingToleranceMm: true,
+  align: true,
+});
 const PLAN_SET_OPTIONS = knownOptionKeys<PlanSetSpec>({
   plans: true,
   crop: true,
@@ -11484,6 +11492,29 @@ export const documents = {
       });
     }
     return onWorking(ctx, "documents.readPlanSet", (model) => readPlanSet(model, spec));
+  },
+  /**
+   * Scores a plan read against an answer key in the same shape: walls with `start` and `end`, doors with `hinge`,
+   * `strike` and `wallIndex`, windows with `center` and `wallIndex`, model mm (ids optional in the key). Pass what
+   * `documents.readPlan` returns, or one level of `documents.readPlanSet` (`set.levels[i]` or its `plan`). Each class
+   * is matched one to one by optimal assignment (Hungarian method: the most pairs the gates allow, then the least
+   * total cost; ties go to list order). Walls match on centreline distance (`wallToleranceMm`, default 150), angle
+   * (`angleToleranceDeg`, default 5) and overlap along the key wall (`minOverlap`, default 0.5), costed by the mean
+   * endpoint distance in whichever end order is closer. Doors and windows match on position (`openingToleranceMm`,
+   * default 150) and a host wall that agrees with the wall matching. Returns per-class precision, recall and F1, mean
+   * and max endpoint error in mm, the wall overlap ratio, each pair, and the missing and extra ids. No alignment is
+   * applied unless asked (`align: "centroid"` or `{ x, y }` in mm), and the result always states the offset used.
+   * Pure: reads no model and places nothing. A malformed key is refused naming the field.
+   */
+  scorePlanRead(_ctx: ScriptContext, read: unknown, answerKey: unknown, options: ScorePlanReadOptions = {}): PlanReadScore {
+    if (options === null || typeof options !== "object" || Array.isArray(options))
+      throw new ScriptRunError('documents.scorePlanRead: options must be an object (for example { align: "centroid" }).');
+    assertKnownOptions(options, SCORE_PLAN_READ_OPTIONS, "documents.scorePlanRead");
+    try {
+      return scorePlanRead(read, answerKey, options);
+    } catch (e) {
+      throw new ScriptRunError(`documents.scorePlanRead: ${(e as Error).message}`);
+    }
   },
   /**
    * Compares the stored linework and vector text of two placed drawing underlays, without editing either.

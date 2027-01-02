@@ -890,6 +890,7 @@ documents.scheduleFields :: scheduleFields(ctx: ScriptContext, classes?: string 
 documents.scheduleRows :: scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows
 documents.scheduleSections :: scheduleSections(ctx: ScriptContext, view: string): { viewId: string; sections: readonly { viewportId: string; sheetId: string; sheetNumber: string; rows: number; heightMm: number; roomMm: number; overMm: number }[]; problems: readonly string[] }
 documents.scheduleTemplates :: scheduleTemplates(ctx: ScriptContext): readonly { id: string; name: string; addon: string; description: string | null }[]
+documents.scorePlanRead :: scorePlanRead(ctx: ScriptContext, read: PlanRead | PlanSetLevelRead, answerKey: PlanScoreInput, options?: ScorePlanReadOptions): PlanReadScore
 documents.sealProjectTemplate :: sealProjectTemplate(input: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }
 documents.searchUnderlayText :: searchUnderlayText(ctx: ScriptContext, spec: UnderlayTextSearchSpec): UnderlayTextSearch
 documents.sectionView :: sectionView(ctx: ScriptContext, spec: VerticalViewSpec): string

@@ -4,6 +4,7 @@ export * from "./underlay-vectors";
 export * from "./underlay-plane";
 export * from "./read-plan";
 export * from "./read-plan-set";
+export * from "./score-plan-read";
 export * from "./underlay-alignment";
 export * from "./underlay-revision";
 export * from "./underlay-revisions";
