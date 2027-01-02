@@ -90,7 +90,7 @@ export interface PlanGridRegion {
   readonly column: number;
   readonly rows: number;
   readonly columns: number;
-  readonly why: "no_direction" | "isolated_junction";
+  readonly why: "no_direction" | "isolated_junction" | "ambiguous_opening";
 }
 
 export interface PlanGridTrace {
@@ -100,7 +100,7 @@ export interface PlanGridTrace {
   readonly ignoredCells: number;
   /** Walls left out: no longer than they are thick, or shorter than `minLengthMm`. */
   readonly droppedWalls: number;
-  /** Regions no wall was traced through, largest first, at most 50. */
+  /** Regions without a traced host, including opening cells at junctions. Largest first, at most 50. */
   readonly unresolved: readonly PlanGridRegion[];
 }
 
@@ -236,7 +236,7 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
         if (list) list.push(i); else byAlong.set(a, [i]);
       }
       const alongs = [...byAlong.keys()].sort((x, y) => x - y);
-      interface Run { a0: number; last: number; material: number | null; centres: number[]; counts: number[]; openings: number[]; cells: number[]; loAcross: [number, number]; hiAcross: [number, number] }
+      interface Run { a0: number; last: number; material: number | null; centreSum: number; centres: number[]; counts: number[]; openings: number[]; cells: number[]; loAcross: [number, number]; hiAcross: [number, number] }
       let cur: Run | null = null;
       const flush = () => {
         if (!cur) return;
@@ -261,15 +261,15 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
         const opening = door > 0 && door >= win ? DOOR : win > 0 ? WINDOW : 0;
         if (cur) {
           const c: Run = cur;
-          const mean = c.centres.reduce((t: number, v: number) => t + v, 0) / c.centres.length;
+          const mean = c.centreSum / c.centres.length;
           const breaks = a !== c.last + 1 || (material !== null && c.material !== null && material !== c.material) || Math.abs(centre - mean) > 1;
           if (breaks) flush();
         }
-        if (!cur) cur = { a0: a, last: a - 1, material: null, centres: [], counts: [], openings: [], cells: [], loAcross: [lo, hi], hiAcross: [lo, hi] };
+        if (!cur) cur = { a0: a, last: a - 1, material: null, centreSum: 0, centres: [], counts: [], openings: [], cells: [], loAcross: [lo, hi], hiAcross: [lo, hi] };
         const c: Run = cur;
         c.last = a;
         if (c.material === null) c.material = material;
-        c.centres.push(centre); c.counts.push(list.length); c.openings.push(opening); c.cells.push(...list);
+        c.centreSum += centre; c.centres.push(centre); c.counts.push(list.length); c.openings.push(opening); for (const cell of list) c.cells.push(cell);
         c.hiAcross = [lo, hi];
       }
       flush();
@@ -282,6 +282,7 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
   interface Block { id: number; r0: number; r1: number; c0: number; c1: number; cells: number; arms: { piece: number; side: "W" | "E" | "N" | "S" }[] }
   const blockOf = new Int32Array(n).fill(-1);
   const blocks: Block[] = [];
+  const ambiguous: PlanGridRegion[] = [];
   for (let i = 0; i < n; i++) {
     if (seen[i] || role[i] !== J) continue;
     const comp = component(i, J);
@@ -291,12 +292,23 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
       r0 = Math.min(r0, r); r1 = Math.max(r1, r); c0 = Math.min(c0, c); c1 = Math.max(c1, c);
       blockOf[k] = blocks.length;
     }
+    // The host of an opening crossing a junction cannot be inferred from the axis.
+    const open = comp.filter((k) => code[k] === WINDOW || code[k] === DOOR);
+    if (open.length) {
+      let row = Hh, column = W, bottom = 0, right = 0;
+      for (const k of open) {
+        const r = Math.floor(k / W), c = k % W;
+        row = Math.min(row, r); column = Math.min(column, c);
+        bottom = Math.max(bottom, r); right = Math.max(right, c);
+      }
+      ambiguous.push({ cells: open.length, row, column, rows: bottom - row + 1, columns: right - column + 1, why: "ambiguous_opening" });
+    }
     blocks.push({ id: blocks.length, r0, r1, c0, c1, cells: comp.length, arms: [] });
   }
 
   // 4. What lies past each end of each piece.
   const ends: [EndLink, EndLink][] = pieces.map(() => [{ coord: null, kind: "free" }, { coord: null, kind: "free" }]);
-  const meets: { piece: number; other: number; coord: number; at: number }[] = [];
+  const meets: { piece: number; other: number; side: 0 | 1; coord: number; at: number }[] = [];
   const classChanges: [number, number][] = [];
   const cellAt = (p: Piece, along: number, across: number): number => (p.axis === "x" ? across * W + along : along * W + across);
   const inGrid = (p: Piece, along: number) => along >= 0 && along < (p.axis === "x" ? W : Hh);
@@ -324,7 +336,7 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
       } else if (cross >= 0) {
         link.coord = nth(pieces, cross).centre;
         link.kind = "meets_wall";
-        meets.push({ piece: p.id, other: cross, coord: link.coord, at: p.centre });
+        meets.push({ piece: p.id, other: cross, side, coord: link.coord, at: p.centre });
       } else if (same >= 0) {
         link.coord = edge;
         link.kind = "class_change";
@@ -338,8 +350,15 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
   // Union of pieces joined through a block.
   const parent = pieces.map((p) => p.id);
   const find = (x: number): number => { let r = x; while (nth(parent, r) !== r) r = nth(parent, r); while (nth(parent, x) !== r) { const up = nth(parent, x); parent[x] = r; x = up; } return r; };
-  const compatible = (a: Piece, b: Piece) =>
-    (a.material === null || b.material === null || a.material === b.material) && Math.abs(a.centre - b.centre) <= 1 && Math.abs(a.thickness - b.thickness) <= 1;
+  const materials = pieces.map((p) => p.material);
+  const join = (a: number, b: number): boolean => {
+    const x = find(a), y = find(b), p = nth(pieces, a), q = nth(pieces, b);
+    if (materials[x] != null && materials[y] != null && materials[x] !== materials[y]) return false;
+    if (Math.abs(p.centre - q.centre) > 1 || Math.abs(p.thickness - q.thickness) > 1) return false;
+    parent[y] = x;
+    materials[x] = materials[x] ?? materials[y] ?? null;
+    return true;
+  };
   interface BlockJunction { block: Block; arms: number[]; kind: PlanGridTracedJunction["kind"] | null }
   const blockJunctions: BlockJunction[] = [];
   const isolated: Block[] = [];
@@ -348,8 +367,8 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
     const first = (side: string) => b.arms.find((a) => a.side === side)?.piece;
     const w = first("W"), e = first("E"), nn = first("N"), ss = first("S");
     const passed = new Set<number>();
-    if (w !== undefined && e !== undefined && compatible(nth(pieces, w), nth(pieces, e))) { parent[find(e)] = find(w); passed.add(w); passed.add(e); }
-    if (nn !== undefined && ss !== undefined && compatible(nth(pieces, nn), nth(pieces, ss))) { parent[find(ss)] = find(nn); passed.add(nn); passed.add(ss); }
+    if (w !== undefined && e !== undefined && join(w, e)) { passed.add(w); passed.add(e); }
+    if (nn !== undefined && ss !== undefined && join(nn, ss)) { passed.add(nn); passed.add(ss); }
     const armPieces = [...new Set(b.arms.map((a) => a.piece))];
     if (armPieces.length === 0) { isolated.push(b); continue; }
     for (const a of b.arms) {
@@ -383,6 +402,33 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
     const list = groups.get(root);
     if (list) list.push(p); else groups.set(root, [p]);
   }
+  // Keep wall endpoints and junction coordinates on the same final axes, even
+  // when opposite arms differ in thickness and the weighted centre shifts.
+  const centres = new Float64Array(pieces.length);
+  for (const members of groups.values()) {
+    const span = members.reduce((t, p) => t + p.a1 - p.a0, 0);
+    const centre = members.reduce((t, p) => t + p.centre * (p.a1 - p.a0), 0) / span;
+    for (const p of members) centres[p.id] = centre;
+  }
+  const line = (id: number) => centres[id] ?? nth(pieces, id).centre;
+  for (const m of meets) {
+    m.coord = line(m.other);
+    m.at = line(m.piece);
+    nth(ends, m.piece)[m.side].coord = m.coord;
+  }
+  const anchored = blockJunctions.map(({ block, arms, kind }) => {
+    const axisLine = (axis: Piece["axis"], fallback: number) => {
+      const values = new Set(arms.filter((id) => nth(pieces, id).axis === axis).map(line));
+      return values.size === 1 ? [...values][0] ?? fallback : fallback;
+    };
+    const col = axisLine("y", (block.c0 + block.c1 + 1) / 2);
+    const row = axisLine("x", (block.r0 + block.r1 + 1) / 2);
+    for (const { piece, side } of block.arms) {
+      const end = nth(ends, piece)[side === "W" || side === "N" ? 1 : 0];
+      if (end.coord !== null) end.coord = nth(pieces, piece).axis === "x" ? col : row;
+    }
+    return { arms, kind, row, col };
+  });
   const { x: ox, y: oy } = grid.originMm;
   const round = (v: number) => Math.round(v * 1000) / 1000;
   const colX = (u: number) => round(ox + u * s);
@@ -399,8 +445,7 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
     const lo = nth(ends, firstP.id)[0].coord ?? firstP.a0;
     const hi = nth(ends, lastP.id)[1].coord ?? lastP.a1;
     const longest = members.reduce((m, p) => (p.a1 - p.a0 > m.a1 - m.a0 ? p : m), firstP);
-    const totalAlong = members.reduce((t, p) => t + (p.a1 - p.a0), 0);
-    const centre = members.reduce((t, p) => t + p.centre * (p.a1 - p.a0), 0) / totalAlong;
+    const centre = line(firstP.id);
     const thickness = longest.thickness;
     const material = members.find((p) => p.material !== null)?.material ?? INFILL;
     const cellCount = members.reduce((t, p) => t + p.cells, 0);
@@ -456,11 +501,11 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
 
   // 6. Junctions.
   const junctions: PlanGridTracedJunction[] = [];
-  for (const bj of blockJunctions) {
+  for (const bj of anchored) {
     if (!bj.kind) continue;
     const ids = wallIds(bj.arms);
     if (ids.length < 2) continue;
-    junctions.push({ kind: bj.kind, at: { x: colX((bj.block.c0 + bj.block.c1 + 1) / 2), y: rowY((bj.block.r0 + bj.block.r1 + 1) / 2) }, walls: ids });
+    junctions.push({ kind: bj.kind, at: { x: colX(bj.col), y: rowY(bj.row) }, walls: ids });
   }
   const meetGroups = new Map<string, { pieces: number[]; other: number; axis: "x" | "y"; coord: number; at: number }>();
   for (const m of meets) {
@@ -486,7 +531,7 @@ export function tracePlanGrid(grid: PlanClassGrid, options: PlanGridTraceOptions
 
   // 7. What was not traced.
   let noDirection = 0;
-  const regions: PlanGridRegion[] = [];
+  const regions: PlanGridRegion[] = [...ambiguous];
   for (let i = 0; i < n; i++) {
     if (seen[i] || role[i] !== N) continue;
     const comp = component(i, N);

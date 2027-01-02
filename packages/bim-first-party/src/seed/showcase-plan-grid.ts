@@ -4,11 +4,13 @@ import { tracePlanGrid, type Command, type PlanGridTrace } from "@permitzip/bim-
  * G-961: plan grid to walls (#5282, first slice). A made-up colour-coded plan, one character per 200 mm cell, traced
  * the way `building.tracePlanGrid` traces it: the walls with their class, thickness, ends and openings, and the L, T
  * and X junctions between them. The grid is the one in the `plan-grid-walls` example; `showcase-plan-grid.test.ts`
- * fails when they disagree. Nothing is placed: the sheet shows what the trace proposes.
+ * fails when they disagree. A model viewport shows the resulting walls and hosted openings.
  *
  * The class set is the one generative structural layout work exchanges plans in (He, Wang and Zhang, arXiv:2311.04052;
  * github.com/hzlbbfrog/Generative-BIM at 166c01a). The trace is written fresh from the paper.
  */
+export const PLAN_GRID_GROUP = "group-g961-grid-trace";
+const PLAN = "view-g961-plan-grid-floor";
 const SHEET = "sheet-g961-plan-grid-walls";
 const WALLS = "view-g961-plan-grid-walls";
 const JUNCTIONS = "view-g961-plan-grid-junctions";
@@ -107,15 +109,50 @@ function table(viewId: string, name: string, columns: readonly { key: string; la
   };
 }
 
+/** Keep the illustrative study away from the building and out of its schedules. */
+const at = (x: number, y: number) => ({ x: x - 961_000, y: y + 961_000 });
+function plan(trace: PlanGridTrace): Command[] {
+  const commands: Command[] = [];
+  const ids: string[] = [];
+  for (const w of trace.walls) {
+    const hostId = `g961-${w.id}`;
+    ids.push(hostId);
+    commands.push({
+      type: "create_element", kind: "wall", elementId: hostId, levelId: "L1", label: `${w.id} · ${w.wallClass}`,
+      placement: { kind: "line", start: at(w.start.x, w.start.y), end: at(w.end.x, w.end.y) },
+      size: { thicknessMm: w.thicknessMm, heightMm: 3000 },
+    });
+    w.openings.forEach((o, index) => {
+      const elementId = `${hostId}-${o.kind}-${index + 1}`;
+      ids.push(elementId);
+      commands.push({
+        type: "create_hosted", kind: "opening", openingType: o.kind, hostId, elementId,
+        s: o.alongMm, side: 1, mark: `G961-${w.id}-${index + 1}`,
+        size: { widthMm: o.widthMm, heightMm: o.kind === "door" ? 2100 : 1200 },
+        ...(o.kind === "window" ? { values: { "opening.sill_mm": 900 } } : {}),
+      });
+    });
+  }
+  commands.push(
+    { type: "create_group", groupId: PLAN_GRID_GROUP, name: "G-961 traced plan", defaultVisibility: "hide" },
+    { type: "assign_elements_to_group", groupId: PLAN_GRID_GROUP, ids },
+    { type: "create_view", viewId: PLAN, name: "Walls traced from plan grid", viewType: "floor_plan",
+      crop: { min: at(-500, -500), max: at(6500, 4500) },
+      props: { level: "Level 1", discipline: "architecture", cutHeightMm: 1200, scale: 64, groupDisplay: { [PLAN_GRID_GROUP]: "show" } } },
+  );
+  return commands;
+}
+
 /** Sheet G-961: the Showcase plan grid's traced walls and junctions, as a script reads them. */
 export function showcasePlanGridSheet(): Command[] {
   const trace = showcasePlanGridTrace();
   const rows = PLAN_GRID_SHOWCASE_ROWS;
   return [
+    ...plan(trace),
     table(WALLS, "Walls traced from the plan grid", WALL_COLUMNS, showcasePlanGridWallRows(trace), [
       `A ${rows[0]?.length ?? 0} by ${rows.length} grid of ${PLAN_GRID_SHOWCASE_CELL_MM} mm cells, its bottom-left corner at 0, 0. A run of wall cells is a wall where it is longer than the wall is thick; THICKNESS is the median count of cells across it.`,
       "Walls meet on centre lines: both end at an L corner, the stem ends on the through wall at a T, and both walls run through an X. A free end reaches the edge of its last cell.",
-      `Cells in no wall: ${trace.ignoredCells}. Walls left out for their length: ${trace.droppedWalls}. The class is read from the grid and not stored on any wall.`,
+      `Cells in no wall: ${trace.ignoredCells}. Walls left out for their length: ${trace.droppedWalls}. Wall labels record the grid class only.`,
     ]),
     table(JUNCTIONS, "Junctions between the traced walls", JUNCTION_COLUMNS, showcasePlanGridJunctionRows(trace), [
       "L: two walls end at a corner. T: one wall ends on another. X: two walls cross. Each point is on the centre lines of the walls that meet there.",
@@ -124,12 +161,13 @@ export function showcasePlanGridSheet(): Command[] {
     {
       type: "create_text_note", itemId: "note-g961-plan-grid", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "A COLOUR-CODED PLAN GRID, TRACED BEFORE ANY WALL IS PLACED. THE PLAN IS MADE UP.", bold: true }] },
-        { runs: [{ text: "Cell classes: empty, infill wall, shear wall, window, door, as generative structural layout research exchanges plans (He, Wang and Zhang, arXiv:2311.04052). Run the plan-grid-walls example to trace the same grid and place the walls, windows and doors." }] },
+        { runs: [{ text: "WALLS AND OPENINGS TRACED FROM A COLOUR-CODED PLAN GRID. THE PLAN IS MADE UP.", bold: true }] },
+        { runs: [{ text: "Cell classes: empty, infill wall, shear wall, window, door, as generative structural layout research exchanges plans (He, Wang and Zhang, arXiv:2311.04052). The plan shows the placed walls and openings. Heights and sills are illustrative." }] },
         { runs: [{ text: `Traced: ${trace.walls.length} walls (${trace.walls.filter((w) => w.wallClass === "shear").length} shear), ${trace.walls.reduce((n, w) => n + w.openings.length, 0)} openings, ${trace.junctions.length} junctions.` }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g961-plan-grid-walls", sheetId: SHEET, viewId: WALLS, center: { x: 150, y: 80 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g961-plan-grid-junctions", sheetId: SHEET, viewId: JUNCTIONS, center: { x: 150, y: 160 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g961-plan-grid-walls", sheetId: SHEET, viewId: WALLS, center: { x: 180, y: 80 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g961-plan-grid-junctions", sheetId: SHEET, viewId: JUNCTIONS, center: { x: 88, y: 166 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g961-traced-plan", sheetId: SHEET, viewId: PLAN, center: { x: 247, y: 166 }, title: "none" },
   ];
 }

@@ -11276,7 +11276,7 @@ function buildShowcase(modelId: string): ModelState {
   // cut and how far each would sit from the scan. Nothing is placed.
   m = runCmds(m, showcaseScanToWallsSheet());
   // Sheet G-961 (#5282): walls, windows and doors traced from a made-up colour-coded plan grid, with their L, T and X
-  // junctions. Nothing is placed: the plan-grid-walls example places them.
+  // junctions, placed as model elements in a separate study group.
   m = runCmds(m, showcasePlanGridSheet());
   // Sheet G-924 (#1933): a linked stair's code check at each stage: linked, brought in, and the link updated after that.
   m = runCmds(m, showcaseLinkedStairsSheet(m));

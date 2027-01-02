@@ -4,50 +4,50 @@ import type { IdsCheckRow } from "./showcase-ids-check";
 
 export const RECORDED_IDS_CHECKS: { readonly modelId: string; readonly revision: number; readonly schema: string; readonly rows: readonly IdsCheckRow[] } = {
   "modelId": "showcase-demo",
-  "revision": 11352,
+  "revision": 11592,
   "schema": "IFC4X3_ADD2",
   "rows": [
     {
       "ids": "Every door records which way it opens",
       "requirement": "MutinyBIM_Placement.OpensToward = +Y (IFCLABEL)",
       "status": "PASS",
-      "doors": "83 of 83",
+      "doors": "86 of 86",
       "result": "Every door has it."
     },
     {
       "ids": "Every door is existing work",
       "requirement": "MutinyBIM_Organization.Status = EXISTING (IFCLABEL)",
       "status": "FAIL",
-      "doors": "80 of 83",
+      "doors": "83 of 86",
       "result": "3 without it: missing-property (D-RENO-B, RS2, RS1)"
     },
     {
       "ids": "Every door sits in a storey",
       "requirement": "In IFCBUILDINGSTOREY (partOf)",
       "status": "PASS",
-      "doors": "83 of 83",
+      "doors": "86 of 86",
       "result": "Every door has it."
     },
     {
       "ids": "Every door carries a material",
       "requirement": "Any assigned IFC material",
       "status": "FAIL",
-      "doors": "0 of 83",
-      "result": "83 without it: missing-material (D-RENO-B, D-RENO-C +81)"
+      "doors": "0 of 86",
+      "result": "86 without it: missing-material (D-RENO-B, D-RENO-C +84)"
     },
     {
       "ids": "Every door is classified",
       "requirement": "A classification in Uniclass 2015",
       "status": "FAIL",
-      "doors": "0 of 83",
-      "result": "83 without it: missing-classification (D-RENO-B, D-RENO-C +81)"
+      "doors": "0 of 86",
+      "result": "86 without it: missing-classification (D-RENO-B, D-RENO-C +84)"
     },
     {
       "ids": "Every door name matches a pattern",
       "requirement": "Name matches xs:pattern \"D-[0-9]+\"",
       "status": "FAIL",
-      "doors": "3 of 83",
-      "result": "80 without it: different-name (D-RENO-B, D-RENO-C +78)"
+      "doors": "3 of 86",
+      "result": "83 without it: different-name (D-RENO-B, D-RENO-C +81)"
     },
     {
       "ids": "Unsupported XSD fractionDigits facet",

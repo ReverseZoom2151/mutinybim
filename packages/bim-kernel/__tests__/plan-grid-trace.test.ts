@@ -166,3 +166,25 @@ describe("tracePlanGrid", () => {
     }
   });
 });
+
+it("does not let an opening-only span merge dissimilar walls", () => {
+  const g = canvas(30, 10).fill("S", 0, 0, 10, 1).fill("I", 10, 0, 20, 1)
+    .fill("W", 11, 0, 8, 1).fill("I", 10, 1, 1, 9).fill("I", 19, 1, 1, 9);
+  const horizontal = tracePlanGrid(grid(g.rows())).walls.filter((w) => w.axis === "x");
+  expect(horizontal.map((w) => w.wallClass)).toEqual(["shear", "infill"]);
+  expect(horizontal.flatMap((w) => w.openings)).toHaveLength(1);
+});
+
+it("terminates the stem on the weighted through wall", () => {
+  const g = canvas(20, 12).fill("I", 0, 0, 11, 2).fill("I", 11, 1, 9, 1).fill("I", 9, 2, 2, 10);
+  const t = tracePlanGrid(grid(g.rows()));
+  expect(t.junctions).toMatchObject([{ kind: "T", at: { x: 1000, y: 1075 } }]);
+  expect(t.walls.find((w) => w.axis === "x")?.start.y).toBe(1075);
+  expect(t.walls.find((w) => w.axis === "y")?.end.y).toBe(1075);
+});
+
+it.each(["D", "W"])("reports an ambiguous %s on a junction without choosing a host", (symbol) => {
+  const t = tracePlanGrid(grid([`II${symbol}II`, "..I..", "..I..", "..I..", "..I.."]));
+  expect(t.unresolved).toEqual([{ cells: 1, row: 0, column: 2, rows: 1, columns: 1, why: "ambiguous_opening" }]);
+  expect(t.walls.flatMap((w) => w.openings)).toEqual([]);
+});

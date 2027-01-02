@@ -77,7 +77,7 @@ export interface PlanGridTraceResult {
   readonly junctions: readonly PlanGridJunction[];
   readonly ignoredCells: number;
   readonly droppedWalls: number;
-  readonly unresolved: readonly { readonly cells: number; readonly row: number; readonly column: number; readonly rows: number; readonly columns: number; readonly why: "no_direction" | "isolated_junction" }[];
+  readonly unresolved: readonly { readonly cells: number; readonly row: number; readonly column: number; readonly rows: number; readonly columns: number; readonly why: "no_direction" | "isolated_junction" | "ambiguous_opening" }[];
   readonly grid: { readonly width: number; readonly height: number; readonly cellMm: number };
 }
 

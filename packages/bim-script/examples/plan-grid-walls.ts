@@ -39,6 +39,7 @@ export default defineScript({
     })));
     ctx.report("Junctions", traced.junctions.map((j) => ({ kind: j.kind, xMm: units.in_(j.at.x, "mm"), yMm: units.in_(j.at.y, "mm"), walls: j.walls.join(", ") })));
     ctx.report("Left out", { ignoredCells: traced.ignoredCells, droppedWalls: traced.droppedWalls, regions: traced.unresolved.length });
+    if (traced.unresolved.length) ctx.report("Unresolved cells", traced.unresolved.map((r) => ({ ...r })));
     if (!place) return;
     ctx.note({ publicNote: "Walls, windows and doors traced from a colour-coded plan grid. The shear or infill class is only in each wall's label." });
     const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });

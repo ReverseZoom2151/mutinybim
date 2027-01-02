@@ -331,6 +331,7 @@ building.sweep :: sweep(ctx: ScriptContext, spec: { readonly level: string; read
 building.sweepAlongWall :: sweepAlongWall(ctx: ScriptContext, wallId: string, spec: { readonly section: readonly PlanPoint[]; readonly side: 'left' | 'right' | 'exterior'; readonly height?: Measure; readonly extend?: Measure; readonly material?: string; readonly mark?: string; readonly id?: string }): string
 building.syncLevels :: syncLevels(ctx: ScriptContext, spec: { reference: string; storeys: readonly { storeyId: string; name: string; elevation: Measure; levelId?: string }[] }): void
 building.thermalShellFromLink :: thermalShellFromLink(ctx: ScriptContext, spec: ThermalShellFromLinkSpec): ThermalShellResult
+building.tracePlanGrid :: tracePlanGrid(ctx: ScriptContext, spec: PlanGridSpec): PlanGridTraceResult
 building.trimProfile :: trimProfile(shape: 'cornice' | 'band' | 'sill' | 'half_round', spec?: { readonly projection?: Measure; readonly height?: Measure }): PlanPoint[]
 building.turnKey :: turnKey(ctx: ScriptContext, ids: string | readonly string[], side: "up_left" | "up_right" | "down_left" | "down_right" | null): void
 building.turningSpace :: turningSpace(ctx: ScriptContext, spec: TurningSpaceSpec): TurningSpace

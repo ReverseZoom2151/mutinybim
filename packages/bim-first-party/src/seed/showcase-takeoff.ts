@@ -20,6 +20,7 @@ import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
 import { WET_AREAS } from "./showcase-wet-areas";
+import { PLAN_GRID_GROUP } from "./showcase-plan-grid";
 import { WALL_COPY_GROUP } from "./showcase-wall-copy";
 import { WALL_FRAMING_GROUP } from "./showcase-wall-framing";
 import { WOOD_DESIGN_GROUP } from "./showcase-wood-design";
@@ -135,6 +136,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     ...COMPLEX_FRAMING_GROUPS,
     SERVICE_NETWORKS_GROUP,
     WALL_FRAMING_GROUP,
+    PLAN_GRID_GROUP,
     WALL_COPY_GROUP,
     WOOD_DESIGN_GROUP,
     FLOOR_FRAMING_GROUP,

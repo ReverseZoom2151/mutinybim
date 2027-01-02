@@ -3114,7 +3114,7 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("SCAN");
       } else if (sh.number === "G-961") {
-        // Two tables read from the traced plan grid (its walls, then their junctions), plus the note: no drawn views.
+        // The traced grid walls and hosted openings, plus both tables and the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("PLAN GRID");
       } else if (sh.number === "G-923") {
