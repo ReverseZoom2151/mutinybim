@@ -1,4 +1,4 @@
-import { declaredConnectionType, drawingCaps, endHasLoadPoint, gravityOutfallNode, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { declaredConnectionType, drawingCaps, endHasLoadPoint, gravityOutfallNode, loadPointLoad, primaryQuantity, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, fittingFamily, resolveFitting } from "@permitzip/bim-kernel";
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { drainOutfallOf, outfallDestinationText } from "../drainage/read";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
@@ -25,6 +25,7 @@ export type PlumbingDeviceKind =
   | "balancing_valve"
   | "recirc_pump"
   | "drip_leg"
+  | "fixture_trap"
   | "cleanout"
   | "backwater_valve"
   | "grease_interceptor"
@@ -904,6 +905,11 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
           const word = f.fittingType === "cap" ? "CAP" : destination(f.host?.segmentId) ?? f.ports.map((p) => destination(p.link?.elementId)).find(Boolean) ?? "OPEN END";
           if (!hidden.has(f.id)) stations.push(node(uniqueId(f.id), f.id, "terminal", word, [{ text: word }], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
           return stations;
+        }
+        // Ordinary bends stay on the pipe edge. A trapped turn is a device in its own right.
+        if (f.fittingType === "elbow" && !hidden.has(f.id) && f.family && fittingFamily(f.family)?.pipe?.form === "trap") {
+          stations.push(node(uniqueId(f.id), f.id, "device", "P-trap", [{ text: "P-TRAP" }], f.levelId,
+            abs3(elements, f.levelId, f.position), edgeOf(close()), [], { deviceKind: "fixture_trap" }));
         }
         if (f.fittingType === "transition" && cur !== root) {
           stations.push(node(uniqueId(f.id), f.id, "device", f.label, [], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
