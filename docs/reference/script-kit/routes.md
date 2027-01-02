@@ -33,6 +33,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.spoolTakeoff`](#routesspooltakeoff): One pipe or duct spool's take-off, read from the model now: the cut list (one piece per straight run with pieceMark P1.., mm, largest cross-section first, preserving pipe nominalMm, rectangular/oval widthMm x heightMm and round diameterMm; on pipe a hosted tee or valve cuts its host in two and takes its own length out; on duct hosted taps/tees stay mounted on the continuous trunk), the fittings (mark F1..), the joints (shop welds/seams/flanges inside the spool, field joints where it meets another spool or equipment/damper, open at free ends, each counted once) and problems (including mixed_domain if pipe and duct were mixed). cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.measureEnds`](#routesmeasureends): Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height.
+- [`routes.visitOrder`](#routesvisitorder): Propose the shortest order to visit points from a start, such as devices from their panel: an open path that ends anywhere (Class B wiring), an open path to a fixed end, or a loop back to the start (Class A). distance "straight" (default) is the direct distance; "square" adds up the runs along x, y and z, as a route square to the axes goes.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
 - [`routes.reviewBasis`](#routesreviewbasis): Read-only stock catalogue basis review for a route's members (runs and fittings), selected by `system`, explicit `members` ids, or both.
 - [`routes.reviewProposals`](#routesreviewproposals): Several ways to run one service, side by side, before any is drawn.
@@ -1704,6 +1705,87 @@ export default defineScript({
     const staged = routes.measureEnds(ctx, { from: { segment: low.segment(3), end: "end" }, to: { segment: high.segment(1), end: "start" } });
     ctx.report("Measuring runs this script just drew", staged);
     ctx.label("Drew two cold water runs and dimensioned the 45 degree offset");
+  },
+});
+```
+
+</details>
+
+## routes.visitOrder
+
+Propose the shortest order to visit points from a start, such as devices from their panel: an open path that ends anywhere (Class B wiring), an open path to a fixed end, or a loop back to the start (Class A). distance "straight" (default) is the direct distance; "square" adds up the runs along x, y and z, as a route square to the axes goes. Up to 12 points the order is exact (Held–Karp). Above that it starts nearest-first and improves with 2-opt and Or-opt: shorter, not proved shortest (method "improved"). No randomness: the same points always give the same order, and ties keep the lower index. Returns order (indices into points), ids (each point's id in that order, or null), each leg, the total, the nearest-first total and the saving. More than 500 points is refused (too_many_points), as are a loop with an end and a point without finite x and y. Centre-to-centre lengths: it reads and draws nothing, so it is not a wiring route or a circuit check.
+
+```ts
+visitOrder(spec: VisitOrderSpec): VisitOrder
+```
+
+Topics: visit order, visiting order, shortest order, shortest route, travelling salesman, traveling salesman, TSP, route through points, daisy chain, wiring order, device order, Class A, Class B, loop, open path, nearest neighbour, nearest neighbor, 2-opt, Or-opt, Held-Karp, square run, rectilinear, manhattan, fire alarm, smoke detectors, routes.visitOrder
+
+Search phrases: order devices for wiring from the panel, shortest order to visit points, what order should the wire visit the devices, travelling salesman through points
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Order the smoke detectors on a level for wiring from the panel.
+ *
+ * `routes.visitOrder` proposes the shortest order to visit points from a
+ * start: an open path that ends anywhere (as a Class B circuit from the
+ * panel does), an open path to a fixed `end`, or a `loop` back to the start
+ * (Class A). `distance: "square"` adds up the runs along x, y and z, the way
+ * conduit square to the building goes; "straight" is the direct distance.
+ * Up to 12 points the answer is exact. Above that it starts nearest-first
+ * and improves with 2-opt and Or-opt, with no randomness, so the same
+ * devices always come back in the same order. It reads and draws nothing:
+ * the numbers are centre to centre, not a wiring route.
+ *
+ * The script places a panel and fourteen detectors on a level of its own,
+ * asks for the order as an open path and as a loop, and reports each beside
+ * nearest-first. With showcase on, it reads the detectors on Showcase E-173
+ * instead, whose marks SD-1 to SD-14 already follow this order.
+ * Run it: `npm run example -- visit-order`.
+ */
+import { building, defineScript, equipment, routes, units, type VisitOrder } from "@permitzip/bim-script";
+
+const spots: readonly (readonly [number, number])[] = [
+  [6, 20], [14, 4], [22, 30], [30, 12], [8, 32], [38, 26], [46, 6], [54, 20], [16, 16], [42, 34], [26, 4], [50, 32], [34, 20], [4, 8],
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part"] },
+  parameters: {
+    showcase: { type: "boolean", label: "Order the detectors on Showcase E-173", default: false },
+  },
+  notes: { publicNote: "Proposed a wiring order for smoke detectors from their panel. Nothing is drawn." },
+  run(ctx, { showcase }) {
+    const mmPoint = (p: { readonly x: number; readonly y: number }, id: string) => ({ x: units.mm(p.x), y: units.mm(p.y), id });
+    const { start, points } = (() => {
+      if (showcase) {
+        const parts = ctx.model.ofKind("part");
+        const panel = parts.find((p) => p.id === "e173-panel");
+        if (!panel) throw new Error("Load the Showcase first: this reads the E-173 panel and detectors.");
+        return { start: mmPoint(panel.position, panel.id), points: parts.filter((p) => p.id.startsWith("e173-sd-")).map((p) => mmPoint(p.position, p.mark || p.id)) };
+      }
+      const level = building.level(ctx, { name: "Visit Order Example", elevation: units.m(40) });
+      const at = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
+      equipment.place(ctx, { level, type: "builtin:fire-alarm-control-panel@1", at: at(0, 18), height: units.ft(4), mark: "FACP-1" });
+      const marks = spots.map((_, i) => `SD-${String.fromCharCode(65 + i)}`);
+      spots.forEach(([x, y], i) => equipment.place(ctx, { level, type: "builtin:fire-alarm-smoke-detector@1", at: at(x, y), height: units.ft(9), mark: marks[i] }));
+      return { start: { ...at(0, 18), id: "FACP-1" }, points: spots.map(([x, y], i) => ({ ...at(x, y), id: marks[i]! })) };
+    })();
+
+    const ft = (m: VisitOrder["total"]) => Math.round(units.in_(m, "ft") * 10) / 10;
+    const classB = routes.visitOrder({ start, points, distance: "square" });
+    ctx.report("Open path from the panel (Class B)", {
+      method: classB.method, order: classB.ids, totalFt: ft(classB.total), nearestFirstFt: ft(classB.nearestFirstTotal), savingFt: ft(classB.saving),
+    });
+    const classA = routes.visitOrder({ start, points, distance: "square", loop: true });
+    ctx.report("Loop back to the panel (Class A)", {
+      method: classA.method, order: classA.ids, totalFt: ft(classA.total), nearestFirstFt: ft(classA.nearestFirstTotal), legsFt: classA.legs.map(ft),
+    });
+    ctx.label(`Ordered ${points.length} detectors: ${ft(classB.total)} ft open, ${ft(classA.total)} ft as a loop`);
   },
 });
 ```

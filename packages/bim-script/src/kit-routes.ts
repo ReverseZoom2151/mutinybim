@@ -90,6 +90,8 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
 import { resolveSheetElement } from "./sheet-reference";
+import { visitOrder } from "./kit-visit-order";
+export type { VisitOrder, VisitOrderPoint, VisitOrderSpec } from "./kit-visit-order";
 import { clearSpools, makeSpools, proposeSpools, setSpoolTakeouts, split, spoolNumbers, spoolTakeoff } from "./kit-spools";
 
 /**
@@ -817,6 +819,13 @@ export const routes = {
   spoolNumbers,
   /** One spool's cut list, fittings, joints and problems, read from the model now. */
   spoolTakeoff,
+  /**
+   * Propose the shortest order to visit points from a start (a panel, a source): an open path, an open path
+   * to a fixed `end`, or a `loop` back to the start, with straight or square-run distances. Exact up to 12
+   * points; above that nearest-first, then 2-opt and Or-opt, with no randomness. Returns the order, each leg,
+   * the total and the nearest-first total. Refuses more than 500 points. Reads and draws nothing.
+   */
+  visitOrder,
   /**
    * Every part, segment and fitting reachable from `seeds`, and the segments
    * and fittings (of `system`, when given) none of them reaches. The walk

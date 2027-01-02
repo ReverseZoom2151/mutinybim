@@ -1455,6 +1455,7 @@ routes.supportedRun :: supportedRun(ctx: ScriptContext, partId: string): string 
 routes.tracePath :: tracePath(ctx: ScriptContext, segmentIds: readonly string[]): PathTrace
 routes.trimExtend :: trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void
 routes.useProposal :: useProposal(ctx: ScriptContext, spec: RouteReviewSpec, chosen: { readonly name: string; readonly basis: string }): RouteProposalResult
+routes.visitOrder :: visitOrder(spec: VisitOrderSpec): VisitOrder
 schedule.addStage :: addStage(ctx: ScriptContext, spec: AddScheduleStageSpec): string
 schedule.analyzeGantt :: analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis
 schedule.applyPdfGanttStages :: applyPdfGanttStages(ctx: ScriptContext, review: PdfGanttReview, options?: ApplyPdfGanttStagesOptions): ApplyPdfGanttStagesResult

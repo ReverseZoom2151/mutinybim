@@ -2304,6 +2304,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "height difference", "angle", "angular dimension", "plan dimension", "plumbing"],
   },
   {
+    name: "visit-order",
+    title: "Order devices for wiring from the panel",
+    builds: "A fire alarm panel and fourteen smoke detectors on a level of their own: routes.visitOrder proposes the order as an open path from the panel (Class B) and as a loop back to it (Class A), with square-run distances, each beside the nearest-first total. With showcase on, it orders the detectors on Showcase E-173. Nothing is drawn.",
+    topics: ["visit order", "wiring order", "shortest order", "fire alarm", "smoke detectors", "Class A", "Class B", "nearest-first", "routes.visitOrder"],
+  },
+  {
     name: "crop-3d-view",
     title: "Crop a saved 3D view",
     builds: "A room in 3D cropped to one corner, 1.2 m high, by two model-coordinate corners, then the camera aimed at the new box.",

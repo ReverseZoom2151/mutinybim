@@ -548,6 +548,7 @@ export { intervalsAtMost } from "./math/equal-intervals";
 export * from "./math/table-lookup";
 export { geometryAt } from "./math/geometry-index";
 export * from "./math/complete-sum";
+export * from "./math/visit-order";
 export * from "./performance";
 export * from "./part-model/sections";
 export * from "./part-model/schematic";

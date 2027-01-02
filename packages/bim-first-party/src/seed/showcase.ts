@@ -585,6 +585,7 @@ import { showcaseDrainOutfallRuns, showcaseDrainOutfallSheet } from "./showcase-
 import { showcaseSplitSchedule, showcaseSplitScheduleNotes } from "./showcase-split-schedule";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet, showcasePipeOffsetRuns } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
+import { showcaseVisitOrder } from "./showcase-visit-order";
 import { showcaseHorizontalBranchRuns, showcaseHorizontalBranchSheet } from "./showcase-horizontal-branches";
 import { EQUIPMENT_CONNECTORS_SYSTEM, showcaseEquipmentConnectorRuns, showcaseEquipmentConnectorSheet } from "./showcase-equipment-connectors";
 import { showcaseStackTieInRuns, showcaseStackTieInSheet, STACK_TIE_INS_SYSTEM } from "./showcase-stack-tie-ins";
@@ -11579,6 +11580,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSimilarSpacesSheet());
   // E-170 (#2323): two declared simultaneous-load scenarios on LP-1's saved circuits, totalled live from the model.
   m = runCmds(m, showcaseLoadScenariosSheet());
+  // E-173 (#5289): smoke detectors numbered in the order routes.visitOrder proposes from their panel, beside nearest-first.
+  m = runCmds(m, showcaseVisitOrder());
   // A-1130 (#2289): the design studio's layout constraints, live from the model, as an assistant reads them before a layout.
   m = runCmds(m, showcaseRoomConstraintsSheet(m));
   m = runCmds(m, showcaseFocusedLayout(m));

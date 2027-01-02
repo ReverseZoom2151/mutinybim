@@ -1743,6 +1743,14 @@ export default defineScript({
     topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "riser offset", "distance", "plan length", "height difference", "angle", "centreline", "centerline"],
   },
   {
+    name: "routes.visitOrder",
+    summary: "Propose the shortest order to visit points from a start, such as devices from their panel: an open path that ends anywhere (Class B wiring), an open path to a fixed end, or a loop back to the start (Class A). distance \"straight\" (default) is the direct distance; \"square\" adds up the runs along x, y and z, as a route square to the axes goes. Up to 12 points the order is exact (Held–Karp). Above that it starts nearest-first and improves with 2-opt and Or-opt: shorter, not proved shortest (method \"improved\"). No randomness: the same points always give the same order, and ties keep the lower index. Returns order (indices into points), ids (each point's id in that order, or null), each leg, the total, the nearest-first total and the saving. More than 500 points is refused (too_many_points), as are a loop with an end and a point without finite x and y. Centre-to-centre lengths: it reads and draws nothing, so it is not a wiring route or a circuit check.",
+    signature: "visitOrder(spec: VisitOrderSpec): VisitOrder",
+    example: kitExampleSource("visit-order"),
+    topics: ["visit order", "visiting order", "shortest order", "shortest route", "travelling salesman", "traveling salesman", "TSP", "route through points", "daisy chain", "wiring order", "device order", "Class A", "Class B", "loop", "open path", "nearest neighbour", "nearest neighbor", "2-opt", "Or-opt", "Held-Karp", "square run", "rectilinear", "manhattan", "fire alarm", "smoke detectors", "routes.visitOrder"],
+    searchPhrases: ["order devices for wiring from the panel", "shortest order to visit points", "what order should the wire visit the devices", "travelling salesman through points"],
+  },
+  {
     name: "routes.reviewSelection",
     summary: "Review native route connections. The system reports its drawing discipline (discipline) and review trade (reviewDiscipline). Each member keeps its stored trade, which can differ on older models. Report sizes, fitting families, disjoint components, intentionally open ports and missing inputs. Each segment’s axisLength follows its 3D centreline in metres, including the stored curve of a flex duct. This does not claim clearance, ratings, fabrication or valid export.",
     signature: "reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview",
