@@ -80,6 +80,7 @@ branches.approveMerge :: approveMerge(ctx: ScriptContext, spec?: BranchApproveMe
 branches.checkout :: checkout(ctx: ScriptContext, spec: BranchCheckoutSpec): void
 branches.claimWork :: claimWork(ctx: ScriptContext, spec: BranchClaimWorkSpec): void
 branches.close :: close(ctx: ScriptContext, spec: BranchCloseSpec): void
+branches.commandCatalog :: commandCatalog(ctx: ScriptContext): CommandCatalog
 branches.compareToBase :: compareToBase(ctx: ScriptContext, spec?: CompareToBaseSpec): CompareToBaseReviewResult
 branches.compareToBaseMetrics :: compareToBaseMetrics(ctx: ScriptContext, spec?: CompareToBaseMetricsSpec): CompareToBaseMetricsResult
 branches.confirmQuestionResolution :: confirmQuestionResolution(ctx: ScriptContext, spec: BranchConfirmQuestionResolutionSpec): void

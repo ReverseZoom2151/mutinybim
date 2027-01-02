@@ -32,7 +32,7 @@ describe("search: a namespace's own name finds its functions", () => {
     expect(names("branches.*", 3).sort()).toEqual([
       "branches.create", "branches.checkout", "branches.proposeMerge", "branches.approveMerge", "branches.reverseMerge", "branches.reopen", "branches.close",
       "branches.list", "branches.current", "branches.status", "branches.rebaseFromMain", "branches.rebase",
-      "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges",
+      "branches.mergeInto", "branches.ownRevisions", "branches.commandCatalog", "branches.undo", "branches.discardChanges",
       "branches.modelAccess", "branches.reconcile", "branches.reconciliationUpdates", "branches.reconcileModel",
       "branches.approvals", "branches.setApprovals", "branches.reviewRules", "branches.setReviewRules", "branches.questions", "branches.orderedVariants", "branches.compareToBase", "branches.compareToBaseMetrics", "branches.savedVersionGuard",
       "branches.coordination", "branches.coordinationPolicy", "branches.setCoordinationPolicy",
