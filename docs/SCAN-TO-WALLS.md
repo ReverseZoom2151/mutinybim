@@ -37,6 +37,11 @@ rotation for a scan already aligned to the model. Otherwise enter the turn
 about Z in degrees and the offsets in model millimeters. The kernel applies
 the turn first. Select **Load points** and check the count and sample spacing.
 
+For LAS point formats 2, 3, 5, 7, 8 and 10, **Use scan colors** shows
+each retained point in its own color. It treats the high byte of each
+16-bit RGB channel as sRGB. Clear the checkbox to see all points in
+the theme color. Other formats use the theme color automatically.
+
 The viewer draws one point per retained sample. Use **See through surfaces**
 to find points behind a wall. Adjust point size and opacity, hide the sample
 to compare against the model, or remove it. The overlay is outside selection,
@@ -59,7 +64,7 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
 ```
 
 - `building.scanLinks(ctx)`: the linked clouds, without points.
-- `building.scanOverlay(ctx, { link })` returns that metadata and the sampled XYZ triples in model millimeters. Run `npm run example -- scan-overlay` for a bounded comparison.
+- `building.scanOverlay(ctx, { link })` returns that metadata and the sampled XYZ triples in model millimeters. When available, `colorsRgb` holds RGB bytes in the same order. Run `npm run example -- scan-overlay` for a bounded comparison.
 - `building.scanSlice(ctx, { link, at, thickness, level })`: a horizontal cut.
 - `building.fitWalls(ctx, cut, spec)`: straight wall candidates, longest first.
   Each has `from`, `to` and `thickness` for `building.wall`. When the scan saw

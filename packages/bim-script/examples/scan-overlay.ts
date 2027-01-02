@@ -18,6 +18,7 @@ export default defineScript({
       link: overlay.link, synthetic: overlay.synthetic, sourceUnits: overlay.units,
       sourcePoints: overlay.pointCount, samplePoints: overlay.samplePoints,
       boundsMm: overlay.boundsMm, firstPointMm: overlay.pointsMm.slice(0, 3),
+      firstColorRgb: overlay.colorsRgb?.slice(0, 3) ?? null,
     });
   },
 });

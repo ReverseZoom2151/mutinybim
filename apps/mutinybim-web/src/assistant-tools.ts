@@ -69,7 +69,7 @@ import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
 import { linkedScriptCheck } from "./linked-script-check";
 import { startToolCall } from "./loop-delay";
 import { OpenCalls } from "./open-calls";
-import { callsIn, SessionWork } from "./session-work";
+import { callsIn, SessionWork, sweepSessions } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
@@ -553,14 +553,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return { model: { ...found.model, name: `${found.model.name} · ${copy.name}` }, access: copy.canWrite ? "edit" : "view" };
   }
 
+  let sweeping = false;
   const sweep = setInterval(() => {
-    if (closing) return;
+    if (closing || sweeping) return;
+    sweeping = true;
     void track((async () => {
-      const cutoff = Date.now() - SESSION_IDLE_MS;
-      for (const [id, s] of sessions) {
-        if ((s.lastSeen < cutoff && !work.busy(s.server)) || !(await db.assistantGrantExists(s.grantId))) await closeSession(id);
+      try {
+        await sweepSessions(sessions, work, Date.now() - SESSION_IDLE_MS, db, closeSession);
+        if (!closing) await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
+      } finally {
+        sweeping = false;
       }
-      await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
     })().catch((err: unknown) => console.error("[mutinybim-web] assistant session sweep failed", { err })));
   }, 60_000);
   sweep.unref();

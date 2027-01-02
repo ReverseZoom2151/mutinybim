@@ -2044,6 +2044,7 @@ describe("createShowcaseDemoModel", () => {
       "G-478",
       "G-479",
       "G-480",
+      "G-481",
       "G-499",
       "G-700",
       "G-704",
@@ -2212,6 +2213,7 @@ describe("createShowcaseDemoModel", () => {
       "M-732",
       "M-733",
       "M-734",
+      "M-740",
       "M-794",
       "P-001",
       "P-101",
@@ -2709,6 +2711,10 @@ describe("createShowcaseDemoModel", () => {
         // Three bays, each drawn before its move and where it stops. bim-script's showcase-moves test checks the distances.
         const svg = sceneToSvg(scene);
         for (const mark of ["FORKLIFT-A", "RAIL-A", "DOOR-A", "COLUMN-A", "TRUCK-A", "PALLET-A1", "6,000 mm", "50.194", "1,930.482"]) expect(joined(svg)).toContain(drawingCaps(mark));
+      } else if (sh.number === "M-740") {
+        // The skid in seven steps, and where its wiring disagrees. bim-script's showcase-take-apart test asks for the order.
+        const svg = sceneToSvg(scene);
+        for (const said of ["AN ORDER FOR REVIEW", "Set the frame", "Controller and strainer", "WHERE THE WIRING DISAGREES"]) expect(joined(svg)).toContain(drawingCaps(said));
       } else if (sh.number === "G-452") {
         // The yard, from above and in plan, with the two stops bim-script's showcase-yard test asks Moves for. Its race is in the view people walk in.
         const svg = sceneToSvg(scene);
@@ -2790,7 +2796,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-477") {
         // bim-script's trailer-hitch-check test replays these answers.
         const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const text of ["WITHIN", "OUTSIDE", "NOT PROVEN", "25.34°", "DECLARED LIMIT 0.3 RAD"]) expect(svg).toContain(text);
+        for (const text of ["WITHIN", "OUTSIDE", "NOT PROVEN", "25.34°", "DECLARED LIMIT 0.3 RAD", "HITCH 2.2 m BEHIND IT", "43.32°", "SECOND JOINT", "DECLARED LIMIT 0.6 RAD"]) expect(svg).toContain(text);
       } else if (sh.number === "G-479") {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["DECLARED START POSES", "Remote post: Clear", "Diagonal post: Blocked", "check-vehicle-steer"]) expect(printed).toContain(drawingCaps(text));
@@ -2803,6 +2809,11 @@ describe("createShowcaseDemoModel", () => {
         // The dumper from G-452, twice. bim-script's wheel-loads test works the recorded loads out again.
         const printed = joined(sceneToSvg(scene)).replace(/\u00a0/g, " ");
         for (const text of ["WHEELS-1", "WHEELS-2", "Front left", "4.0 to 24.1", "MET", "NOT PROVEN", "SHORT", "never an even split"]) expect(printed).toContain(drawingCaps(text));
+        for (const show of [model, showcaseInUnits(model, "metric")]) expect(sheetProof(show, sh.id, { projectName: "Showcase" }).findings).toEqual([]);
+      } else if (sh.number === "G-481") {
+        // bim-script's hill-tow test works the recorded answers out again.
+        const printed = joined(sceneToSvg(scene)).replace(/\u00a0/g, " ");
+        for (const text of ["HILL-2", "TOW-2", "Rear axle drives, trailer", "0.25 to 0.36", "MET", "NOT PROVEN", "There is no table of surfaces"]) expect(printed).toContain(drawingCaps(text));
         for (const show of [model, showcaseInUnits(model, "metric")]) expect(sheetProof(show, sh.id, { projectName: "Showcase" }).findings).toEqual([]);
       } else if (sh.number === "G-499") {
         const printed = joined(sceneToSvg(scene)).replace(/\u00a0/g, " ");

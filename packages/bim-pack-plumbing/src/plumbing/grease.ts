@@ -190,6 +190,20 @@ export type GreaseRoute =
   | { readonly kind: "bypasses"; readonly toId: ElementId | null; readonly how: "drawn" | "named"; readonly belowInterceptor: ElementId | null }
   | { readonly kind: "not_routed" };
 
+/** A connector-specific load may use only that drain's pipe and bowl values. */
+export function greaseDrainScope(elements: Elements, part: PartInstance, lp: LoadPointElement) {
+  const type = elements[part.typeId];
+  if (type?.kind !== "part_type") return { connectors: [], allowPartValues: false };
+  const anchor = loadAnchorOf(lp);
+  const only = anchor.kind === "part" && anchor.partId === part.id ? anchor.connector : undefined;
+  const drains = systemKindsServedBy("grease_interceptor");
+  const connectors = resolveConnectors(type.definition, part.values, only).filter(c => drains.includes(c.systemKind));
+  // Whole-fixture quantities cannot tell us which bowls belong to each separate drain.
+  const allowPartValues = only === undefined || (connectors.length === 1 &&
+    !type.definition.connectors.some(c => c.id !== only && drains.includes(c.systemKind)));
+  return { connectors, allowPartValues };
+}
+
 /** The pipe a load drains from: its run end, or its fixture's sanitary or grease waste connection when that is piped. */
 function drainStartOf(elements: Elements, lp: LoadPointElement): ElementId | null {
   const a = loadAnchorOf(lp);
@@ -197,11 +211,7 @@ function drainStartOf(elements: Elements, lp: LoadPointElement): ElementId | nul
   const partId = lp.attachedPartId ?? (a.kind === "part" ? a.partId : undefined);
   const part = partId ? elements[partId] : undefined;
   if (part?.kind !== "part") return null;
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
-  const drains = systemKindsServedBy("grease_interceptor");
-  for (const c of resolveConnectors(type.definition, part.values)) {
-    if (!drains.includes(c.systemKind)) continue;
+  for (const c of greaseDrainScope(elements, part, lp).connectors) {
     const link = part.links?.[c.id];
     if (link && elements[link.elementId]) return link.elementId;
   }

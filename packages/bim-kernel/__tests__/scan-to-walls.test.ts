@@ -308,3 +308,37 @@ describe("fitting horizontal planes and wall openings", () => {
     expect(fit.openings[1]!.sillMm).toBeGreaterThan(750);
   });
 });
+
+test.each([
+  [0, 20, 0], [1, 28, 0], [2, 26, 20], [3, 34, 28], [4, 57, 0], [5, 63, 28],
+  [6, 30, 0], [7, 36, 30], [8, 38, 30], [9, 59, 0], [10, 67, 30],
+] as const)("LAS format %i reads RGB only at its declared offset, ignoring NIR and extra bytes", (fmt, length, offset) => {
+  const src = writeLas12([[1, 2, 3]]);
+  const bytes = new Uint8Array(375 + length + 6);
+  bytes.set(src.subarray(0, 227));
+  bytes.set(src.subarray(227), 375);
+  const data = new DataView(bytes.buffer);
+  data.setUint8(25, 4);
+  data.setUint16(6, 16, true);
+  data.setUint16(94, 375, true);
+  data.setUint32(96, 375, true);
+  data.setUint8(104, fmt);
+  data.setUint16(105, length + 6, true);
+  data.setUint32(107, 0, true);
+  data.setBigUint64(247, 1n, true);
+  bytes.fill(99, 395);
+  if (offset) bytes.set([10, 233, 0, 128, 255, 0], 375 + offset);
+  const cloud = readScanCloud(bytes, LINK);
+  expect(cloud.points).toEqual([1000, 2000, 3000]);
+  if (offset) expect(cloud).toMatchObject({ colorsRgb: [233, 128, 0] });
+  else expect(cloud).not.toHaveProperty("colorsRgb");
+});
+
+it("keeps the first point's RGB through repeated grid doubling", () => {
+  const xyz: [number, number, number][] = Array.from({ length: 800 }, (_, i) => [i * 0.02, 0, 0]);
+  const colorsRgb = xyz.flatMap((_, i) => [i % 256, 70, 20]);
+  const scan = readScanCloud(writeLas12(xyz, { colorsRgb }), LINK, { samplePoints: 100 });
+  expect(scan.voxelMm).toBeGreaterThanOrEqual(160);
+  expect(scan.colorsRgb).toEqual(scan.points.flatMap((x, i) => i % 3 === 0 ? [(x / 20) % 256, 70, 20] : []));
+  expect(() => writeLas12(xyz, { colorsRgb: [] })).toThrow(/RGB/);
+});
