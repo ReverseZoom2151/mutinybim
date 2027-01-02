@@ -3,7 +3,7 @@
  * The shortest order to visit a set of points from a fixed start: an open path
  * that ends anywhere, an open path to a fixed end, or a closed loop back to the
  * start. Distances are straight (Euclidean) or square-run (rectilinear: the
- * sum of the runs along x, y and z, as a wire or pipe run square to the axes
+ * sum of the runs along x, y and z, as a route kept square to the axes
  * would go).
  *
  * Written from the textbook algorithms:
@@ -30,7 +30,7 @@ export interface VisitPoint {
 }
 
 export interface VisitOrderInput {
-  /** Where the route starts: a panel, a source, a riser. Always first. */
+  /** Where the route starts, such as a source or a supply point. Always first. */
   readonly start: VisitPoint;
   /** The points to visit, each once. */
   readonly points: readonly VisitPoint[];
