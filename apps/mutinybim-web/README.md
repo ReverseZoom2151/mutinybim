@@ -2134,6 +2134,54 @@ the same grant can still use the file ID. The approval page loads the picture
 through an authenticated route. Applying checks the grant, release, permissions
 and current versions again, then saves the approved image beside the walk.
 
+### Share an original DWG or DXF through hosted MCP
+
+On a native model with file storage enabled, ask for
+`bim_script_reference({topic:"cad-upload"})`. The hosted script stores an
+original drawing in Files. It checks framing, verifies the complete digest and
+reads back the stored bytes before committing. It does not parse drawing
+entities, follow external references, create an underlay or modify geometry.
+
+Use Main with edit access. Files span all branches. Explicitly select
+`editors` for owners and editors or `all` to include viewers. Review the
+source file for private layers and metadata before sharing. Every CAD upload
+requires a new approval, even when the owner enabled standing PDF permission.
+The returned asset reference identifies the stored file.
+
+The following client helper takes an original Node Buffer up to 32 MiB.
+Use the same account, grant, model, name, audience and digest if reconnecting.
+Complete the transfer within ten minutes. Here `call` returns the JSON body of
+each tool response.
+
+```js
+import { createHash } from "node:crypto";
+
+async function previewCad(call, model_id, name, bytes, audience = "editors") {
+  const script = { key: "host.cad-upload", version: "1" };
+  const target = { model_id, branch: "main", script };
+  const check = await call("bim_check_output", target);
+  if (!check.ok) throw new Error(check.message);
+  const expectedDigest = "sha384:" + createHash("sha384").update(bytes).digest("hex");
+  const shared = { name, audience, totalBytes: String(bytes.length), expectedDigest };
+  let progress = {};
+  for (let n = 0; n < bytes.length; n += 2 * 1024 ** 2) {
+    const chunk = bytes.subarray(n, n + 2 * 1024 ** 2);
+    const values = { ...shared, ...progress };
+    chunk.toString("base64").match(/.{1,400}/g).forEach((part, i) => { values["part" + i] = part });
+    const reply = await call("bim_run_script", { ...target, values });
+    if (reply.status === "preview") return reply;
+    if (reply.status !== "receiving") throw new Error(reply.message);
+    progress = { upload: reply.upload, offset: reply.offset };
+  }
+  throw new Error("No completed preview");
+}
+```
+
+Show the file name, audience, byte count and digest. Request approval for
+that exact preview and send its unchanged `apply_with.args` to
+`bim_apply_output` within 30 minutes. A receipt marked `saved` confirms
+storage. A pending or unconfirmed response requires checking Files first.
+
 ### Share a PDF through hosted MCP
 
 On hosts with file uploads enabled, call `bim_script_reference({topic:"pdf-upload"})`.

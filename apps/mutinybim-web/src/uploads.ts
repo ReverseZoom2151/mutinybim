@@ -91,7 +91,7 @@ export type UploadBackend = {
 } & ({ store: ObjectStore; managed?: never } | { managed: ManagedFiles; store?: never });
 export type HostedUploads = ReturnType<typeof createUploads>;
 /** What the web routes use. A host's own uploads needn't keep the files a model's records name. */
-export type WebUploads = Omit<HostedUploads, "content" | "contentReady" | "savePdf" | "folders"> & Partial<Pick<HostedUploads, "savePdf" | "folders">>;
+export type WebUploads = Omit<HostedUploads, "content" | "contentReady" | "savePdf" | "saveCad" | "folders"> & Partial<Pick<HostedUploads, "savePdf" | "saveCad" | "folders">>;
 /** What `web_reserve_model_content` names every file a model's records name, so it is never taken for an upload. No upload can have it: theirs have a dot. */
 const NOT_CONTENT = "neq.model-content";
 /** PostgREST's answers for a function, and a column, that the database doesn't have. */
@@ -230,6 +230,30 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
     // Its rows went with the model, and `reap` clears the bytes.
     async remove() {},
   };
+  /** Publish already approved drawing bytes without ever handing the assistant a signed storage URL. */
+  const drawingWriter = (extension: RegExp) => async (user: string, model: string, name: string, bytes: Uint8Array, authorized: () => Promise<boolean>, audience: UploadAudience = "all") => {
+    const input = uploadInput.parse({ name, size: bytes.byteLength, audience });
+    if (!extension.test(input.name) || input.category !== "drawing" || !await authorized()) return null;
+    const bucket = await personal?.active(user);
+    const selected = bucket ? await backend("personal-" + bucket.id) : current;
+    const { id, result } = await reserve(user, model, input.name, input.size, input.category, undefined, selected.id, input.audience);
+    if (result !== "reserved") return result === "full" ? "full" as const : null;
+    let saved = false;
+    try {
+      if (!await authorized()) return null;
+      const written = selected.managed
+        ? await selected.managed.put(id, input.size, (async function* () { yield bytes; })(), authorized)
+        : !valueOrThrow(await selected.store.put(id, bytes, { ifAbsent: true, contentType: "application/octet-stream" })).existed;
+      if (!written || !await authorized()) return null;
+      const read = await contentBytes({ id, size_bytes: input.size, storage_backend_id: selected.id });
+      if (!read || !Buffer.from(bytes).equals(read) || !await authorized()) return null;
+      saved = await commit(user, id, selected.id, input.size);
+      return saved ? { id } : null;
+    } finally {
+      // The same cleanup as a content save. No signed PUT was issued. Never delete a committed row.
+      if (!saved) await releaseContent({ id, backendId: selected.id }, model);
+    }
+  };
   return {
     content,
     folders: uploadFolders(db),
@@ -280,30 +304,8 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
       const parsed = row.parse(item);
       return canReadUpload(parsed.audience, access) ? parsed : null;
     },
-    /** Publish already approved PDF bytes without ever handing the assistant a signed storage URL. */
-    async savePdf(user: string, model: string, name: string, bytes: Uint8Array, authorized: () => Promise<boolean>, audience: UploadAudience = "all") {
-      const input = uploadInput.parse({ name, size: bytes.byteLength, audience });
-      if (!/\.pdf$/i.test(input.name) || input.category !== "drawing" || !await authorized()) return null;
-      const bucket = await personal?.active(user);
-      const selected = bucket ? await backend("personal-" + bucket.id) : current;
-      const { id, result } = await reserve(user, model, input.name, input.size, input.category, undefined, selected.id, input.audience);
-      if (result !== "reserved") return result === "full" ? "full" as const : null;
-      let saved = false;
-      try {
-        if (!await authorized()) return null;
-        const written = selected.managed
-          ? await selected.managed.put(id, input.size, (async function* () { yield bytes; })(), authorized)
-          : !valueOrThrow(await selected.store.put(id, bytes, { ifAbsent: true, contentType: "application/octet-stream" })).existed;
-        if (!written || !await authorized()) return null;
-        const read = await contentBytes({ id, size_bytes: input.size, storage_backend_id: selected.id });
-        if (!read || !Buffer.from(bytes).equals(read) || !await authorized()) return null;
-        saved = await commit(user, id, selected.id, input.size);
-        return saved ? { id } : null;
-      } finally {
-        // The same cleanup as a content save. No signed PUT was issued. Never delete a committed row.
-        if (!saved) await releaseContent({ id, backendId: selected.id }, model);
-      }
-    },
+    savePdf: drawingWriter(/\.pdf$/i),
+    saveCad: drawingWriter(/\.(?:dwg|dxf)$/i),
     async start(user: string, model: string, input: z.infer<typeof uploadInput>) {
       if (!input.category) return null;
       const bucket = await personal?.active(user);

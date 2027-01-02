@@ -1115,6 +1115,8 @@ test("hosted upload folders filter reads and approve each shared Files change ag
 test("hosted PDF uploads require approval by default and respect an owner grant on one connection and model", async () => {
   await app?.close();
   const original = await readFile(path.resolve("packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf"));
+  const dxf = Buffer.from("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n");
+  const cadDigest = "sha384:" + createHash("sha384").update(dxf).digest("hex");
   const digest = "sha384:" + createHash("sha384").update(original).digest("hex");
   const encoded = original.toString("base64");
   const values: Record<string, string> = { name: "sample.pdf" };
@@ -1127,7 +1129,9 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     if (pathname.includes("/bucket/")) return Response.json({ public: false });
     if (pathname.endsWith("/rpc/web_reserve_upload")) {
       const body = JSON.parse(String(init?.body));
-      if (body.p_model !== model || body.p_size !== original.length || body.p_category !== "drawing") return Response.json("denied");
+      const cad = body.p_name === "example.dxf";
+      if (body.p_model !== model || body.p_size !== (cad ? dxf : original).length || body.p_category !== "drawing" ||
+          body.p_audience !== (cad ? "editors" : "all")) return Response.json("denied");
       reserved = body.p_id;
       return Response.json("reserved");
     }
@@ -1172,6 +1176,16 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
   try {
     const call = async (name: string, args: Record<string, unknown>, who = client) =>
       JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const guide = await call("bim_script_reference", {});
+    expect(guide.read_more).toContain("pdf-upload|cad-upload");
+    expect((await call("bim_script_reference", { search: "files" })).hits.slice(0, 2))
+      .toMatchObject([{ name: "host.pdf-upload" }, { name: "host.cad-upload" }]);
+    expect(JSON.stringify(guide).length).toBeLessThan(7000);
+    for (const search of ["files", "project files", "PDF attachments", "attach files", "file upload", "upload files"]) {
+      expect((await call("bim_script_reference", { search })).hits[0].name).toBe("host.pdf-upload");
+    }
+    expect((await call("bim_script_reference", { search: "pdf-markup" })).hits.slice(0, 2))
+      .toMatchObject([{ name: "pdf-markup" }, { name: "host.pdf-upload" }]);
     const { script } = await call("bim_script_reference", { topic: "pdf-upload" });
     const target = { branch: "main", model_id: model, script };
     expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
@@ -1276,12 +1290,26 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(await call(tool, enabled.apply_with.args)).toMatchObject({ status: "saved", standingApproval: true, digest });
     expect(await call(tool, enabled.apply_with.args)).toMatchObject({ status: "refused" });
     expect(count).toBe(2);
+    // Standing PDF access cannot authorize a different file format or broaden the sharing scope.
+    const cad = await call("bim_script_reference", { topic: "cad-upload" });
+    expect(cad.script).toEqual({ key: "host.cad-upload", version: "1" });
+    const transfer = { ...target, script: cad.script, values: {
+      name: "example.dxf", part0: dxf.toString("base64"), expectedDigest: cadDigest, audience: "editors",
+    } };
+    expect(await call("bim_run_script", transfer, reader)).toMatchObject({ status: "refused" });
+    const review = await call("bim_run_script", transfer);
+    expect(review.standingApproval).toBeUndefined();
+    expect(JSON.stringify(review)).not.toContain(transfer.values.part0);
+    expect(await call(tool, review.apply_with.args)).toMatchObject({ status: "saved", audience: "editors", digest: cadDigest });
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain(cadDigest);
+    expect(objects.get(saved + "/0")).toEqual(Uint8Array.from(dxf));
     const pending = await call("bim_run_script", preview);
     expect((await post(pathForChoice, { model, previous, action: "ask" }, owner)).status).toBe(303);
     expect((await post(pathForChoice, permission, owner)).status).toBe(409);
     expect(await call(tool, pending.apply_with.args)).toMatchObject({ status: "refused" });
-    expect(asked).toHaveLength(1);
-    expect(count).toBe(2);
+    expect(asked).toHaveLength(2);
+    expect(count).toBe(3);
     expect(await settings()).toContain("Allow PDF uploads");
   } finally { await client.close(); await reader.close(); }
 }, 60_000);

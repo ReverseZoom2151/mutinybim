@@ -77,7 +77,8 @@ import { reconciliationScript, type ReconciliationHost } from "./reconciliation-
 import { uploadFolderScript, uploadFolderHelp, type UploadFolderHost } from "./upload-folder-script";
 import { coverUploadScript, coverHelp } from "./cover-upload-script";
 import { privateEstimateHelp, privateEstimateScript } from "./private-estimate-script";
-import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
+import { withPdfUploadHint } from "./pdf-upload-reference";
+import { pdfUploads, pdfHelp, cadHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { ifcLinks, ifcLinkHelp, type IfcLinkHost } from "./ifc-link-script";
 import { ModelAccessRefusal, type modelAccessActions } from "./model-access-actions";
@@ -1689,7 +1690,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return main?.modelId === model && (rule === "none" || rule === "none_including_merges") && await db.assistantGrantExists(grant.grantId);
       },
     }) : undefined;
-    const hostedHelp = [estimate && privateEstimateHelp, folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, coverUpload && coverHelp].filter(Boolean).join(" ");
+    const hostedHelp = [estimate && privateEstimateHelp, folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp, upload && options.pdfUpload?.saveCad && cadHelp, coverUpload && coverHelp].filter(Boolean).join(" ");
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
@@ -1752,6 +1753,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           const info = permissionReference(args, origin, person.id, grant.grantId, options.standingPermission);
           if (info) return info;
         }
+        if (name === "bim_script_reference" && upload) return withPdfUploadHint(args, await inner(args, extra), !!options.pdfUpload?.saveCad);
         const asked = given && typeof given.model_id === "string" ? given.model_id.trim().toLowerCase() : null;
         if (asked !== LIST_MODELS_WORD) {
           const more = name === "bim_model_summary" && asked?.match(/^list:([1-9][0-9]*)$/);
