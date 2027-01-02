@@ -28,7 +28,7 @@ export interface RasterOutlineOptions {
   readonly closingMm?: number;
   /** Douglas–Peucker tolerance, mm (default the larger of one cell and 0.0005 of the traced perimeter). */
   readonly simplifyMm?: number;
-  /** Most raster cells allowed (default 1,000,000). */
+  /** Most raster cells allowed (default and maximum 1,000,000). */
   readonly maxCells?: number;
 }
 
@@ -41,86 +41,78 @@ export interface RasterOutline {
   readonly cellMm: number;
 }
 
-/** Directions along cell edges: +x, +y, -x, -y. */
-const DX = [1, 0, -1, 0] as const;
-const DY = [0, 1, 0, -1] as const;
-
-/** Square max (dilate) or min (erode) filter of half-width `r` cells, separable, outside the grid counting as empty. */
-function filter(grid: Uint8Array, nx: number, ny: number, r: number, max: boolean): Uint8Array {
-  const pass = (src: Uint8Array, alongX: boolean): Uint8Array => {
+/** Sliding square window. Reverse the anchor on erosion so even widths do not translate the cloud. */
+function filter(grid: Uint8Array, nx: number, ny: number, width: number, dilate: boolean): Uint8Array {
+  const left = dilate ? Math.floor(width / 2) : width - 1 - Math.floor(width / 2);
+  const right = width - 1 - left;
+  const pass = (src: Uint8Array, lines: number, n: number, step: number, stride: number) => {
     const out = new Uint8Array(nx * ny);
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        let v = max ? 0 : 1;
-        for (let k = -r; k <= r; k++) {
-          const a = alongX ? i + k : i;
-          const b = alongX ? j : j + k;
-          const s = a < 0 || b < 0 || a >= nx || b >= ny ? 0 : (src[b * nx + a] ?? 0);
-          if (max ? s === 1 : s === 0) { v = max ? 1 : 0; break; }
-        }
-        out[j * nx + i] = v;
+    for (let line = 0; line < lines; line++) {
+      const start = line * stride;
+      let count = 0;
+      for (let k = 0; k < right; k++) count += src[start + k * step] ?? 0;
+      for (let k = 0; k < n; k++) {
+        if (k + right < n) count += src[start + (k + right) * step] ?? 0;
+        out[start + k * step] = (dilate ? count > 0 : count === width) ? 1 : 0;
+        if (k >= left) count -= src[start + (k - left) * step] ?? 0;
       }
     }
     return out;
   };
-  return pass(pass(grid, true), false);
+  return pass(pass(grid, ny, nx, 1, nx), nx, ny, nx, 1);
 }
 
 /**
- * Every boundary loop of the occupied cells, as grid-vertex corners. Each edge keeps the occupied cell on its left, so
- * outer boundaries run counter-clockwise and holes clockwise. Where two loops meet at a corner the trace turns left,
- * so cells touching only at a corner stay apart.
+ * Label edge-connected cells before tracing. Then a diagonal neighbour on a different slab stays
+ * separate, while a diagonal contact within this slab is an internal hole touching the perimeter.
+ * Walk only the outer ring, starting east along the first occupied cell's south edge. The empty
+ * padding around the closed grid guarantees safe neighbour reads. No per-edge adjacency graph.
  */
-function boundaryLoops(grid: Uint8Array, nx: number, ny: number): [number, number][][] {
-  const filled = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < ny && grid[j * nx + i] === 1;
-  const vw = nx + 1;
-  const key = (i: number, j: number) => j * vw + i;
-  // Outgoing edges per start vertex, at most two, each used once.
-  const out = new Map<number, { d: number; used: boolean }[]>();
-  const add = (i: number, j: number, d: number) => {
-    const k = key(i, j);
-    const list = out.get(k);
-    if (list) list.push({ d, used: false }); else out.set(k, [{ d, used: false }]);
-  };
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      if (!filled(i, j)) continue;
-      if (!filled(i, j - 1)) add(i, j, 0);
-      if (!filled(i + 1, j)) add(i + 1, j, 1);
-      if (!filled(i, j + 1)) add(i + 1, j + 1, 2);
-      if (!filled(i - 1, j)) add(i, j + 1, 3);
-    }
-  }
-  /** The edge out of a vertex for one arriving along `d`: left, else straight, else right. */
-  const next = (edges: readonly { d: number; used: boolean }[], d: number) => {
-    for (const want of [(d + 1) % 4, d, (d + 3) % 4]) {
-      const e = edges.find((x) => x.d === want);
-      if (e) return e;
-    }
-    return undefined;
-  };
-  const loops: [number, number][][] = [];
-  for (const s of [...out.keys()].sort((a, b) => a - b)) {
-    for (const start of out.get(s) ?? []) {
-      if (start.used) continue;
-      start.used = true;
-      let d = start.d;
-      let i = s % vw;
-      let j = Math.floor(s / vw);
-      const loop: [number, number][] = [[i, j]];
-      for (let guard = 0; guard < 4 * (nx + 1) * (ny + 1); guard++) {
-        i += DX[d] as number;
-        j += DY[d] as number;
-        const e = next(out.get(key(i, j)) ?? [], d);
-        if (!e || e.used) break;
-        e.used = true;
-        if (e.d !== d) loop.push([i, j]);
-        d = e.d;
+function largestRegion(grid: Uint8Array, nx: number) {
+  const labels = new Int32Array(grid.length);
+  const queue = new Int32Array(grid.length);
+  const aheadLeft = [0, -1, -nx - 1, -nx] as const;
+  const aheadRight = [-nx, 0, -1, -nx - 1] as const;
+  const neighbours = [1, nx, -1, -nx] as const;
+  let selected = 0;
+  let bestArea = 0;
+  let outline: ScanOutlinePoint[] = [];
+  for (let first = 0; first < grid.length; first++) {
+    if (!grid[first] || labels[first]) continue;
+    const label = first + 1;
+    queue[0] = first;
+    labels[first] = label;
+    let n = 1;
+    for (let k = 0; k < n; k++) {
+      for (const step of neighbours) {
+        const cell = (queue[k] ?? 0) + step;
+        if (!grid[cell] || labels[cell]) continue;
+        labels[cell] = label;
+        queue[n++] = cell;
       }
-      if (loop.length >= 4) loops.push(loop);
+    }
+    const ring: ScanOutlinePoint[] = [];
+    let at = first;
+    let d: 0 | 1 | 2 | 3 = 0;
+    do {
+      at += neighbours[d];
+      // Keep this region on the left. Follow the exterior past any corner-touching hole.
+      const turn = labels[at + aheadRight[d]] === label ? -1 : labels[at + aheadLeft[d]] === label ? 0 : 1;
+      if (turn !== 0) {
+        ring.push({ x: at % nx, y: Math.floor(at / nx) });
+        d = ((d + turn + 4) % 4) as 0 | 1 | 2 | 3;
+      }
+    } while (at !== first || d !== 0);
+    const area = signedPolygonArea(ring);
+    if (area > bestArea) {
+      bestArea = area;
+      selected = label;
+      const start = ring.pop();
+      if (start) ring.unshift(start); // start at the component's first cell
+      outline = ring;
     }
   }
-  return loops;
+  return { outline, labels, selected };
 }
 
 /** Corners that repeat the one before or sit on a straight line between their neighbours, taken out. */
@@ -146,11 +138,20 @@ function tidy(ring: readonly ScanOutlinePoint[]): ScanOutlinePoint[] {
  * points, the options are out of range or no region with three corners is found. Deterministic.
  */
 export function rasterOutline(points: readonly ScanOutlinePoint[], options: RasterOutlineOptions = {}): RasterOutline | null {
+  return rasterOutlineRegion(points, options)?.fit ?? null;
+}
+
+/** Internal: the plane fit must use only the samples of the selected connected component. */
+export function rasterOutlineRegion(points: readonly ScanOutlinePoint[], options: RasterOutlineOptions): {
+  fit: RasterOutline;
+  samples: number[];
+} | null {
   const requestedCell = options.cellMm ?? 100;
   const closingMm = options.closingMm ?? 500;
   const maxCells = options.maxCells ?? 1_000_000;
-  if (!points.length || !(requestedCell > 0) || !(closingMm >= 0) || !(maxCells >= 16)) return null;
-  if (options.simplifyMm !== undefined && !(options.simplifyMm >= 0)) return null;
+  if (!points.length || !Number.isFinite(requestedCell) || requestedCell <= 0 || !Number.isFinite(closingMm) || closingMm < 0) return null;
+  if (!Number.isSafeInteger(maxCells) || maxCells < 16 || maxCells > 1_000_000) return null;
+  if (options.simplifyMm !== undefined && (!Number.isFinite(options.simplifyMm) || options.simplifyMm < 0)) return null;
   let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
   for (const p of points) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
@@ -161,42 +162,40 @@ export function rasterOutline(points: readonly ScanOutlinePoint[], options: Rast
   }
   if (!(maxX >= minX) || !(maxY >= minY)) return null;
   let cell = requestedCell;
-  let r = 0;
+  let width = 1;
   let nx = 0;
   let ny = 0;
   for (let tries = 0; tries < 64; tries++) {
-    r = Math.max(0, Math.round(closingMm / cell / 2));
-    const pad = r + 1;
+    width = Math.max(1, Math.floor(closingMm / cell));
+    const pad = Math.floor(width / 2) + 1;
     nx = Math.floor((maxX - minX) / cell) + 1 + 2 * pad;
     ny = Math.floor((maxY - minY) / cell) + 1 + 2 * pad;
     if (nx * ny <= maxCells) break;
     cell *= Math.sqrt((nx * ny) / maxCells) * 1.01;
   }
-  if (nx * ny > maxCells) return null;
-  const pad = r + 1;
+  if (!Number.isFinite(cell) || !(nx * ny <= maxCells)) return null;
+  const pad = Math.floor(width / 2) + 1;
   let grid: Uint8Array = new Uint8Array(nx * ny);
-  for (const p of points) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-    const i = Math.floor((p.x - minX) / cell) + pad;
-    const j = Math.floor((p.y - minY) / cell) + pad;
-    grid[j * nx + i] = 1;
-  }
-  if (r > 0) grid = filter(filter(grid, nx, ny, r, true), nx, ny, r, false);
+  const index = (p: ScanOutlinePoint) =>
+    (Math.floor((p.y - minY) / cell) + pad) * nx + Math.floor((p.x - minX) / cell) + pad;
+  for (const p of points) if (Number.isFinite(p.x) && Number.isFinite(p.y)) grid[index(p)] = 1;
+  if (width > 1) grid = filter(filter(grid, nx, ny, width, true), nx, ny, width, false);
 
-  let best: ScanOutlinePoint[] | null = null;
-  let bestArea = 0;
-  for (const loop of boundaryLoops(grid, nx, ny)) {
-    // Held to the points' own extent: a cell edge can sit up to a cell past the last point.
-    const ring = tidy(loop.map(([i, j]) => ({
-      x: Math.min(maxX, Math.max(minX, minX + (i - pad) * cell)),
-      y: Math.min(maxY, Math.max(minY, minY + (j - pad) * cell)),
-    })));
-    if (ring.length < 3) continue;
-    const area = signedPolygonArea(ring);
-    if (area > bestArea) { bestArea = area; best = ring; }
+  const { outline, labels, selected } = largestRegion(grid, nx);
+  if (!selected) return null;
+  const samples: number[] = [];
+  let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+  for (const [k, p] of points.entries()) {
+    if (labels[index(p)] !== selected) continue;
+    samples.push(k);
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
   }
-  if (!best) return null;
-
+  const best = tidy(outline.map(({ x, y }) => ({
+    x: Math.min(x1, Math.max(x0, minX + (x - pad) * cell)),
+    y: Math.min(y1, Math.max(y0, minY + (y - pad) * cell)),
+  })));
+  if (best.length < 3) return null;
   let perimeter = 0;
   for (let k = 0; k < best.length; k++) {
     const a = best[k] as ScanOutlinePoint;
@@ -204,14 +203,14 @@ export function rasterOutline(points: readonly ScanOutlinePoint[], options: Rast
     perimeter += Math.hypot(b.x - a.x, b.y - a.y);
   }
   const tol = options.simplifyMm ?? Math.max(cell, 0.0005 * perimeter);
-  let ring = best;
-  if (tol > 0 && ring.length > 3) {
-    const simplified = tidy(simplifyClosedRing(ring, tol));
-    if (simplified.length >= 3 && signedPolygonArea(simplified) > 0 && !areaRingsProblem(simplified)) ring = simplified;
+  const rounded = (ring: readonly ScanOutlinePoint[]): ScanOutlinePoint[] =>
+    tidy(ring.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })));
+  const candidates = tol > 0 && best.length > 3 ? [simplifyClosedRing(best, tol), best] : [best];
+  for (const candidate of candidates) {
+    const outlineMm = rounded(candidate);
+    if (outlineMm.length < 3 || areaRingsProblem(outlineMm)) continue;
+    const areaMm2 = Math.round(signedPolygonArea(outlineMm));
+    if (areaMm2 > 0) return { fit: { outlineMm, areaMm2, cellMm: cell }, samples };
   }
-  const rounded = tidy(ring.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })));
-  if (rounded.length < 3) return null;
-  const areaMm2 = Math.round(Math.abs(signedPolygonArea(rounded)));
-  if (!(areaMm2 > 0)) return null;
-  return { outlineMm: rounded, areaMm2, cellMm: cell };
+  return null;
 }

@@ -12,7 +12,7 @@ import type { PathPlacement } from "../placement/geometric";
 import { pathLength, pointAtStation, stationOfPoint } from "../placement/geometric-math";
 import { wallProfileAt } from "../placement/wall-span";
 import type { WallBodyPoint } from "../types";
-import { rasterOutline } from "./third-party/scan-outline";
+import { rasterOutlineRegion } from "./third-party/scan-outline";
 
 /** A horizontal cut through a cloud's sample: x y pairs in model mm. */
 export interface ScanCut {
@@ -692,12 +692,29 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
     }
     if (kept.length < minPoints) continue;
 
-    // Fit plane elevation (mean of kept inliers) and RMS vertical residual.
+    // Select the connected samples before estimating the elevation and support. A detached patch
+    // must not move the retained slab, inflate confidence or decide whether it is a ceiling.
+    const region = options.outline === "raster"
+      ? rasterOutlineRegion(kept.map((idx) => ({ x: (points[3 * idx] ?? 0), y: (points[3 * idx + 1] ?? 0) })), {
+        cellMm: options.outlineCellMm ?? 100, closingMm: options.outlineClosingMm ?? 500,
+      })
+      : null;
+    const samples = region ? region.samples.map((k) => kept[k]).filter((idx): idx is number => idx !== undefined) : kept;
+    if (samples.length < minPoints) continue;
+    if (region) {
+      const cells = new Set(samples.map((idx) =>
+        cellKey(Math.floor((points[3 * idx] ?? 0) / gridCellMm), Math.floor((points[3 * idx + 1] ?? 0) / gridCellMm))));
+      surfaceCells = 0;
+      for (const key of cells) if (surfaceKeys.has(key)) surfaceCells++;
+      if (surfaceCells / cells.size < 0.35) continue;
+    }
+
+    // Fit plane elevation (mean of samples inliers) and RMS vertical residual.
     let zSum = 0;
     let minX = Infinity; let maxX = -Infinity;
     let minY = Infinity; let maxY = -Infinity;
     const pts2: Pt2[] = [];
-    for (const idx of kept) {
+    for (const idx of samples) {
       const x = points[3 * idx] ?? 0;
       const y = points[3 * idx + 1] ?? 0;
       const z = points[3 * idx + 2] ?? 0;
@@ -706,27 +723,24 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
-      pts2.push({ x, y });
+      if (!region) pts2.push({ x, y });
     }
-    const zMean = zSum / kept.length;
+    const zMean = zSum / samples.length;
     let sqErr = 0;
-    for (const idx of kept) {
+    for (const idx of samples) {
       const d = (points[3 * idx + 2] ?? 0) - zMean;
       sqErr += d * d;
     }
-    const residual = Math.sqrt(sqErr / kept.length);
+    const residual = Math.sqrt(sqErr / samples.length);
 
-    const raster = options.outline === "raster"
-      ? rasterOutline(pts2, { cellMm: options.outlineCellMm ?? 100, closingMm: options.outlineClosingMm ?? 500 })
-      : null;
     const simplifyTol = Math.min(35, Math.max(15, binHeightMm * 0.5));
-    let outline = raster ? [...raster.outlineMm] : simplifyConvexLoop(convexHull2(pts2), simplifyTol);
+    let outline = region ? [...region.fit.outlineMm] : simplifyConvexLoop(convexHull2(pts2), simplifyTol);
     if (outline.length < 3) {
       const x0 = round(minX); const y0 = round(minY);
       const x1 = round(maxX); const y1 = round(maxY);
       outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
     }
-    const areaMm2 = round(polygonArea2(outline));
+    const areaMm2 = region?.fit.areaMm2 ?? round(polygonArea2(outline));
     const cellAreaMm2 = gridCellMm * gridCellMm;
     const occupiedAreaMm2 = surfaceCells * cellAreaMm2;
     if (areaMm2 < minAreaMm2 || occupiedAreaMm2 < minAreaMm2 * 0.25) continue;
@@ -754,13 +768,13 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
 
     const rFactor = Math.max(0, 1 - residual / halfBand);
     const fillFactor = Math.min(1, occupiedAreaMm2 / Math.max(areaMm2, 1));
-    const supportFactor = Math.min(1, kept.length / Math.max(minPoints * 2, 40));
+    const supportFactor = Math.min(1, samples.length / Math.max(minPoints * 2, 40));
     const confidence = round(Math.max(0, Math.min(1, rFactor * (0.4 + 0.4 * fillFactor + 0.2 * supportFactor))), 2);
 
     candidates.push({
       elevationMm: round(zMean),
       residualMm: round(residual, 1),
-      pointCount: kept.length,
+      pointCount: samples.length,
       boundsMm: {
         min: { x: round(minX), y: round(minY) },
         max: { x: round(maxX), y: round(maxY) },

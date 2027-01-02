@@ -4,4 +4,4 @@ export * from "./scan-compare";
 export * from "./control-list";
 export * from "./benchmark-terrain";
 export * from "./underlay-control-review";
-export * from "./third-party/scan-outline";
+export { rasterOutline, type ScanOutlinePoint, type RasterOutlineOptions, type RasterOutline } from "./third-party/scan-outline";

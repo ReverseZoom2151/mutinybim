@@ -3,7 +3,7 @@
  *
  * #5279 slice 4: a raster outline keeps a slab's inside corners, where the convex hull bridges them.
  */
-import { fitHorizontalPlaneCandidates, rasterOutline, readScanCloud, writeLas12, type ScanLink } from "../src";
+import { areaRingsProblem, fitHorizontalPlaneCandidates, rasterOutline, readScanCloud, writeLas12, type ScanLink } from "../src";
 
 function seeded(seed: number) {
   let a = seed >>> 0;
@@ -104,6 +104,47 @@ describe("a raster outline of a slab", () => {
     // Without closing the 300 mm grid is separate cells: the largest region is the 1 m square.
     const open = rasterOutline(pts, { cellMm: 100, closingMm: 0 });
     expect(open!.outlineMm.every((p) => p.x >= 7000)).toBe(true);
+  });
+
+  it("uses the stated width and fits only the selected component, including its height and extents", () => {
+    const slab = (x0: number, width: number, z: number) => {
+      const out: number[] = [];
+      for (let x = x0; x <= x0 + width; x += 100) for (let y = 0; y <= 2000; y += 100) out.push(x, y, z);
+      return out;
+    };
+    const first = slab(0, 2000, 0);
+    for (const width of [400, 500]) {
+      const options = { outline: "raster" as const, outlineClosingMm: width };
+      const alone = fitHorizontalPlaneCandidates(first, options);
+      expect(alone[0]).toMatchObject({ pointCount: 441, areaMm2: 4_000_000, elevationMm: 0 });
+      const separate = [...first, ...slab(2100 + width, 1000, 10)];
+      expect(fitHorizontalPlaneCandidates(separate, options)).toEqual(alone);
+      expect(fitHorizontalPlaneCandidates(separate, { ...options, minPoints: 500 })).toEqual([]);
+      const joined = [...first, ...slab(2000 + width, 1000, 10)];
+      expect(fitHorizontalPlaneCandidates(joined, options)[0]?.pointCount).toBe(672);
+    }
+  });
+
+  it("traces past a void touching the outer corner without returning a self-touching floor", () => {
+    const pts: { x: number; y: number }[] = [];
+    for (let y = 0; y < 12; y++) for (let x = 0; x < 12; x++) {
+      if ((x >= 8 && y >= 8) || (x >= 4 && y >= 4 && x < 8 && y < 8)) continue;
+      pts.push({ x: x * 100, y: y * 100 });
+    }
+    const fit = rasterOutline(pts, { closingMm: 0 })!;
+    expect(areaRingsProblem(fit.outlineMm)).toBeNull();
+    expect(fit.areaMm2).toBe(1100 ** 2 - 300 ** 2);
+    expect(rasterOutline(pts.reverse(), { closingMm: 0 })).toEqual(fit);
+  });
+
+  it("keeps slabs meeting at only one corner separate even at survey coordinates", () => {
+    const points: { x: number; y: number }[] = [];
+    for (let y = 0; y < 17; y++) for (let x = 0; x < 17; x++) {
+      if ((x < 11) === (y < 11)) points.push({ x: 6e9 + x * 100, y: 8e9 + y * 100 });
+    }
+    expect(rasterOutline(points, { closingMm: 0 })?.areaMm2).toBe(1_000_000);
+    const fit = fitHorizontalPlaneCandidates(points.flatMap(({ x, y }) => [x, y, 0]), { outline: "raster", outlineClosingMm: 0, minAreaMm2: 800_000 });
+    expect(fit[0]?.areaMm2).toBe(1_000_000);
   });
 
   it("returns null for no points and out-of-range options, and coarsens a raster past its cap", () => {

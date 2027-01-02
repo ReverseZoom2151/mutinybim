@@ -3,8 +3,8 @@ import { fitHorizontalPlaneCandidates, type Command, type HorizontalPlaneFit } f
 /**
  * G-973: non-convex slab outlines from a scan (#5279, slice 4). A made-up point cloud of one L-shaped floor and its
  * ceiling, fitted twice the way `building.fitHorizontalPlanes` fits it: with the convex hull (the default) and with
- * `outline: "raster"`. The hull bridges the L's missing quarter; the raster outline keeps its inside corner. Nothing
- * is placed: the sheet shows what each fit proposes.
+ * `outline: "raster"`. The hull bridges the L's missing quarter; the raster outline keeps its inside corner. Each
+ * floor proposal is a model slab in a hidden study group, with the sample coordinates translated for display.
  *
  * The cloud is synthetic, never a real scan: 10 m by 10 m less its north-east 5 m by 5 m quarter (75 m²), points on
  * a 200 mm grid jittered by a seeded generator, the floor at 0 and the ceiling at 3 m, in model mm.
@@ -88,8 +88,38 @@ const COLUMNS = [
 
 /** Sheet G-973: the synthetic L-shaped slab's outline, convex hull against raster outline. */
 export function showcaseScanSlabOutlineSheet(): Command[] {
-  const rows = showcaseScanOutlineRows();
+  const fits = showcaseScanOutlineFits();
+  const rows = showcaseScanOutlineRows(fits);
+  const groupId = "group-g973-fitted-floors";
+  const slabs: Command[] = [];
+  const views: Command[] = [];
+  const ids: string[] = [];
+  for (const method of ["convex", "raster"] as const) {
+    const fit = fits[method].find((f) => f.role === "floor");
+    if (!fit) throw new Error(`G-973: missing ${method} floor fit`);
+    const slab = `g973-floor-${method}`;
+    const viewId = `view-${slab}`;
+    const convex = method === "convex";
+    const at = (x: number, y: number) => ({ x: 1_840_000 + x + (convex ? 0 : 15_000), y: 1_415_000 + y });
+    ids.push(slab);
+    slabs.push({
+      type: "create_element", elementId: slab, levelId: "L1", kind: "slab", size: { thicknessMm: 200 },
+      placement: { kind: "area", outline: fit.outlineMm.map(({ x, y }) => at(x, y)) },
+      values: { mark: `G973 ${method}`, "material.id": "architecture.concrete_slab" },
+    });
+    views.push({
+      type: "create_view", viewId, name: convex ? "Convex hull • floor" : "Raster outline • floor", viewType: "floor_plan",
+      crop: { min: at(-800, -800), max: at(10_800, 10_800) },
+      props: { level: "Level 1", scale: 100, discipline: "architecture", groupDisplay: { [groupId]: "show" } },
+    }, {
+      type: "place_viewport", viewportId: `vp-${slab}`, sheetId: SHEET, viewId,
+      center: { x: convex ? 94 : 251, y: 178 },
+    });
+  }
   return [
+    ...slabs,
+    { type: "create_group", groupId, name: "G-973 Synthetic floor fits", defaultVisibility: "hide" },
+    { type: "assign_elements_to_group", ids, groupId },
     {
       type: "create_view", viewId: TABLE, name: "Slab outlines fitted to an L-shaped scan", viewType: "schedule",
       props: {
@@ -117,6 +147,7 @@ export function showcaseScanSlabOutlineSheet(): Command[] {
         { runs: [{ text: "building.fitHorizontalPlanes draws the convex hull unless outline: \"raster\" is given. Run scan-slab-outline to fit the Showcase's linked scan the same way." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g973-scan-slab-outline", sheetId: SHEET, viewId: TABLE, center: { x: 150, y: 90 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g973-scan-slab-outline", sheetId: SHEET, viewId: TABLE, center: { x: 174, y: 78 }, title: "none" },
+    ...views,
   ];
 }
