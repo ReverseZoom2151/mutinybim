@@ -101,7 +101,7 @@ export interface StepCheck {
 /** The envelope of a stored check, read back from a trace. Newer fields pass through. */
 export const stepCheckSchema: z.ZodType<StepCheck> = z.looseObject({
   kind: z.literal("step_check"),
-  v: z.number().int(),
+  v: z.literal(PROGRESS_RECORD_VERSION),
   stepId: z.string().min(1),
   source: z.literal("state"),
   reader: z.string().min(1),
@@ -125,7 +125,9 @@ export function checkStep(input: StepCheckInput): StepCheck {
   const failedPostconditions = input.postconditions
     ? input.postconditions.results.filter((result) => !result.passed).map((result) => `${result.kind} ${result.outputName}`)
     : [];
-  const postconditionsHold = input.postconditions === undefined || (input.postconditions.passed && failedPostconditions.length === 0);
+  // Match verifyAdapterPostconditions: an empty set of checks proves nothing.
+  const postconditionsHold = input.postconditions === undefined ||
+    (input.postconditions.passed && input.postconditions.results.length > 0 && failedPostconditions.length === 0);
 
   let verdict: StepVerdict;
   let why: string;
@@ -178,7 +180,14 @@ export function checkStep(input: StepCheckInput): StepCheck {
 
 /** The only rule for progress: a state check that is complete and clean, with no made-up output. */
 export function isCheckpoint(check: StepCheck): boolean {
-  return check.source === "state" && check.verdict === "complete" && check.integrity === "clean" && check.madeUp.length === 0;
+  // Count only records that would also survive a round trip through the trace.
+  // ContentDigest allows more algorithms than the trace's SHA-384 output format.
+  const parsed = stepCheckSchema.safeParse(check);
+  return parsed.success && cleanCompletion(parsed.data);
+}
+
+function cleanCompletion(check: StepCheck): boolean {
+  return check.claim === "done" && check.verdict === "complete" && check.integrity === "clean" && check.madeUp.length === 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,7 +225,7 @@ export function resumeFrom(records: readonly unknown[]): ResumePoint {
     const check = parsed.data;
     for (const name of check.madeUp) madeUp.push({ stepId: check.stepId, name });
     const earlier = checkpoints.findIndex((item) => item.stepId === check.stepId);
-    if (isCheckpoint(check)) {
+    if (cleanCompletion(check)) {
       if (earlier >= 0) checkpoints[earlier] = check;
       else checkpoints.push(check);
     } else if (earlier >= 0) {

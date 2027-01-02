@@ -82,6 +82,35 @@ describe("checkStep (#3516)", () => {
     expect(isCheckpoint(check)).toBe(false);
   });
 
+  it("uses the validated claim even when a getter would change its answer", () => {
+    let reads = 0;
+    const check = {
+      ...checkStep(step()),
+      get claim(): "stuck" | "done" {
+        reads += 1;
+        return reads === 1 ? "stuck" : "done";
+      },
+    };
+    expect(isCheckpoint(check)).toBe(false);
+    expect(reads).toBe(1);
+  });
+
+  it("does not award progress for an adapter summary with no external checks", () => {
+    const empty = checkStep(step({ postconditions: { ...postconditions(true), results: [] } }));
+    expect(empty).toMatchObject({ verdict: "incomplete", integrity: "suspect" });
+    expect(isCheckpoint(empty)).toBe(false);
+  });
+
+  it("requires the same trace-safe record before and after JSON storage", () => {
+    const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const other = checkStep(step({ outputs: [{ name: "C-104.pdf", digest }], exported: [digest] }));
+    for (const check of [other, checkStep(step({ reader: "" })), checkStep(step({ checkedAt: -1 }))]) {
+      expect(isCheckpoint(check)).toBe(false);
+      expect(progressCounts([check]).checkpoints).toBe(0);
+      expect(resumeFrom([check])).toMatchObject({ from: null, ignored: 1 });
+    }
+  });
+
   it("needs the app adapter's outside-the-app postconditions too, whatever the app's own messages say", () => {
     expect(isCheckpoint(checkStep(step({ postconditions: postconditions(true) })))).toBe(true);
     const failed = checkStep(step({ postconditions: postconditions(false) }));
@@ -94,6 +123,20 @@ describe("checkStep (#3516)", () => {
 describe("resumeFrom (#3516)", () => {
   const passed = (stepId: string) => checkStep(step({ stepId }));
   const failed = (stepId: string) => checkStep(step({ stepId, goal: knownEvidence(false), claim: "not_done" }));
+
+  it("refuses contradictory clean records and withdraws dependent progress", () => {
+    for (const claim of ["stuck", "not_done"] as const) {
+      const bad = { ...passed("export"), claim };
+      expect(isCheckpoint(bad)).toBe(false);
+      expect(progressCounts([bad]).checkpoints).toBe(0);
+      expect(resumeFrom([passed("open"), passed("export"), passed("publish"), bad]).checkpoints).toEqual(["open"]);
+    }
+  });
+
+  it("ignores records from an unknown format but tolerates extra fields on the supported version", () => {
+    const point = resumeFrom([{ ...passed("open"), extra: true }, { ...passed("export"), v: -1 }]);
+    expect(point).toMatchObject({ checkpoints: ["open"], ignored: 1 });
+  });
 
   it("starts from the last checkpoint", () => {
     const point = resumeFrom([passed("open"), passed("dark-mode"), failed("export")]);
