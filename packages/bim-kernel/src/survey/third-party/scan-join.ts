@@ -17,7 +17,8 @@
  *    its line crosses another wall's line moves to that point, which makes L corners and T junctions meet on the
  *    axes. Changed: the crossing must lie on the other wall or within the snap distance past its ends (upstream takes
  *    any crossing of the infinite lines), an end takes only the nearest crossing, every move is worked out from the
- *    same geometry and applied together, and a move may not turn a wall round.
+ *    same geometry and applied together. Neither the exact moves nor the rounded endpoints may turn a wall
+ *    round or collapse it. A snap whose target moved away is put back.
  * 3. Extend open ends (`extend_to_centerline` and `extend_point_on_centerline` in `space_generator.py`): an end
  *    on no other wall runs on along its own line, at most `extendMm` (upstream the snapping distance, 0.5 m by
  *    default), to the nearest wall it meets, or to a corner where another open end meets it the same way. Changed:
@@ -198,10 +199,16 @@ function merge(a: Seg, b: Seg, gap: number): Seg {
 
 const order = (a: Seg, b: Seg) => len(b) - len(a) || a.x0 - b.x0 || a.y0 - b.y0 || a.x1 - b.x1 || a.y1 - b.y1 || (a.thickness ?? -1) - (b.thickness ?? -1) || (a.sources[0] ?? 0) - (b.sources[0] ?? 0);
 
+// Check both ends as a pair, including the coordinates the caller will actually place.
+function keepsSpan(a: JoinXY, b: JoinXY): boolean {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  return Number.isFinite(length) && length >= 1 && (round(a.x) !== round(b.x) || round(a.y) !== round(b.y));
+}
+
 function checkInput(w: JoinWallInput, i: number): void {
   const nums = [w?.start?.x, w?.start?.y, w?.end?.x, w?.end?.y];
   if (!nums.every((v) => typeof v === "number" && Number.isFinite(v))) throw new RangeError(`Wall candidate ${i + 1} needs finite start and end coordinates.`);
-  if (Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y) < 1) throw new RangeError(`Wall candidate ${i + 1} is shorter than 1 mm.`);
+  if (!keepsSpan(w.start, w.end)) throw new RangeError(`Wall candidate ${i + 1} has non-finite length or is shorter than 1 mm before or after rounding.`);
   if (w.thicknessMm !== null && !(typeof w.thicknessMm === "number" && w.thicknessMm > 0 && Number.isFinite(w.thicknessMm))) throw new RangeError(`Wall candidate ${i + 1} needs a thickness above 0, or null.`);
 }
 
@@ -237,7 +244,9 @@ export function joinWallCandidates(candidates: readonly JoinWallInput[], options
         if (!a || !b) continue;
         const gap = mergeGap(a, b, o, sinTol);
         if (gap === null) continue;
-        segs[i] = merge(a, b, gap);
+        const merged = merge(a, b, gap);
+        if (!keepsSpan(endOf(merged, 0), endOf(merged, 1))) continue;
+        segs[i] = merged;
         segs.splice(j, 1);
         done = false;
         break outer;
@@ -250,7 +259,7 @@ export function joinWallCandidates(candidates: readonly JoinWallInput[], options
   type Move = { seg: number; end: 0 | 1; to: number; at: JoinXY; moved: number };
   const moveKeeps = (s: Seg, e: 0 | 1, at: JoinXY) => {
     const fixed = endOf(s, e === 0 ? 1 : 0); const old = endOf(s, e);
-    return (at.x - fixed.x) * (old.x - fixed.x) + (at.y - fixed.y) * (old.y - fixed.y) > 0 && Math.hypot(at.x - fixed.x, at.y - fixed.y) >= 1;
+    return (at.x - fixed.x) * (old.x - fixed.x) + (at.y - fixed.y) * (old.y - fixed.y) > 0 && keepsSpan(fixed, at);
   };
   const apply = (moves: readonly Move[]) => {
     for (const m of moves) {
@@ -263,6 +272,7 @@ export function joinWallCandidates(candidates: readonly JoinWallInput[], options
   // 2. Snap: each end to the nearest crossing within snapMm, all worked out on the merged geometry.
   const snaps: Move[] = [];
   segs.forEach((s, i) => {
+    const pair: Move[] = [];
     for (const e of [0, 1] as const) {
       const p = endOf(s, e);
       let best: Move | undefined;
@@ -278,10 +288,33 @@ export function joinWallCandidates(candidates: readonly JoinWallInput[], options
         if (!moveKeeps(s, e, x)) continue;
         if (!best || d < best.moved) best = { seg: i, end: e, to: j, at: x, moved: d };
       }
-      if (best) snaps.push(best);
+      if (best) pair.push(best);
+    }
+    const start = pair.find((m) => m.end === 0)?.at ?? endOf(s, 0);
+    const end = pair.find((m) => m.end === 1)?.at ?? endOf(s, 1);
+    // Both ends may have independently picked the same interior crossing.
+    // Keep both original ends if the proposed snaps together lose the wall.
+    if (keepsSpan(start, end) && (end.x - start.x) * (s.x1 - s.x0) + (end.y - start.y) * (s.y1 - s.y0) > 0) {
+      snaps.push(...pair);
     }
   });
+  const original = segs.map((s) => ({ ...s }));
   apply(snaps);
+  // A corner partner may have chosen another crossing. Restore unsupported
+  // snaps together, repeating only if a restoration changed another target.
+  for (;;) {
+    const unsupported = snaps.filter((m) => {
+      const target = segs[m.to];
+      return m.moved > 0 && target && distanceToSeg(target, m.at) > ON_MM;
+    });
+    if (!unsupported.length) break;
+    for (const m of unsupported) {
+      const source = original[m.seg];
+      if (source) m.at = endOf(source, m.end);
+      m.moved = 0;
+    }
+    apply(unsupported);
+  }
 
   // 3. Extend: an end on no wall runs forward to the nearest wall, or to a corner another open end also runs to.
   const onAny = (i: number, p: JoinXY) => segs.some((other, j) => j !== i && distanceToSeg(other, p) <= ON_MM);

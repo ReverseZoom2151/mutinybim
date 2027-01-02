@@ -145,6 +145,35 @@ describe("joinWallCandidates", () => {
     expect(a.open).toHaveLength(2); // the free-standing one-face wall
   });
 
+  it("leaves the wall intact when both ends would snap to one crossing, in either direction", () => {
+    for (const short of [w(0, 0, 600, 0), w(600, 0, 0, 0)]) {
+      const r = joinWallCandidates([short, w(300, -2000, 300, 2000)], { snapMm: 400 });
+      expect(r.walls[1]).toMatchObject({ start: short.start, end: short.end, lengthMm: 600 });
+      expect(r.actions).toEqual([]);
+      expect(r.junctions).toEqual([]);
+      expect(r.open).toHaveLength(4);
+    }
+  });
+
+  it("accepts two distinct snaps but never reduces a wall below 1 mm", () => {
+    const join = (x: number) => joinWallCandidates([
+      w(0, 0, 600, 0), w(300, -2000, 300, 2000), w(x, -2000, x, 2000, 100),
+    ], { snapMm: 400 });
+    expect(join(300.8).walls[2]?.lengthMm).toBe(600);
+    const good = join(450);
+    expect(good.walls[2]).toMatchObject({ start: { x: 300, y: 0 }, end: { x: 450, y: 0 }, lengthMm: 150 });
+    expect(good.actions).toHaveLength(2);
+    expect(good.junctions.map((j) => j.kind)).toEqual(["T", "T"]);
+    expect(() => joinWallCandidates([w(-0.4, -0.4, 0.4, 0.4)])).toThrow("after rounding");
+  });
+
+  it("reports an open end when its snap partner chose a nearer crossing", () => {
+    const r = joinWallCandidates([w(0, 0, 3000, 0), w(3100, 140, 3100, 2500), w(2400, 100, 3700, 100, 100)], { extendMm: 0 });
+    expect(r.walls.find((wall) => wall.sources[0] === 0)?.end).toEqual({ x: 3000, y: 0 });
+    expect(r.open.some((o) => o.at.x === 3000 && o.at.y === 0)).toBe(true);
+    expect(r.actions).toEqual([expect.objectContaining({ kind: "snap", movedMm: 40, at: { x: 3100, y: 100 } })]);
+  });
+
   it("refuses bad input", () => {
     expect(() => joinWallCandidates([w(0, 0, 0, 0)])).toThrow("shorter than 1 mm");
     expect(() => joinWallCandidates([w(0, 0, Number.NaN, 0)])).toThrow("finite");

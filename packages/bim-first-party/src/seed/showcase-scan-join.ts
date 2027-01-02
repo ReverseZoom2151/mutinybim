@@ -1,5 +1,5 @@
 import { joinWallCandidates, type Command, type WallFit, type WallJoinResult } from "@permitzip/bim-kernel";
-import { showcaseScanCandidates } from "./showcase-scan";
+import { scanShowcaseTable, showcaseScanCandidates } from "./showcase-scan";
 
 /**
  * G-969: join wall candidates (#5279, slice 6). The six candidates G-928 fits to the synthetic room scan, joined
@@ -68,35 +68,17 @@ const REPORT_COLUMNS = [
   { key: "at", label: "AT (X, Y M)" },
 ];
 
-function table(viewId: string, name: string, columns: readonly { key: string; label: string }[], rows: Record<string, string>[], footerNotes: string[]): Command {
-  return {
-    type: "create_view", viewId, name, viewType: "schedule",
-    props: {
-      discipline: "architecture",
-      scheduleV2: {
-        name,
-        source: { kind: "static", columns: columns.map((c) => ({ ...c })), rows },
-        columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
-        filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
-        presentation: { kind: "list" },
-        display: { textSizeMm: 2.2, emptyText: "—" },
-        footerNotes,
-      },
-    },
-  };
-}
-
 /** Sheet G-969: the synthetic scan's wall candidates joined, as `building.joinWallCandidates` reports them. */
 export function showcaseScanJoinSheet(): Command[] {
   const candidates = showcaseScanCandidates();
   const join = showcaseScanJoin(candidates);
   const t = join.options;
   return [
-    table(WALLS, "Wall candidates joined before placement", WALL_COLUMNS, showcaseScanJoinWallRows(join), [
+    scanShowcaseTable(WALLS, "Wall candidates joined before placement", WALL_COLUMNS, showcaseScanJoinWallRows(join), [
       `The ${candidates.length} candidates G-928 fits at 1.2 m, joined into ${join.walls.length} walls. Coordinates are in the model, after the stated placement.`,
       `Pieces within ${t.angleDeg}° and ${t.lateralMm} mm of one line, with the same thickness and faces seen, merge across a gap up to ${t.gapMm} mm. The default is 400 mm; this sheet passes 1 m to bridge the 900 mm door.`,
     ]),
-    table(REPORT, "What the join did", REPORT_COLUMNS, showcaseScanJoinReportRows(join), [
+    scanShowcaseTable(REPORT, "What the join did", REPORT_COLUMNS, showcaseScanJoinReportRows(join), [
       `An end within ${t.snapMm} mm of where its line crosses another wall's line snaps there. An end on no wall runs on up to ${t.extendMm} mm along its line to meet one. An end that meets nothing is listed open for the person to decide.`,
       "T: the first wall's end on the second, away from its ends. L: an end of each at an angle. The joined walls are a proposal: review them before placement.",
     ]),

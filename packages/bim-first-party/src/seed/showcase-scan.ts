@@ -171,7 +171,8 @@ const DEVIATION_COLUMNS = [
   { key: "status", label: "RESULT" },
 ];
 
-function table(viewId: string, name: string, columns: readonly { key: string; label: string }[], rows: Record<string, string>[], footerNotes: string[]): Command {
+/** A static schedule view for one of G-928's tables. */
+export function scanShowcaseTable(viewId: string, name: string, columns: readonly { key: string; label: string }[], rows: Record<string, string>[], footerNotes: string[]): Command {
   return {
     type: "create_view", viewId, name, viewType: "schedule",
     props: {
@@ -194,11 +195,11 @@ export function showcaseScanToWallsSheet(): Command[] {
   const cloud = showcaseScanCloud();
   const candidates = showcaseScanCandidates(cloud);
   return [
-    table(CANDIDATES, "Wall candidates fitted to the scan at 1.2 m", CANDIDATE_COLUMNS, showcaseScanCandidateRows(candidates), [
+    scanShowcaseTable(CANDIDATES, "Wall candidates fitted to the scan at 1.2 m", CANDIDATE_COLUMNS, showcaseScanCandidateRows(candidates), [
       `A 100 mm cut at 1.2 m above Level 1 through a ${cloud.points.length / 3}-point sample of the ${cloud.pointCount}-point file. Coordinates are in the model, after the stated placement.`,
       "Two faces a wall's thickness apart make one candidate on the line between them. CONFIDENCE scores the geometric fit from 0 to 1. Review both faces before placement.",
     ]),
-    table(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, [...showcaseScanDeviationRows(cloud, candidates), ...showcaseScanOverrunRow(cloud, candidates)], [
+    scanShowcaseTable(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, [...showcaseScanDeviationRows(cloud, candidates), ...showcaseScanOverrunRow(cloud, candidates)], [
       "Each candidate as if placed from the floor to 2.7 m. A scan point counts for the wall whose face it is nearest, floor and ceiling left out.",
       "RESULT compares the largest distance with the tolerance. The east wall bows 12 mm at its middle in the scan, so the straight wall fitted to it is beyond 10 mm; a stray point near a corner can tip another.",
       "NOT MEASURED lists lengths over 250 mm with no scan point, from the wall's start. RESULT doesn't cover them. The last row draws one wall too long to show it.",
