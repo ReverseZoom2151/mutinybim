@@ -118,3 +118,41 @@ describe("storeys and slabs from a scan", () => {
     expect(fitScanStoreys(sample(twoStoreys()), STATED)).toEqual(fit);
   });
 });
+
+it("rejects incomplete samples, excessive histogram sizes and unknown wall rules", () => {
+  const points = sample(twoStoreys());
+  expect(() => fitScanStoreys([...points, 2], STATED)).toThrow(/triples/);
+  expect(() => fitScanStoreys([...points, Infinity, 3, 2], STATED)).toThrow(/finite/);
+  expect(() => fitScanStoreys(points, { ...STATED, binHeightMm: 0.00001 })).toThrow(/height bins/);
+  expect(() => fitScanStoreys(points, { ...STATED, wallRule: "typo" as "clear" })).toThrow(/wall rule/);
+});
+
+it("does not invent a rectangular slab from two diagonal scan lines", () => {
+  const xy = Array.from({ length: 120 }, (_, k) => 100 * k);
+  const points = [0, 3000].flatMap(z => xy.flatMap(x => [x, x, z]));
+  expect(fitScanStoreys(points, STATED)).toMatchObject({ status: "refused", reason: "no_horizontal_surface" });
+});
+
+it("counts overlapping open storey ranges exactly once per range", () => {
+  const points = sample(twoStoreys());
+  for (const marginMm of [0, 500]) {
+    const fit = fitScanStoreys(points, { ...STATED, marginMm });
+    if (fit.status !== "fitted") throw new Error(fit.detail);
+    for (const { fromMm, toMm, pointCount } of fit.storeys) {
+      expect(pointCount).toBe(points.filter((v, i) => i % 3 === 2 && v > fromMm && v < toMm).length);
+    }
+  }
+});
+
+it("fits a 152 m high LAS sample without spreading a 152001-bin histogram into a call", () => {
+  const cloud = [0, 152].flatMap(z => Array.from({ length: 7500 }, (_, i): [number, number, number] => [i % 100, Math.floor(i / 100), z]));
+  const fit = fitScanStoreys(sample(cloud), { ...STATED, binHeightMm: 1 });
+  expect(fit.status).toBe("fitted");
+  expect(fit.histogram?.counts.length).toBe(152_001);
+  expect(fit.histogram?.thresholdCount).toBe(4500);
+});
+
+it("refuses two horizontal LAS scanlines even if each one contains 150 points", () => {
+  const cloud = [0, 3].flatMap(z => Array.from({ length: 150 }, (_, i): [number, number, number] => [i * 0.1, 2, z]));
+  expect(fitScanStoreys(sample(cloud), STATED)).toMatchObject({ status: "refused", reason: "no_horizontal_surface" });
+});

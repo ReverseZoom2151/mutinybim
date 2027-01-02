@@ -84,8 +84,8 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   elevation and wall base and height. The scan sees only the top of the bottom
   slab and the underside of the top one, so those two thicknesses are the
   person's and required. It refuses with a named reason (`too_few_points`,
-  `no_horizontal_surface` when walls outweigh the floors, `single_plane`,
-  `slab_too_thick`) instead of guessing. Outlines are convex.
+  `no_horizontal_surface` when walls outweigh the floors or the slabs have no measurable area or thickness, `single_plane`,
+  `slab_too_thick`) instead of guessing. Outlines are convex. Use a larger bin or check the scan units if the height range spans over one million bins.
   Adapted from Cloud2BIM (doi:10.1016/j.autcon.2025.106303); see `NOTICE`.
   The worked example is `scan-to-storeys`. Read-only.
 - `building.fitWallOpenings(ctx, spec)`: candidate door, window and cased

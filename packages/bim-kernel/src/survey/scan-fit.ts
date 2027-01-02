@@ -8,6 +8,9 @@
  * with no thickness: the scan saw one side only, and the thickness and which side the wall lies on are the person's.
  */
 
+import { convexHullCcw, pointSegmentDistanceMm } from "../geometry";
+import { areaRingsProblem } from "../placement/area-holes";
+import { signedPolygonArea } from "../placement/area-pieces";
 import type { PathPlacement } from "../placement/geometric";
 import { pathLength, pointAtStation, stationOfPoint } from "../placement/geometric-math";
 import { wallProfileAt } from "../placement/wall-span";
@@ -449,51 +452,6 @@ interface Pt2 {
   readonly y: number;
 }
 
-function cross2(o: Pt2, a: Pt2, b: Pt2): number {
-  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-}
-
-/** Counter-clockwise 2D convex hull (Andrew's monotone chain), deterministic. */
-function convexHull2(pts: readonly Pt2[]): Pt2[] {
-  if (pts.length <= 1) return [...pts];
-  const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-  const lower: Pt2[] = [];
-  for (const p of sorted) {
-    while (lower.length >= 2) {
-      const o = lower[lower.length - 2];
-      const a = lower[lower.length - 1];
-      if (!o || !a || cross2(o, a, p) > 0) break;
-      lower.pop();
-    }
-    lower.push(p);
-  }
-  const upper: Pt2[] = [];
-  for (let i = sorted.length - 1; i >= 0; i--) {
-    const p = sorted[i];
-    if (!p) continue;
-    while (upper.length >= 2) {
-      const o = upper[upper.length - 2];
-      const a = upper[upper.length - 1];
-      if (!o || !a || cross2(o, a, p) > 0) break;
-      upper.pop();
-    }
-    upper.push(p);
-  }
-  lower.pop();
-  upper.pop();
-  return [...lower, ...upper];
-}
-
-/** Distance from point `p` to segment `a`–`b`. */
-function pointToSegmentDist(p: Pt2, a: Pt2, b: Pt2): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq <= 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-}
-
 /** Removes near-collinear jitter vertices from a closed convex polygon while preserving convexity. */
 function simplifyConvexLoop(hull: readonly Pt2[], tolMm: number): Pt2[] {
   const pts = [...hull];
@@ -505,7 +463,7 @@ function simplifyConvexLoop(hull: readonly Pt2[], tolMm: number): Pt2[] {
       const cur = pts[i];
       const next = pts[(i + 1) % pts.length];
       if (!prev || !cur || !next) continue;
-      const d = pointToSegmentDist(cur, prev, next);
+      const d = pointSegmentDistanceMm(cur, prev, next);
       if (d < minDist) { minDist = d; minIdx = i; }
     }
     if (minIdx < 0 || minDist > tolMm) break;
@@ -525,31 +483,11 @@ function simplifyConvexLoop(hull: readonly Pt2[], tolMm: number): Pt2[] {
   return rounded;
 }
 
-function polygonArea2(poly: readonly Pt2[]): number {
-  let sum = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    if (!a || !b) continue;
-    sum += a.x * b.y - b.x * a.y;
-  }
-  return Math.abs(sum) / 2;
-}
-
-/**
- * The counter-clockwise convex outline of plan points, model mm, with near-collinear jitter corners removed within
- * `toleranceMm`, and its area. The same outline `fitHorizontalPlaneCandidates` gives; fewer than three distinct
- * corners fall back to the points' bounding box.
- */
-export function convexPlanOutline(points: readonly { readonly x: number; readonly y: number }[], toleranceMm: number): { readonly outlineMm: { readonly x: number; readonly y: number }[]; readonly areaMm2: number } {
-  let outline = simplifyConvexLoop(convexHull2(points), toleranceMm);
-  if (outline.length < 3 && points.length) {
-    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
-    for (const p of points) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
-    const x0 = round(minX); const y0 = round(minY); const x1 = round(maxX); const y1 = round(maxY);
-    outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-  }
-  return { outlineMm: outline, areaMm2: round(polygonArea2(outline)) };
+/** A slab needs an actual plan area. A line or point cannot provide its corners. */
+export function convexPlanOutline(points: readonly Pt2[], toleranceMm: number): { readonly outlineMm: Pt2[]; readonly areaMm2: number } {
+  const outlineMm = simplifyConvexLoop(convexHullCcw(points), toleranceMm);
+  const areaMm2 = round(signedPolygonArea(outlineMm));
+  return areaMm2 > 0 && !areaRingsProblem(outlineMm) ? { outlineMm, areaMm2 } : { outlineMm: [], areaMm2: 0 };
 }
 
 function medianSorted(sorted: readonly number[]): number {
@@ -721,15 +659,9 @@ export function fitHorizontalPlaneCandidates(points: readonly number[], options:
     }
     const residual = Math.sqrt(sqErr / kept.length);
 
-    const rawHull = convexHull2(pts2);
     const simplifyTol = Math.min(35, Math.max(15, binHeightMm * 0.5));
-    let outline = simplifyConvexLoop(rawHull, simplifyTol);
-    if (outline.length < 3) {
-      const x0 = round(minX); const y0 = round(minY);
-      const x1 = round(maxX); const y1 = round(maxY);
-      outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-    }
-    const areaMm2 = round(polygonArea2(outline));
+    const { outlineMm: outline, areaMm2 } = convexPlanOutline(pts2, simplifyTol);
+    if (outline.length < 3) continue;
     const cellAreaMm2 = gridCellMm * gridCellMm;
     const occupiedAreaMm2 = surfaceCells * cellAreaMm2;
     if (areaMm2 < minAreaMm2 || occupiedAreaMm2 < minAreaMm2 * 0.25) continue;

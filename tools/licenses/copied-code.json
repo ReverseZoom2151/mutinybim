@@ -467,8 +467,8 @@
         "cloud2entities.py (the per-storey wall z_placement and wall_height rule)"
       ],
       "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
-      "sha384": "82235aa22dc414cd6d8a95affd515cb9addbaf68ba29d6ddfb82c1b2f70c31ae5b040d564492d03339ef7f1a75eea257",
-      "changed": "Adapted, not copied: identify_slabs and split_pointcloud_to_storeys rewritten in TypeScript in mm, with the driver's wall base and height rule. Half-open bins, stated bottom and top slab thicknesses with no defaults, named refusals (too few points, walls outweighing floors, one surface, a pair too far apart), every storey's walls run to the top of the slab above, and empty storeys are kept. The file's header lists each change."
+      "sha384": "2bf8f04a5c31b51205c2288e2fba66f0119656e1539549d9dc953184cc7d14ecf801dfcfc943f1e87c3bb2019095effb",
+      "changed": "Adapted, not copied: identify_slabs and split_pointcloud_to_storeys rewritten in TypeScript in mm, with the driver's wall base and height rule. Bounded half-open bins, sorted heights for overlapping ranges, stated bottom and top slab thicknesses with no defaults, named refusals (too few points, walls outweighing floors, one surface, a pair too far apart, or degenerate slabs), every storey's walls run to the top of the slab above, and empty storeys are kept. The file's header lists each change."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",

@@ -27,5 +27,17 @@ it("prints every surface, slab and storey on G-974", () => {
   expect(rows.slabs[2]).toMatchObject({ thickness: "400", from: "Stated (top slab)" });
   const cmds = showcaseScanStoreysSheet();
   expect(cmds.find((c) => c.type === "create_sheet")).toMatchObject({ sheetId: SCAN_STOREYS_SHOWCASE_SHEET, number: "G-974" });
-  expect(cmds.filter((c) => c.type === "place_viewport")).toHaveLength(3);
+  expect(cmds.filter((c) => c.type === "place_viewport")).toHaveLength(4);
+  expect(cmds).toContainEqual(expect.objectContaining({ type: "create_view", viewType: "section", viewId: "view-g974-slab-section" }));
+  const fit = showcaseScanStoreysFit();
+  if (fit.status !== "fitted") throw new Error(fit.detail);
+  fit.slabs.forEach((slab, i) => {
+    const elementId = `g974-slab-${i + 1}`;
+    expect(cmds.find(c => c.type === "create_element" && c.elementId === elementId)).toMatchObject({
+      kind: "slab", size: { thicknessMm: slab.thicknessMm },
+    });
+    expect(cmds.find(c => c.type === "set_element_placement" && c.elementId === elementId)).toMatchObject({
+      placement: { vertical: "top", offsetMm: slab.topMm, outline: slab.outlineMm.map(p => ({ x: p.x + 1_940_000, y: p.y + 1_315_000 })) },
+    });
+  });
 });

@@ -4,7 +4,7 @@ import { fitScanStoreys, readScanCloud, writeLas12, type Command, type ScanLink,
  * G-974: storeys and slabs from a scan (#5279, slice 5). A made-up two-storey point cloud, written as a LAS file and
  * read the way a run reads it, through the same fit `building.fitStoreys` runs: the horizontal surfaces its height
  * histogram finds, the slabs they pair into, and each storey's height range, level elevation and wall base and
- * height. Nothing is placed.
+ * height. The example alone displays copies of the fitted slabs in a hidden study group.
  *
  * The cloud is synthetic, never a real scan: an 8 m by 6 m box with floor 1 at 0, its ceiling at 2.8 m, a 250 mm
  * slab, floor 2 at 3.05 m and its ceiling at 5.85 m, walls round each storey, every point jittered by a seeded
@@ -115,12 +115,44 @@ function table(viewId: string, name: string, columns: readonly { key: string; la
   };
 }
 
+/** A real section through the proposals. Move the study in plan, not in height. */
+function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>): Command[] {
+  const groupId = "group-g974-fitted-slabs";
+  const ids = fit.slabs.map((_, i) => `g974-slab-${i + 1}`);
+  const translate = (p: { x: number; y: number }) => ({ x: p.x + 1_940_000, y: p.y + 1_315_000 });
+  const commands: Command[] = [];
+  fit.slabs.forEach((slab, i) => {
+    const elementId = ids[i]!;
+    const outline = slab.outlineMm.map(translate);
+    commands.push(
+      { type: "create_element", elementId, levelId: "L1", kind: "slab", placement: { kind: "area", outline },
+        size: { thicknessMm: slab.thicknessMm }, values: { mark: `G974 SLAB ${i + 1}`, "material.id": "architecture.concrete_slab" } },
+      { type: "set_element_placement", elementId, placement: { kind: "area", levelId: "L1", outline, offsetMm: slab.topMm, vertical: "top" } },
+    );
+  });
+  const points = fit.slabs.flatMap(s => s.outlineMm.map(translate));
+  const left = Math.min(...points.map(p => p.x)) - 500;
+  const right = Math.max(...points.map(p => p.x)) + 500;
+  const y = (Math.min(...points.map(p => p.y)) + Math.max(...points.map(p => p.y))) / 2;
+  commands.push(
+    { type: "create_group", groupId, name: "G-974 Synthetic scan slabs", defaultVisibility: "hide" },
+    { type: "assign_elements_to_group", groupId, ids },
+    { type: "create_view", viewId: "view-g974-slab-section", viewType: "section", name: "Fitted slabs",
+      crop: { min: { x: 0, y: fit.slabs[0]!.bottomMm - 400 }, max: { x: right - left, y: fit.slabs[fit.slabs.length - 1]!.topMm + 400 } },
+      props: { scale: 125, discipline: "architecture", groupDisplay: { [groupId]: "show" },
+        section: { start: { x: left, y }, end: { x: right, y }, depthMm: 500, direction: 1 } } },
+  );
+  return commands;
+}
+
 /** Sheet G-974: the synthetic two-storey scan's surfaces, slabs and storeys, as `building.fitStoreys` reads them. */
 export function showcaseScanStoreysSheet(): Command[] {
   const fit = showcaseScanStoreysFit();
+  if (fit.status !== "fitted") throw new Error(`G-974: ${fit.detail}`);
   const rows = showcaseScanStoreysRows(fit);
   const threshold = fit.histogram ? `${fit.histogram.thresholdCount} points (0.6 of the fullest ${fit.histogram.binHeightMm} mm bin)` : "none";
   return [
+    ...fittedSlabSection(fit),
     table(SURFACES, "Horizontal surfaces from the height histogram", SURFACE_COLUMNS, rows.surfaces, [
       `A run of height bins holding more than ${threshold} is one surface, at the median height of its points.`,
     ]),
@@ -141,8 +173,9 @@ export function showcaseScanStoreysSheet(): Command[] {
         { runs: [{ text: "Linked as showcase-scan-storeys. Run scan-to-storeys to fit it the same way; the G-928 room scan is refused, because its walls hold as many points as its floor." }] },
       ],
     },
+    { type: "place_viewport", viewportId: "vp-g974-slab-section", sheetId: SHEET, viewId: "view-g974-slab-section", center: { x: 273, y: 73 } },
     { type: "place_viewport", viewportId: "vp-g974-scan-surfaces", sheetId: SHEET, viewId: SURFACES, center: { x: 110, y: 70 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g974-scan-slabs", sheetId: SHEET, viewId: SLABS, center: { x: 150, y: 125 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g974-scan-storeys", sheetId: SHEET, viewId: STOREYS, center: { x: 150, y: 185 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g974-scan-slabs", sheetId: SHEET, viewId: SLABS, center: { x: 169, y: 144 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g974-scan-storeys", sheetId: SHEET, viewId: STOREYS, center: { x: 169, y: 202 }, title: "none" },
   ];
 }

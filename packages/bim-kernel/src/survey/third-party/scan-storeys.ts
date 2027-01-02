@@ -27,6 +27,8 @@
  *   or on the top of their floor slab, and run up through the slab above), except that upstream stops the bottom
  *   storey's walls at the underside of the slab above when there is more than one storey; here every storey runs to
  *   the top of the slab above. "clear" is upstream's exterior-scan rule: the clear height between slabs.
+ * - The histogram is bounded to one million bins. Collapsed slabs and invalid footprints are refused. Sorted
+ *   heights count overlapping storey ranges in one pass after sorting.
  * - Empty storey ranges are kept and report no points (upstream drops them silently).
  */
 
@@ -160,6 +162,8 @@ export function fitScanStoreys(points: readonly number[], options: ScanStoreyFit
   const maxSlab = positive(options.maxSlabThicknessMm ?? 1500, "The thickest slab", 5000);
   const maxSurface = positive(options.maxSurfaceHeightMm ?? 600, "The tallest surface", 5000);
   const wallRule = options.wallRule ?? "through_slab";
+  if (wallRule !== "clear" && wallRule !== "through_slab") throw new RangeError("Choose a clear or through_slab wall rule.");
+  if (points.length % 3 || !points.every(Number.isFinite)) throw new RangeError("Provide complete, finite x, y, z triples in mm.");
   const len = (mm: number) => lengthText(mm, options.units ?? DEFAULT_UNIT_SYSTEM);
 
   const n = Math.floor(points.length / 3);
@@ -169,10 +173,15 @@ export function fitScanStoreys(points: readonly number[], options: ScanStoreyFit
   let zMin = Infinity; let zMax = -Infinity;
   for (let i = 0; i < n; i++) { const z = points[3 * i + 2] ?? 0; zMin = Math.min(zMin, z); zMax = Math.max(zMax, z); }
   const binCount = Math.floor((zMax - zMin) / bin) + 1;
+  // Bound the dense diagnostic histogram before allocating. A single outlier or
+  // a submillimetre bin can otherwise request gigabytes from a small sample.
+  if (!Number.isSafeInteger(binCount) || binCount > 1_000_000) {
+    throw new RangeError("The scan spans more than 1,000,000 height bins. Use a larger bin or check the scan units and elevations.");
+  }
   const binOf = (z: number) => Math.min(binCount - 1, Math.floor((z - zMin) / bin));
   const counts = new Array<number>(binCount).fill(0);
   for (let i = 0; i < n; i++) { const b = binOf(points[3 * i + 2] ?? 0); counts[b] = (counts[b] ?? 0) + 1; }
-  const threshold = fraction * Math.max(...counts);
+  const threshold = fraction * counts.reduce((peak, count) => Math.max(peak, count), 0);
   const histogram: ScanHeightHistogram = { fromMm: round(zMin), binHeightMm: bin, counts, thresholdCount: round(threshold, 1) };
 
   // Runs of bins over the threshold, lowest first.
@@ -238,13 +247,28 @@ export function fitScanStoreys(points: readonly number[], options: ScanStoreyFit
     slabs.push(slabOf([s], last.elevationMm, last.elevationMm + topT, "stated_top"));
   }
 
+  if (slabs.some((slab) => slab.areaMm2 <= 0 || slab.thicknessMm <= 0)) {
+    return {
+      status: "refused", reason: "no_horizontal_surface", histogram, surfaces,
+      detail: "The sample does not establish a slab with positive thickness and a valid plan outline. Check the units and scan coverage.",
+    };
+  }
+  // Both bounds advance with each storey, including where their margins overlap.
+  // Count each open interval without rescanning every sample for every storey.
+  const heights = Array.from({ length: n }, (_, i) => points[3 * i + 2] as number).sort((a, b) => a - b);
+  let lower = 0, upper = 0;
   const storeys: ScanStoreyFit[] = [];
   for (let i = 0; i + 1 < slabs.length; i++) {
     const floor = slabs[i]; const ceiling = slabs[i + 1];
     if (!floor || !ceiling) break;
     const fromMm = floor.topMm - margin; const toMm = ceiling.bottomMm + margin;
-    let count = 0;
-    for (let k = 0; k < n; k++) { const z = points[3 * k + 2] ?? 0; if (z > fromMm && z < toMm) count++; }
+    if (ceiling.bottomMm <= floor.topMm) {
+      return { status: "refused", reason: "no_horizontal_surface", histogram, surfaces,
+        detail: "The floor and ceiling are indistinguishable at millimetre precision. Check the scan units." };
+    }
+    while (lower < n && (heights[lower] as number) <= fromMm) lower++;
+    while (upper < n && (heights[upper] as number) < toMm) upper++;
+    const count = upper - lower;
     const wallBaseMm = wallRule === "clear" || i > 0 ? floor.topMm : floor.bottomMm;
     const wallTopMm = wallRule === "clear" ? ceiling.bottomMm : ceiling.topMm;
     storeys.push({
