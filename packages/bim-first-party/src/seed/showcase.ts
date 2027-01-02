@@ -274,6 +274,7 @@ import { showcaseSkinsSheet, withSkinFiles } from "./showcase-skins";
 import { EXCLUDE_WALK_GAME, showcaseWalkGameSheet } from "./showcase-walk-game";
 import { showcaseDoorHardwareSheet } from "./showcase-door-hardware";
 import { showcaseMovesSheet } from "./showcase-moves";
+import { showcaseSkid, showcaseTakeApartSheet } from "./showcase-take-apart";
 import { showcaseCarrySheet } from "./showcase-carry";
 import { showcaseTimedVehiclePairSheet } from "./showcase-timed-vehicle-pair";
 import { showcaseServiceSheet } from "./showcase-service";
@@ -281,6 +282,7 @@ import { showcaseLadderSheet } from "./showcase-ladder";
 import { showcaseServiceCallSheet } from "./showcase-service-call";
 import { SEE_INSIDE_AIR_SYSTEM, SEE_INSIDE_WATER_SYSTEM, showcaseSeeInsideSheet } from "./showcase-see-inside";
 import { showcaseWheelLoadsSheet } from "./showcase-wheel-loads";
+import { showcaseHillTowSheet } from "./showcase-hill-tow";
 import { showcaseYardSheet } from "./showcase-yard";
 import { showcaseDiggerSheet } from "./showcase-digger";
 import { showcaseHollowMetalSheet } from "./showcase-hollow-metal";
@@ -9738,6 +9740,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseYardSheet());
   // G-480: how hard each wheel of that same dumper presses, skip down and raised, checked by the check-wheel-loads script.
   m = runCmds(m, showcaseWheelLoadsSheet());
+  // G-481: whether that dumper can pull a trailer up a slope, by which wheels drive, checked by the check-hill-tow script.
+  m = runCmds(m, showcaseHillTowSheet());
   // G-453: a digger to drive in a walk: boom, stick, bucket and slew on keys, rams that stay on their pins, and a test weight that hangs plumb.
   m = runCmds(m, showcaseDiggerSheet());
   // G-454: a hangar door, a counterweight bridge, a gantry crane and a jib crane to walk up to and work.
@@ -11564,6 +11568,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBidsPerPackageSheet(m));
   // M-730 (#2288): RTU-1's install sheet, three steps a person wrote, each step's parts read live from the model.
   m = runCmds(m, showcaseInstallSheet(m));
+  // M-740: a made-up pump skid and an order it goes together in, found by the take-apart check and put up for review.
+  m = runCmds(m, showcaseSkid());
+  m = runCmds(m, showcaseTakeApartSheet(m));
   // P-118 (#2388): straight pipes read from a synthetic PCF as reference linework, live through a hidden linked drawing's frame.
   m = runCmds(m, showcasePcfLineworkSheet());
   // Sheet G-945: Level 1 grid intersections and sleeves named and in site coordinates, as the layout point file has them.

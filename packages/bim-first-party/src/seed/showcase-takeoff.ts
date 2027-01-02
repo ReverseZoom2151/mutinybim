@@ -63,6 +63,7 @@ import { EXCLUDE_AVATARS } from "./showcase-avatars";
 import { EXCLUDE_DRIVABLE_PARTS } from "./showcase-drivable-parts";
 import { BIG_MOVERS_GROUP } from "./showcase-big-movers";
 import { MOVES_GROUP } from "./showcase-moves";
+import { TAKE_APART_GROUP } from "./showcase-take-apart";
 import { VEHICLE_STEER_SHOWCASE } from "./showcase-vehicle-steer";
 import { CARRY_GROUP } from "./showcase-carry";
 import { SERVICE_GROUP } from "./showcase-service";
@@ -70,6 +71,7 @@ import { LADDER_GROUP } from "./showcase-ladder";
 import { SERVICE_CALL_GROUP } from "./showcase-service-call";
 import { SHOWCASE_INSIDE } from "./showcase-see-inside";
 import { WHEEL_LOADS_GROUP } from "./showcase-wheel-loads";
+import { HILL_TOW_GROUP } from "./showcase-hill-tow";
 import { YARD_GROUP } from "./showcase-yard";
 import { DIGGER_GROUP } from "./showcase-digger";
 import { EXCLUDE_PLAYABLE_PARTS } from "./showcase-playable-parts";
@@ -237,9 +239,11 @@ export const SHOWCASE_STUDY_GROUPS = [
   DOOR_HARDWARE_GROUP,
   BIG_MOVERS_GROUP,
   MOVES_GROUP,
+  TAKE_APART_GROUP,
   VEHICLE_STEER_SHOWCASE.groupId,
   YARD_GROUP,
   WHEEL_LOADS_GROUP,
+  HILL_TOW_GROUP,
   CARRY_GROUP,
   TIMED_VEHICLE_PAIR_GROUP,
   DIGGER_GROUP,
