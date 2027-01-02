@@ -255,6 +255,20 @@ describe("desktop refused set: close outcome", () => {
     expect(checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A"), hosted]))).outcome).toBe("dialog_pending");
   });
 
+  it("follows intermediate host windows and never declares a close on a missing or cyclic owner", () => {
+    const other = knownEvidence({ pid: 900, startTimeMs: 5 });
+    const host = appWindow("host", { process: other, owners: knownEvidence(["0x1A"]) });
+    const dialog = { ...savePrompt, process: other, owners: knownEvidence(["host"]) };
+    expect(checkCloseOutcome(snapshot(knownEvidence([dialog, host, appWindow("0x1A")])))).toMatchObject({
+      outcome: "dialog_pending", pressed: "nothing", prompts: [{ handle: "0x2B" }],
+    });
+    for (const windows of [[dialog], [dialog, host], [dialog, { ...host, owners: knownEvidence(["0x2B"]) }]]) {
+      expect(checkCloseOutcome(snapshot(knownEvidence(windows)))).toMatchObject({
+        outcome: "refuse", reason: "evidence_unknown", ruleId: "desktop.close.owners_unreadable",
+      });
+    }
+  });
+
   it("presses nothing: the result names no button, only the prompt, and says the run stops", () => {
     const withButtons = { ...savePrompt, buttons: [{ name: "Save" }, { name: "Don't Save" }, { name: "Cancel" }] };
     const result = checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A"), withButtons])));

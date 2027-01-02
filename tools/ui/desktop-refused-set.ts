@@ -529,12 +529,32 @@ export function checkCloseOutcome(snapshotInput: unknown): CloseOutcome {
       return refuse("evidence_unknown", "desktop.close.owners_unreadable", `The owner chain of window ${window.handle} could not be read.`, "unresolved");
     }
   }
-  const inAppProcess = new Set(
-    listed.filter((w) => w.process.state === "known" && sameProcess(w.process.value, app)).map((w) => w.handle),
-  );
-  const appWindows = listed.filter(
-    (w) => inAppProcess.has(w.handle) || (w.owners.state === "known" && w.owners.value.some((owner) => inAppProcess.has(owner))),
-  );
+  // A prompt may be hosted by another process via intermediate owner windows.
+  // Missing or cyclic links cannot establish that the prompt is unrelated.
+  const byHandle = new Map(listed.map((w) => [w.handle, w]));
+  const membership = new Map<string, "app" | "other" | "unresolved">();
+  function belongs(handle: string): "app" | "other" | "unresolved" {
+    const known = membership.get(handle);
+    if (known) return known;
+    const window = byHandle.get(handle);
+    if (!window) return "unresolved";
+    membership.set(handle, "unresolved"); // A second visit before completion is a cycle.
+    let state: "app" | "other" | "unresolved" = "other";
+    if (window.process.state === "known" && sameProcess(window.process.value, app)) state = "app";
+    else if (window.owners.state === "known") {
+      for (const owner of window.owners.value) {
+        const result = belongs(owner);
+        if (result === "app") { state = "app"; break; }
+        if (result === "unresolved") state = "unresolved";
+      }
+    }
+    membership.set(handle, state);
+    return state;
+  }
+  const appWindows = listed.filter((w) => belongs(w.handle) === "app");
+  if (listed.some((w) => membership.get(w.handle) === "unresolved")) {
+    return refuse("evidence_unknown", "desktop.close.owners_unreadable", "An owner chain could not be resolved to a window in the snapshot.", "unresolved");
+  }
   const prompts: PendingPrompt[] = [];
   for (const window of appWindows) {
     if (window.modal.state !== "known") {
