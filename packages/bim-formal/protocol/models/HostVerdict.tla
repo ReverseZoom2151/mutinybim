@@ -62,12 +62,13 @@ VARIABLES
   queue,     \* the planned actions of the current batch not yet checked
   log,       \* the history the guard reads: every action sent, with its verdict
   refusals,  \* ghost: batches the loop guard ended before sending an action
-  skipped    \* ghost: planned actions never sent because their batch ended
-vars == <<phase, batchNo, queue, log, refusals, skipped>>
+  skipped,   \* ghost: planned actions never sent because their batch ended
+  inputSkippedByVerdict  \* ghost: a dispatch verdict dropped input from the remaining queue
+vars == <<phase, batchNo, queue, log, refusals, skipped, inputSkippedByVerdict>>
 
 Init ==
   /\ phase = "idle" /\ batchNo = 0 /\ queue = <<>>
-  /\ log = <<>> /\ refusals = 0 /\ skipped = 0
+  /\ log = <<>> /\ refusals = 0 /\ skipped = 0 /\ inputSkippedByVerdict = FALSE
 
 Max(S) == CHOOSE x \in S : \A y \in S : x >= y
 IsInput(a) == a.verb \in InputVerbs
@@ -93,7 +94,7 @@ Allowed(a) ==
 \* The agent plans a new batch after the last one ended.
 Plan(q) ==
   /\ phase' = "running" /\ batchNo' = batchNo + 1 /\ queue' = q
-  /\ UNCHANGED <<log, refusals, skipped>>
+  /\ UNCHANGED <<log, refusals, skipped, inputSkippedByVerdict>>
 
 \* planBatchDispatch checks the next action first and ends the batch on a refusal.
 Refuse ==
@@ -101,7 +102,7 @@ Refuse ==
   /\ ~Allowed(Head(queue))
   /\ phase' = "idle" /\ queue' = <<>>
   /\ refusals' = refusals + 1 /\ skipped' = skipped + Len(queue)
-  /\ UNCHANGED <<batchNo, log>>
+  /\ UNCHANGED <<batchNo, log, inputSkippedByVerdict>>
 
 \* The action is sent and the driver reports a delivery and an outcome. The
 \* batch ends at the first look_again or stop, and the rest is never sent.
@@ -118,6 +119,8 @@ Dispatch(o, d) ==
         /\ queue' = rest
         /\ phase' = IF rest = <<>> THEN "idle" ELSE "running"
         /\ skipped' = IF ends THEN skipped + Len(queue) - 1 ELSE skipped
+        /\ inputSkippedByVerdict' = (inputSkippedByVerdict \/
+              (ends /\ (\E i \in 2..Len(queue) : IsInput(queue[i]))))
   /\ UNCHANGED <<batchNo, refusals>>
 
 \* Check each guard once before enumerating its enabled transitions. In particular,
@@ -144,6 +147,7 @@ TypeOK ==
   /\ Len(log) <= MaxSends /\ \A i \in DOMAIN log : log[i] \in Entry
   /\ refusals \in 0..MaxBatches
   /\ skipped \in 0..(MaxBatches * MaxBatchSize)
+  /\ inputSkippedByVerdict \in BOOLEAN
 
 \* 1. A batch ends at its first verdict that is not "done": nothing of it is sent after.
 BatchEndsAtVerdict == \A i, j \in DOMAIN log :
@@ -169,8 +173,9 @@ WitnessDoneInput == ~\E i \in DOMAIN log : log[i].verb \in InputVerbs /\ log[i].
 WitnessInputAfterLook == ~\E i, j, k \in DOMAIN log :
   i < k /\ k < j /\ Unsettled(log[i]) /\ ConfirmedLook(log[k]) /\ log[j].verb \in InputVerbs
 WitnessGuardRefusal == ~(refusals > 0)
-WitnessSkippedInput == ~(skipped > 0)
+WitnessSkippedInput == ~inputSkippedByVerdict
 \* On main the guard lets input follow a policy refusal in the same mode.
 WitnessInputAfterPolicyRefusal == ~\E i, j \in DOMAIN log :
-  i < j /\ log[i].refused /\ log[j].verb \in InputVerbs
+  j = i + 1 /\ log[i].refused /\ log[i].retry = "safe"
+  /\ log[i].mode = log[j].mode /\ log[j].verb \in InputVerbs
 =============================================================================
