@@ -1,5 +1,7 @@
 import { isUnitCode, kindsOfUnit, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
+import { evaluateCalcBlock } from "../blocks/calc-block";
+import { calcSheetTemplate } from "../calc-sheets/point";
 import { activeClassRegistry } from "../registry";
 import { elementsOfKind } from "../store";
 import type { ModelState, ViewElement } from "../types";
@@ -120,4 +122,134 @@ export const TABLE_CHART_SOURCE = defineChartSource({
     status: { kind: "typed" },
     reads: {},
   }),
+});
+
+/**
+ * The evaluated numeric lines (inputs, lookups and steps) of a live calculation
+ * block placed on a sheet. Reuses `placeCalcSheet` and tracks the same
+ * dependencies as `renderCalcBlock`, so editing a bound element updates the
+ * chart on every sheet that places it.
+ */
+export const CALCULATION_CHART_SOURCE = defineChartSource({
+  id: "calculation",
+  label: "Calculation",
+  params: z.object({ blockId: z.string({ error: "Pick a calculation" }).min(1, "Pick a calculation") }),
+  choices: (model) =>
+    elementsOfKind(model.elements, "drawing_item")
+      .filter((item) => !item.deleted && item.block?.calc !== undefined && calcSheetTemplate(item.block.calc.template) !== null)
+      .map((item) => {
+        const sheet = model.elements[item.ownerId];
+        const sheetSuffix = sheet?.kind === "sheet" && !sheet.deleted ? ` (${sheet.number})` : "";
+        const title = item.block?.title?.trim() || item.block?.template?.trim() || item.id;
+        return { label: `${title}${sheetSuffix}`, params: { blockId: item.id } };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label)),
+  read: (model, { blockId }) => {
+    const item = model.elements[blockId];
+    if (item?.kind !== "drawing_item" || item.deleted) {
+      return { refused: "The calculation this chart reads was deleted. Pick another calculation.", reads: { ids: [blockId] } };
+    }
+    const calc = item.block?.calc;
+    if (!calc) {
+      return { refused: "That block is not a calculation. Pick a live calculation block for this chart to read.", reads: { ids: [blockId] } };
+    }
+    const subjectId = item.block?.subjectId;
+    const tmpl = calcSheetTemplate(calc.template);
+    const { placed, dependsOn } = evaluateCalcBlock(model, calc, subjectId);
+    const reads: ChartReads = {
+      ids: [...new Set([blockId, ...(subjectId !== undefined ? [subjectId] : []), ...dependsOn])],
+      ...(tmpl?.readsWholeModel ? { whole: true } : {}),
+    };
+    if ("refused" in placed) return { refused: placed.refused, reads };
+
+    interface CalcRow {
+      readonly key: string;
+      readonly label: string;
+      readonly part: "Input" | "Lookup" | "Step";
+      readonly unit: string;
+      readonly value: number;
+    }
+    const raw: CalcRow[] = [];
+    const pushLine = (key: string, label: string, part: CalcRow["part"], unit: string) => {
+      const v = placed.evaluation.values[key];
+      if (typeof v === "number" && Number.isFinite(v)) raw.push({ key, label, part, unit, value: v });
+    };
+    for (const inp of placed.spec.inputs) pushLine(inp.key, inp.label, "Input", inp.unit);
+    for (const lkp of placed.spec.lookups) pushLine(lkp.key, lkp.label, "Lookup", lkp.unit);
+    for (const stp of placed.spec.steps) pushLine(stp.key, stp.label, "Step", stp.unit);
+
+    if (raw.length === 0) {
+      return { refused: placed.evaluation.missing[0] ?? `${placed.spec.title} has no evaluated numeric lines to chart.`, reads };
+    }
+
+    // Disambiguate duplicate line labels so unaggregated bar charts never collide.
+    const labelCounts = new Map<string, number>();
+    for (const r of raw) labelCounts.set(r.label, (labelCounts.get(r.label) ?? 0) + 1);
+    const rows = raw.map((r) => ({ ...r, displayLabel: (labelCounts.get(r.label) ?? 0) > 1 ? `${r.label} (${r.key})` : r.label }));
+
+    // If every numeric line shares one physical unit kind, emit SI so axes convert imperial/metric automatically.
+    const kinds = new Set<Kind>();
+    let uniformUnitCodes = true;
+    for (const r of rows) {
+      if (!r.unit || r.unit === "1" || !isUnitCode(r.unit)) {
+        uniformUnitCodes = false;
+        break;
+      }
+      const k = kindsOfUnit(r.unit)[0];
+      if (!k || k === "dimensionless") {
+        uniformUnitCodes = false;
+        break;
+      }
+      kinds.add(k);
+    }
+    const uniformKind: Kind | undefined = uniformUnitCodes && kinds.size === 1 ? [...kinds][0] : undefined;
+    const resultRow = rows.find((r) => r.key === placed.spec.result.key) ?? rows[0];
+    const uniformUnit: UnitCode | undefined =
+      uniformKind && resultRow && isUnitCode(resultRow.unit) ? resultRow.unit : undefined;
+
+    const mixed = !uniformKind && new Set(rows.map(r => r.unit)).size > 1;
+    const valueColumn: ChartColumn = uniformKind
+      ? {
+          id: "value",
+          label: "Value",
+          values: {
+            type: "quantity",
+            kind: uniformKind,
+            values: Float64Array.from(rows, (r) => toSI(r.value, r.unit as UnitCode)),
+          },
+          ...(uniformUnit ? { unit: uniformUnit, kindFromUnit: true } : {}),
+        }
+      : {
+          id: "value",
+          label: "Value",
+          ...(mixed ? { unitsByRow: rows.map(r => r.unit) } : {}),
+          values: {
+            type: "quantity",
+            kind: "dimensionless",
+            values: Float64Array.from(rows, (r) => r.value),
+          },
+        };
+
+    const notes: string[] = [];
+    if (mixed) notes.push("Units vary by line. Compare values only within the same unit.");
+    if (placed.evaluation.missing.length > 0 && placed.evaluation.missing[0]) notes.push(placed.evaluation.missing[0]);
+    const cite = placed.spec.citations[0];
+    if (cite) notes.push(`Basis: ${cite.section}${cite.edition ? ` (${cite.edition})` : ""}`);
+
+    return {
+      rowCount: rows.length,
+      rowsAre: "calculation lines",
+      elementIds: rows.map(() => subjectId ?? blockId),
+      columns: [
+        { id: "label", label: "Line", values: { type: "text", values: rows.map((r) => mixed && r.unit && r.unit !== "1" ? r.displayLabel + " [" + r.unit + "]" : r.displayLabel) } },
+        valueColumn,
+        { id: "part", label: "Part", values: { type: "text", values: rows.map((r) => r.part) } },
+        { id: "key", label: "Key", values: { type: "text", values: rows.map((r) => r.key) } },
+        { id: "unit", label: "Unit", values: { type: "text", values: rows.map((r) => r.unit) } },
+      ],
+      status: { kind: "live" },
+      ...(notes.length > 0 ? { notes } : {}),
+      reads,
+    };
+  },
 });
