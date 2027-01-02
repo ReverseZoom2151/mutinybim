@@ -1839,9 +1839,16 @@ function renderTagLines(model: Pick<ModelState, "elements"> & { readonly setting
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
-  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  // A fitting has no run size of its own. Read each distinct port size once,
+  // so a reducer never reads like an elbow with just one end size.
+  const sizeText = () => {
+    const units = unitSystemOf(model);
+    if (el.kind !== "run_fitting" || !el.ports.length) return addOnTagText(el, model.elements, units);
+    return [...new Set(el.ports.map((p) => sizeLabel(p.size, units)))].join(" × ");
+  };
+  // A fitting without a mark or an add-on with its own tag text can still label itself.
   if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
-    const text = addOnTagText(el, model.elements, unitSystemOf(model));
+    const text = sizeText();
     if (text) return appendDetailRefLine(model, spec, [text]);
   }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
@@ -1865,7 +1872,7 @@ function renderTagLines(model: Pick<ModelState, "elements"> & { readonly setting
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark() || "?")];
+        return [sizeText() ?? (mark() || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
