@@ -85,7 +85,7 @@ export function showcaseFeederConduitSheet(model: ModelState): readonly Command[
       props: { level: "Level 1", scale: 240, discipline: "electrical", groupDisplay: { [groupId]: "show" } },
     },
     { type: "create_view", viewId: scheduleViewId, name: "E-172 Feeder Run Lengths", viewType: "schedule", props: { discipline: "electrical", scheduleV2: SCHEDULE } },
-    { type: "create_sheet", sheetId, number: "E-172", name: "FEEDER WIRE ALONG DRAWN CONDUIT", discipline: "electrical", group: "Electrical", sortOrder: 172, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId, number: "E-172", name: "FEEDER WIRE BY CONDUIT", discipline: "electrical", group: "Electrical", sortOrder: 172, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-e172-plan", sheetId, viewId, center: { x: 85, y: 165 }, scale: 240 },
     { type: "place_viewport", viewportId: "vp-e172-feeders", sheetId, viewId: scheduleViewId, center: { x: 174, y: 50 } },
     {
