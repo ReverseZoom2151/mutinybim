@@ -582,7 +582,7 @@ export * from "./graph/record-bedrock";
 export * from "./graph/audience-projection";
 export * from "./graph/ontology-schema";
 export * from "./graph/ontology";
-export { inProcessModel } from "./graph/in-process-model";
+export { inProcessModel, prepareInProcessModel } from "./graph/in-process-model";
 export * from "./drawing-setup";
 export * from "./model-change";
 export * from "./graph/model-diff";
