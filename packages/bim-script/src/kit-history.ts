@@ -5,7 +5,7 @@
  * caller's own saves by default, and returns command types and counts,
  * never anyone's id or name. Nothing is stored or sent.
  */
-import { undoneRevisions } from "@permitzip/bim-kernel";
+import { undoneRevisions, type Changeset } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
 import { rankNextCommands, type NextCommandsResult } from "./next-commands";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -29,10 +29,20 @@ export interface HistoryNextCommandsSpec {
 const NEXT_OPTIONS = knownOptionKeys<HistoryNextCommandsSpec>({ k: true, maxOrder: true, sessions: true, context: true });
 
 /**
+ * The command types one save stands for. A script's save is one `batch_edits`
+ * of the steps it sent: those steps count, in order, without the change note
+ * (`record_determination`) the host adds for the script's notes.
+ */
+function commandTypesOf(command: Changeset["command"]): readonly string[] {
+  if (command.type !== "batch_edits") return [command.type];
+  return command.commands.map((step) => step.type).filter((type) => type !== "record_determination");
+}
+
+/**
  * Your own saved commands on this branch as sessions, oldest first: undo
- * steps and the revisions a standing undo took back are left out, a change of
- * client session starts a new session, and a command repeated back to back
- * counts once.
+ * steps and the revisions a standing undo took back are left out, a script's
+ * save counts as the steps it sent, a change of client session starts a new
+ * session, and a command repeated back to back counts once.
  */
 function ownSessions(ctx: ScriptContext, helper: string): (readonly string[])[] {
   const slice = workingSlice(ctx, helper);
@@ -54,7 +64,7 @@ function ownSessions(ctx: ScriptContext, helper: string): (readonly string[])[] 
       sessions.push(current);
       session = cs.clientSessionId;
     }
-    if (current.at(-1) !== cs.command.type) current.push(cs.command.type);
+    for (const type of commandTypesOf(cs.command)) if (current.at(-1) !== type) current.push(type);
   }
   return sessions;
 }
