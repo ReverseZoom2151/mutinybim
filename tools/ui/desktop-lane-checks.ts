@@ -43,12 +43,24 @@ export type DisturbanceCounts = Readonly<Partial<Record<DisturbanceKind, Evidenc
 
 const countEvidenceSchema = evidenceSchema(z.number().int().nonnegative());
 
-export const disturbanceCountsSchema: z.ZodType<DisturbanceCounts> = z.looseObject({
-  stray_key: countEvidenceSchema.optional(),
-  pointer_move: countEvidenceSchema.optional(),
-  focus_change: countEvidenceSchema.optional(),
-  clipboard_write: countEvidenceSchema.optional(),
-});
+function countsSchema(field: z.ZodType<Evidence<number> | undefined>): z.ZodType<DisturbanceCounts> {
+  return z.looseObject({
+    stray_key: field,
+    pointer_move: field,
+    focus_change: field,
+    clipboard_write: field,
+  });
+}
+
+export const disturbanceCountsSchema = countsSchema(countEvidenceSchema.optional());
+// Keep the identities of the broken detectors. A malformed field must never
+// become a number (especially zero), even when the other three fields are valid.
+const measuredCountsSchema = countsSchema(countEvidenceSchema.optional().catch(undefined));
+
+function measuredCounts(input: unknown): DisturbanceCounts {
+  const record = measuredCountsSchema.safeParse(input);
+  return record.success ? record.data : {};
+}
 
 export const LANE_FAILURE_CODES = [
   "detector_broken",
@@ -70,8 +82,9 @@ export type DetectorCheck =
  * detector is blind.
  */
 export function checkDetectors(sentinel: DisturbanceCounts): DetectorCheck {
+  const detected = measuredCounts(sentinel);
   const missed = DISTURBANCE_KINDS.filter((kind) => {
-    const seen = sentinel[kind];
+    const seen = detected[kind];
     return seen === undefined || seen.state !== "known" || seen.value < 1;
   });
   return missed.length === 0 ? { status: "pass" } : { status: "fail", code: "detector_broken", missed };
@@ -98,10 +111,14 @@ export type LaneRowResult =
 
 /** A row passes only when every kind was measured as zero. Unmeasured fails first. */
 export function evaluateLaneRow(row: LaneRowInput): LaneRowResult {
+  if (typeof row?.name !== "string" || row.name.trim() === "") {
+    return { name: "(unnamed row)", status: "fail", code: "unmeasured", kinds: DISTURBANCE_KINDS };
+  }
+  const outside = measuredCounts(row.outside);
   const unmeasured: DisturbanceKind[] = [];
   const disturbed: DisturbanceKind[] = [];
   for (const kind of DISTURBANCE_KINDS) {
-    const seen = row.outside[kind];
+    const seen = outside[kind];
     if (seen === undefined || seen.state !== "known") unmeasured.push(kind);
     else if (seen.value > 0) disturbed.push(kind);
   }
@@ -122,7 +139,9 @@ export type LaneResult =
 export function evaluateLane(sentinel: DisturbanceCounts, rows: readonly LaneRowInput[]): LaneResult {
   const detectors = checkDetectors(sentinel);
   if (detectors.status === "fail") return { status: "detector_broken", missed: detectors.missed, rows: [] };
-  const results = rows.map(evaluateLaneRow);
+  // An absent run cannot prove anything. Array.from visits sparse slots too.
+  if (!Array.isArray(rows) || rows.length === 0) return { status: "fail", rows: [] };
+  const results = Array.from(rows, evaluateLaneRow);
   return { status: results.every((r) => r.status === "pass") ? "pass" : "fail", rows: results };
 }
 
@@ -140,6 +159,8 @@ export interface InventoryProcess {
 
 export interface InventoryPort {
   readonly protocol: "tcp" | "udp";
+  readonly family: "IPv4" | "IPv6";
+  readonly address: string;
   readonly port: number;
 }
 
@@ -152,6 +173,11 @@ export interface Inventory {
   readonly listeningPorts: readonly InventoryPort[];
 }
 
+const listener = z.looseObject({
+  protocol: z.enum(["tcp", "udp"]),
+  port: z.number().int().min(1).max(65535),
+});
+
 export const inventorySchema: z.ZodType<Inventory> = z.looseObject({
   complete: z.boolean(),
   processes: z.array(
@@ -163,7 +189,10 @@ export const inventorySchema: z.ZodType<Inventory> = z.looseObject({
   ),
   tempEntries: z.array(z.string().min(1).max(260)),
   listeningPorts: z.array(
-    z.looseObject({ protocol: z.enum(["tcp", "udp"]), port: z.number().int().min(1).max(65535) }),
+    z.discriminatedUnion("family", [
+      listener.extend({ family: z.literal("IPv4"), address: z.ipv4() }),
+      listener.extend({ family: z.literal("IPv6"), address: z.ipv6() }),
+    ]),
   ),
 });
 
@@ -184,7 +213,9 @@ function processKey(p: InventoryProcess): string {
 }
 
 function portKey(p: InventoryPort): string {
-  return `${p.protocol}:${p.port}`;
+  // Normalize equivalent IPv6 spellings without conflating IPv4-mapped addresses.
+  const host = p.family === "IPv6" ? new URL(`http://[${p.address}]/`).hostname : p.address;
+  return `${p.protocol}:${p.family}:${host}:${p.port}`;
 }
 
 /**
@@ -228,7 +259,7 @@ export function formatTeardown(check: TeardownCheck): string {
       return `Teardown: ${[
         ...check.leftovers.processes.map((p) => `process ${p.image} (${p.pid})`),
         ...check.leftovers.tempEntries.map((e) => `temp entry ${e}`),
-        ...check.leftovers.listeningPorts.map((p) => `${p.protocol} port ${p.port}`),
+        ...check.leftovers.listeningPorts.map((p) => `${p.protocol} port ${p.port} on ${p.address} (${p.family})`),
       ].join(", ")} outlived the run.`;
   }
 }

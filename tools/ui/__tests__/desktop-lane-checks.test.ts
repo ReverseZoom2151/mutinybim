@@ -83,6 +83,26 @@ describe("unknown is a failure (#3513)", () => {
     expect(lane.rows.map((r) => r.status)).toEqual(["pass", "fail"]);
   });
 
+  it("cannot give a pass to a run without a named row or with a missing row", () => {
+    expect(evaluateLane(allSeen, [])).toEqual({ status: "fail", rows: [] });
+    expect(evaluateLane(allSeen, new Array(1))).toMatchObject({ status: "fail", rows: [{ code: "unmeasured" }] });
+    expect(evaluateLaneRow({ name: "", outside: quiet })).toMatchObject({ code: "unmeasured" });
+  });
+
+  it("rejects malformed counts at the positive control and at each row", () => {
+    for (const value of [NaN, Infinity, -1, 0.25, "0", null, undefined]) {
+      const bad = value === undefined ? { state: "known" } : { state: "known", value };
+      const sentinel = { ...allSeen, stray_key: bad } as DisturbanceCounts;
+      const outside = { ...quiet, pointer_move: bad } as DisturbanceCounts;
+      expect(evaluateLane(sentinel, [{ name: "clean", outside: quiet }])).toEqual({
+        status: "detector_broken", missed: ["stray_key"], rows: [],
+      });
+      expect(evaluateLane(allSeen, [{ name: "row", outside }])).toEqual({
+        status: "fail", rows: [{ name: "row", status: "fail", code: "unmeasured", kinds: ["pointer_move"] }],
+      });
+    }
+  });
+
   it("checks detector records from outside with a schema", () => {
     expect(disturbanceCountsSchema.safeParse(JSON.parse(JSON.stringify(allSeen))).success).toBe(true);
     expect(disturbanceCountsSchema.safeParse({ stray_key: { state: "known", value: -1 } }).success).toBe(false);
@@ -96,7 +116,7 @@ const before: Inventory = {
     { pid: 200, startTimeMs: 2_000, image: "node.exe" },
   ],
   tempEntries: ["run.lock"],
-  listeningPorts: [{ protocol: "tcp", port: 3491 }],
+  listeningPorts: [{ protocol: "tcp", family: "IPv4", address: "127.0.0.1", port: 3491 }],
 };
 
 describe("teardown inventory (#3513)", () => {
@@ -110,7 +130,7 @@ describe("teardown inventory (#3513)", () => {
       ...before,
       processes: [...before.processes, { pid: 300, startTimeMs: 5_000, image: "helper.exe" }],
       tempEntries: [...before.tempEntries, "shot-1.png"],
-      listeningPorts: [...before.listeningPorts, { protocol: "tcp", port: 9222 }],
+      listeningPorts: [...before.listeningPorts, { protocol: "tcp", family: "IPv4", address: "127.0.0.1", port: 9222 }],
     };
     const check = checkTeardown(before, after);
     expect(check).toEqual({
@@ -119,12 +139,31 @@ describe("teardown inventory (#3513)", () => {
       leftovers: {
         processes: [{ pid: 300, startTimeMs: 5_000, image: "helper.exe" }],
         tempEntries: ["shot-1.png"],
-        listeningPorts: [{ protocol: "tcp", port: 9222 }],
+        listeningPorts: [{ protocol: "tcp", family: "IPv4", address: "127.0.0.1", port: 9222 }],
       },
     });
     expect(formatTeardown(check)).toBe(
-      "Teardown: process helper.exe (300), temp entry shot-1.png, tcp port 9222 outlived the run.",
+      "Teardown: process helper.exe (300), temp entry shot-1.png, tcp port 9222 on 127.0.0.1 (IPv4) outlived the run.",
     );
+  });
+
+  it("distinguishes the full local endpoint even when the process and port already existed", () => {
+    for (const endpoint of [
+      { protocol: "tcp", family: "IPv4", address: "127.0.0.2", port: 3491 },
+      { protocol: "tcp", family: "IPv6", address: "::1", port: 3491 },
+      { protocol: "udp", family: "IPv4", address: "127.0.0.1", port: 3491 },
+    ]) {
+      const after = { ...before, listeningPorts: [...before.listeningPorts, endpoint] };
+      expect(checkTeardown(before, after)).toMatchObject({ code: "leftovers", leftovers: { listeningPorts: [endpoint] } });
+    }
+  });
+
+  it("recognizes an equivalent IPv6 endpoint and refuses missing or mismatched addresses", () => {
+    const snapshot = (address?: string) => ({ ...before, listeningPorts: [{ protocol: "tcp", family: "IPv6", address, port: 3491 }] });
+    expect(checkTeardown(snapshot("0:0:0:0:0:0:0:1"), snapshot("::1"))).toEqual({ status: "pass" });
+    for (const address of [undefined, "127.0.0.1", "not an address"]) {
+      expect(checkTeardown(before, snapshot(address))).toMatchObject({ code: "invalid_record" });
+    }
   });
 
   it("treats a reused process id with a new start time as a new process", () => {
