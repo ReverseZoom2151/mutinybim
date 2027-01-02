@@ -194,6 +194,7 @@ building.hostReview :: hostReview(ctx: ScriptContext, spec?: HostReviewSpec): Ho
 building.inspectAssembly :: inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection
 building.isBuildingStory :: isBuildingStory(ctx: ScriptContext, level: string): boolean
 building.joinFootings :: joinFootings(ctx: ScriptContext, spec: { readonly footings: readonly string[]; readonly survivor?: string; readonly tolerance?: Measure; readonly onConflict?: "refuse" | "keepSurvivor"; readonly annotations?: "retarget" | "refuse" | "drop" | "detach" }): { id: string; absorbed: string[]; areaMm2: number; volumeMm3: number; corners: number; depthsMm: number[]; overridden: string[]; droppedAnnotations: string[]; retargetedAnnotations: { id: string; kind: "tag" | "dimension"; from: string; to: string; note?: string }[]; detachedAnnotations: string[] }
+building.joinWallCandidates :: joinWallCandidates(ctx: ScriptContext, candidates: readonly WallCandidate[], spec?: JoinWallCandidatesSpec): JoinWallCandidatesReport
 building.layers :: layers(ctx: ScriptContext, elementId: string): ElementLayers | null
 building.layoutSpaceRegion :: layoutSpaceRegion(ctx: ScriptContext, input: SpaceRegionLayout): SpaceRegionLayoutReport
 building.level :: level(ctx: ScriptContext, spec: { name: string; elevation: Measure; buildingStory?: boolean; id?: string }): string

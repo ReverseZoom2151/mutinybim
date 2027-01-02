@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // G-969 (#5279, slice 6): the synthetic room's wall candidates joined before placement, and the sheet that prints them.
-import { buildSheetSceneFor, joinWallCandidates, sceneToSvg } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, joinWallCandidates, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { copyOfShowcase, SCAN_JOIN_SHOWCASE_SHEET } from "../src/seed";
 import { showcaseScanCandidates } from "../src/seed/showcase-scan";
 import { showcaseScanJoin, showcaseScanJoinReportRows } from "../src/seed/showcase-scan-join";
@@ -32,6 +32,7 @@ it("leaves the door's two ends open at the default gap", () => {
 it("prints G-969 with both tables in the Showcase", () => {
   const model = copyOfShowcase("showcase-scan-join");
   expect(model.elements[SCAN_JOIN_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-969" });
+  expect(sheetProof(model, SCAN_JOIN_SHOWCASE_SHEET).findings).toEqual([]);
   const svg = sceneToSvg(buildSheetSceneFor(model, SCAN_JOIN_SHOWCASE_SHEET, { projectName: "Showcase" })).replace(/\s+/gu, " ");
   expect(svg).toMatch(/SCAN WALLS JOINED/u);
   expect(svg).toMatch(/MERGED/u);

@@ -76,7 +76,7 @@ export function showcaseScanJoinSheet(): Command[] {
   return [
     scanShowcaseTable(WALLS, "Wall candidates joined before placement", WALL_COLUMNS, showcaseScanJoinWallRows(join), [
       `The ${candidates.length} candidates G-928 fits at 1.2 m, joined into ${join.walls.length} walls. Coordinates are in the model, after the stated placement.`,
-      `Pieces within ${t.angleDeg}° and ${t.lateralMm} mm of one line, with the same thickness and faces seen, merge across a gap up to ${t.gapMm} mm. The default is 400 mm; this sheet passes 1 m to bridge the 900 mm door.`,
+      `Pieces within ${t.angleDeg}° and ${t.lateralMm} mm of one line, with the same thickness and faces seen, merge across a gap up to ${t.gapMm} mm. The default is 400 mm; this sheet passes 1 m to bridge the nominal 900 mm door.`,
     ]),
     scanShowcaseTable(REPORT, "What the join did", REPORT_COLUMNS, showcaseScanJoinReportRows(join), [
       `An end within ${t.snapMm} mm of where its line crosses another wall's line snaps there. An end on no wall runs on up to ${t.extendMm} mm along its line to meet one. An end that meets nothing is listed open for the person to decide.`,
@@ -90,7 +90,7 @@ export function showcaseScanJoinSheet(): Command[] {
         { runs: [{ text: "Merge, snap and extend adapted from Cloud2BIM (Zbirovský and Nežerka, Automation in Construction 177, 2025, 106303; MIT). Run the scan-join-walls example to place them." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g969-joined-walls", sheetId: SHEET, viewId: WALLS, center: { x: 150, y: 75 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g969-join-report", sheetId: SHEET, viewId: REPORT, center: { x: 150, y: 160 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g969-joined-walls", sheetId: SHEET, viewId: WALLS, center: { x: 178, y: 75 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g969-join-report", sheetId: SHEET, viewId: REPORT, center: { x: 178, y: 184 }, title: "none" },
   ];
 }
