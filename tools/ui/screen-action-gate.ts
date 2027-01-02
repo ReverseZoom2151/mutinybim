@@ -20,6 +20,7 @@ import {
   type TargetFacts,
 } from "./policy-replay";
 import { isProtectedField, type ProtectedFieldAttributes } from "./protected-fields";
+import type { RecordStepInput } from "./trace-store";
 
 /**
  * The one gate a model's reply passes before it becomes a screen action
@@ -435,4 +436,28 @@ export async function runScreenAction<T>(
   const admission = admitScreenAction(context, reply);
   if (!admission.ok) return admission;
   return { ok: true, result: await driver(admission.call), admission };
+}
+
+/** The action name a refused screen action has in the trace. The model's own verb is never written: it is untrusted text. */
+export const GATE_REFUSAL_TRACE_ACTION = "screen_action" as const;
+
+/**
+ * The trace step for a refusal, for `TraceStoreWriter.recordStep`, so every refusal is in the trace and a missing
+ * verb or mapping shows up in review. It keeps our own reason code, rule id and detail, never the model's reply.
+ * A refusal because the target is a protected field goes to the suppressed channel as `protected_field`, the way
+ * `desktopRefusalTraceOptions` in `desktop-refused-set.ts` sends a refused window to it as `private_window`, so
+ * nothing about the field is kept.
+ */
+export function gateRefusalTraceStep(
+  refusal: Pick<GateRefusal, "decision" | "detail">,
+  at: { readonly step: number; readonly timestamp?: string | undefined },
+): RecordStepInput {
+  const base = { step: at.step, action: GATE_REFUSAL_TRACE_ACTION, ...(at.timestamp === undefined ? {} : { timestamp: at.timestamp }) };
+  if (refusal.decision.reason === "protected_field") return { ...base, suppressed: { reason: "protected_field" } };
+  return {
+    ...base,
+    result: "refused",
+    refusalCode: refusal.decision.reason,
+    extra: { ruleId: refusal.decision.ruleId, detail: refusal.detail },
+  };
 }

@@ -2,12 +2,17 @@
 //
 // Hostile model replies for the screen-action gate (#3512). Every one is refused before the driver is called.
 
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { sha384Digest, utf8Bytes, type ContentDigest } from "@permitzip/bim-authorship";
 import { absentEvidence, indexApprovalMarkers, knownEvidence, unknownEvidence, type ScreenLook, type ScreenNode } from "../fail-closed-evidence.ts";
 import { createLoopGuard, type LoopGuard } from "../loop-guard.ts";
 import { INPUT_ACTIONS, READ_ONLY_ALLOWED_ACTIONS, type PolicyManifest } from "../policy-replay.ts";
 import {
   admitScreenAction,
+  GATE_REFUSAL_TRACE_ACTION,
+  gateRefusalTraceStep,
   gateReply,
   GATE_REFUSAL_REASONS,
   runScreenAction,
@@ -17,6 +22,7 @@ import {
   type GateDecision,
   type ScreenGateContext,
 } from "../screen-action-gate.ts";
+import { TRACE_JSONL_FILENAME, TraceStoreWriter, traceLineSchema } from "../trace-store.ts";
 
 const NOW = Date.UTC(2027, 0, 1, 9, 0, 0);
 const HOST = "127.0.0.1:3197";
@@ -329,5 +335,72 @@ describe("runScreenAction", () => {
     expect(driver).not.toHaveBeenCalled();
     await expect(runScreenAction(context(offers), { verb: "read", target: next.refs[0] }, driver)).resolves.toMatchObject({ ok: true, result: "read" });
     expect(driver).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("gate refusals in the trace store", () => {
+  function writer(): TraceStoreWriter {
+    return new TraceStoreWriter({
+      traceDir: path.join(mkdtempSync(path.join(tmpdir(), "mutiny-trace-3512-")), "trace"),
+      sessionId: "sess-3512",
+      startedAt: "2027-01-01T09:00:00.000Z",
+    });
+  }
+
+  function lines(trace: TraceStoreWriter): Record<string, unknown>[] {
+    return readFileSync(path.join(trace.traceDir, TRACE_JSONL_FILENAME), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const parsed: unknown = JSON.parse(line);
+        expect(traceLineSchema.safeParse(parsed).success).toBe(true);
+        return parsed as Record<string, unknown>;
+      });
+  }
+
+  it("writes each refusal with its reason and rule, and never the model's reply", () => {
+    const { offers, button } = lookedOnce();
+    const trace = writer();
+    const replies: unknown[] = [
+      { verb: "navigate", target: "https://example.com/?token=abc123" },
+      { verb: "click", target: "r9-1" },
+      { verb: "type", target: button, value: "Level 2" },
+    ];
+    replies.forEach((reply, index) => {
+      const decision = admitScreenAction(context(offers), reply);
+      if (decision.ok) throw new Error("the reply should have been refused");
+      const outcome = trace.recordStep(gateRefusalTraceStep(decision, { step: index + 1, timestamp: "2027-01-01T09:00:01.000Z" }));
+      expect(outcome.recorded).toBe(true);
+    });
+    const [, ...steps] = lines(trace);
+    expect(steps).toEqual([
+      expect.objectContaining({ type: "step", step: 1, action: GATE_REFUSAL_TRACE_ACTION, result: "refused", refusalCode: "unknown_verb", ruleId: "gate.verb_table" }),
+      expect.objectContaining({ step: 2, refusalCode: "ref_not_offered", ruleId: "gate.ref_offered" }),
+      expect.objectContaining({ step: 3, refusalCode: "verb_not_offered", ruleId: "gate.verb_offered", detail: "the target does not offer type" }),
+    ]);
+    const written = JSON.stringify(steps);
+    for (const modelText of ["navigate", "example.com", "abc123", "r9-1", "Level 2"]) expect(written).not.toContain(modelText);
+  });
+
+  it("writes a policy refusal with the policy's own reason", () => {
+    const { offers, button } = lookedOnce();
+    const trace = writer();
+    const decision = admitScreenAction(context(offers, { manifest: manifest("read-only") }), { verb: "click", target: button });
+    if (decision.ok) throw new Error("the click should have been refused");
+    trace.recordStep(gateRefusalTraceStep(decision, { step: 4 }));
+    expect(lines(trace)[1]).toMatchObject({ step: 4, refusalCode: "read_only_mode", ruleId: "mode.read_only" });
+  });
+
+  it("sends a refusal on a protected field to the suppressed channel, keeping nothing about the field", () => {
+    const offers = new ScreenOffers();
+    const offered = offers.offer(look("look-1", [node("ax-70", "root", "textbox", "Password")]), SIG_1, [
+      { nodeId: "ax-70", actions: ["type"], field: { tagName: "input", type: "password" } },
+    ]);
+    if (!offered.ok) throw new Error(offered.detail);
+    const decision = admitScreenAction(context(offers), { verb: "type", target: offered.refs[0], value: "hunter2" });
+    if (decision.ok) throw new Error("typing into a password field should have been refused");
+    const trace = writer();
+    trace.recordStep(gateRefusalTraceStep(decision, { step: 5, timestamp: "2027-01-01T09:00:05.000Z" }));
+    expect(lines(trace)[1]).toEqual({ step: 5, channel: "suppressed", reason: "protected_field", timestamp: "2027-01-01T09:00:05.000Z" });
   });
 });
