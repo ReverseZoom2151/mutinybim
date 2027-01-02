@@ -11,11 +11,27 @@ const packages = path.resolve(__dirname, "../.."), fabrication = path.join(packa
 const code = (dir: string): string[] => readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /\.[jt]sx?$/.test(f) && !f.includes("node_modules")).map((f) => path.join(dir, f));
 const importsOf = (file: string): string[] => [...readFileSync(file, "utf8").matchAll(/^\s*(?:import|export)\b[^;()=]*?["']([^"']+)["'];|\bimport\s*\(\s*["']([^"']+)["']/gm)].map((m) => m[1] ?? m[2] ?? "");
 
+// Resolve relative paths from the importer. Other packages have their own copied code
+// (for example, Survey's scan fitting) which is unrelated to fabrication.
+function reachesFabricationCopy(file: string, specifier: string): boolean {
+  if (!specifier.startsWith(".")) return /(?:^|\/)third-party(?:\/|$)/.test(specifier);
+  const target = path.resolve(path.dirname(file), specifier);
+  return target === copied || target.startsWith(copied + path.sep);
+}
+
 describe("the copied files", () => {
+  it("checks paths from every package without mistaking an unrelated folder for fabrication", () => {
+    const other = path.join(packages, "bim-kernel/src/survey/index.ts");
+    expect(reachesFabricationCopy(other, "./third-party/scan-outline")).toBe(false);
+    expect(reachesFabricationCopy(other, "../../../bim-pack-structural/src/fabrication/third-party/unit.js")).toBe(true);
+    expect(reachesFabricationCopy(other, "@permitzip/bim-pack-structural/src/fabrication/third-party/unit.js")).toBe(true);
+    expect(reachesFabricationCopy(path.join(fabrication, "core.js"), "./third-party/unit.js")).toBe(true);
+  });
+
   it("are reached through core.js alone", () => {
     const sources = readdirSync(packages).flatMap((p) => { try { return code(path.join(packages, p, "src")); } catch { return []; } }).filter((f) => !f.startsWith(copied + path.sep));
     expect(sources.length).toBeGreaterThan(1000);
-    expect(sources.filter((f) => importsOf(f).some((i) => i.includes("third-party/"))).map((f) => path.relative(packages, f))).toEqual([path.join("bim-pack-structural", "src", "fabrication", "core.js")]);
+    expect(sources.filter((f) => importsOf(f).some((i) => reachesFabricationCopy(f, i))).map((f) => path.relative(packages, f))).toEqual([path.join("bim-pack-structural", "src", "fabrication", "core.js")]);
     expect(sources.filter((f) => f.startsWith(fabrication + path.sep) && importsOf(f).includes("./core.js")).map((f) => path.basename(f)).sort()).toEqual(["checks.ts", "frame-bill.ts", "frame-checks.ts", "frame-facts.ts", "frame-ifc-facts.ts", "frame-ifc.ts", "frame-link-state.ts", "frame-manifest.ts", "frame-package.ts", "frame-page.ts", "frame-profile.ts", "frame-reports.ts", "frame-sheets.ts", "frame-solids.ts", "frame-state.ts", "section-profile.ts", "shear-plate.ts"]);
   });
 
