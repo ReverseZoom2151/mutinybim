@@ -57,6 +57,8 @@ import {
   type SingleTabStateSnapshot,
   type TrustedOriginVerificationResult,
 } from "./browser-driver-guard";
+import { planHelperLaunch } from "./helper-launch";
+import { Sha384DigestSchema, type Sha384Digest } from "./app-adapter";
 
 // ---------------------------------------------------------------------------
 // 1. CDP Transport Abstraction & Zod Wire Validation
@@ -1710,6 +1712,8 @@ export interface LaunchHardenedCdpDriverOptions {
   readonly allowedHosts: AllowedOriginsInput;
   readonly loopbackOnly?: boolean;
   readonly executablePath?: string;
+  /** Required for a custom browser outside system installation paths. */
+  readonly executableSha384?: Sha384Digest;
   readonly userDataDir?: string;
   readonly headless?: boolean;
   readonly remoteDebuggingAddress?: AllowedRemoteDebuggingAddress;
@@ -1835,7 +1839,7 @@ function childCleanup(child: ChildProcess, removeProfile: () => Promise<void>): 
 export async function launchHardenedCdpDriver(
   options: LaunchHardenedCdpDriverOptions,
 ): Promise<LaunchedCdpBrowserDriver> {
-  const executablePath = resolveChromiumBinaryPath({ explicitPath: options.executablePath });
+  const executablePath = options.executablePath ?? resolveChromiumBinaryPath();
   if (!executablePath) {
     throw new Error(
       "Could not find a local Chrome/Chromium executable. Set MUTINYBIM_CHROME_PATH or install Chrome/Chromium.",
@@ -1878,9 +1882,28 @@ export async function launchHardenedCdpDriver(
     "about:blank",
   ];
 
-  const child = spawn(executablePath, spawnArgs, {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child: ChildProcess;
+  try {
+    const pin = Sha384DigestSchema.optional().safeParse(options.executableSha384 ?? process.env["MUTINYBIM_CHROME_SHA384"]);
+    if (!pin.success) throw new Error("Expected a sha384: digest for MUTINYBIM_CHROME_SHA384.");
+    const plan = planHelperLaunch({
+      name: "Chromium",
+      version: "unknown",
+      executable: executablePath,
+      binary: pin.data === undefined ? { kind: "system-browser" } : { kind: "pinned", sha384: pin.data as Sha384Digest },
+      args: spawnArgs,
+      cwd: userDataDir,
+    });
+    if (plan.outcome === "refuse") {
+      const hint = plan.ruleId === "helper.launch.browser" ? " Set MUTINYBIM_CHROME_SHA384 to the verified sha384: digest." : "";
+      throw new Error(plan.detail + hint);
+    }
+    // Chromium announces its private DevTools endpoint on stderr.
+    child = spawn(plan.command, plan.args, { ...plan.options, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (err) {
+    await cleanupProfile();
+    throw err;
+  }
 
   const cleanup = childCleanup(child, cleanupProfile);
   const launchTimeoutMs = options.launchTimeoutMs ?? 15_000;

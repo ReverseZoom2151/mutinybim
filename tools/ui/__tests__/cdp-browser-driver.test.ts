@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import childProcess from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -22,8 +22,11 @@ import {
   type CdpTransport,
   type LaunchedCdpBrowserDriver,
 } from "../cdp-browser-driver";
+import { computeSha384Digest } from "../app-adapter";
 import { runCdpBrowserDriverCli } from "../cdp-browser-driver-cli";
 
+// The mock browser is this fixture, never executed. Check its bytes through the real launch plan.
+const mockBrowser = { executablePath: __filename, executableSha384: computeSha384Digest(readFileSync(__filename)) };
 const FIXED_TIME = "2026-12-31T13:30:00.000Z";
 const DEFAULT_ALLOW_LIST = createLoopbackAllowList([3506]);
 
@@ -208,7 +211,7 @@ describe("cdp-browser-driver: unit tests with mocked CDP transport (#3508)", () 
     const child = new childProcess.ChildProcess();
     const spawn = jest.spyOn(childProcess, "spawn").mockReturnValueOnce(child);
     try {
-      const launch = launchHardenedCdpDriver({ allowedHosts: DEFAULT_ALLOW_LIST, executablePath: __filename });
+      const launch = launchHardenedCdpDriver({ allowedHosts: DEFAULT_ALLOW_LIST, ...mockBrowser });
       const refusal = expect(launch).rejects.toThrow("Chromium exited before DevTools became ready");
       const args = spawn.mock.calls[0]?.[1];
       const flags: readonly string[] = Array.isArray(args) ? args : [];
@@ -230,12 +233,42 @@ describe("cdp-browser-driver: unit tests with mocked CDP transport (#3508)", () 
     }
   });
 
+  it("refuses a custom browser with a different digest before spawning", async () => {
+    const spawn = jest.spyOn(childProcess, "spawn").mockImplementationOnce(() => { throw new Error("unexpected spawn"); });
+    try {
+      await expect(launchHardenedCdpDriver({
+        allowedHosts: DEFAULT_ALLOW_LIST, executablePath: __filename, executableSha384: computeSha384Digest(new Uint8Array([0])),
+      })).rejects.toThrow("pinned");
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  it("applies the helper environment and cleans the profile on a synchronous launch failure", async () => {
+    const old = process.env["CDP_PARENT_ONLY"];
+    process.env["CDP_PARENT_ONLY"] = "parent";
+    const spawn = jest.spyOn(childProcess, "spawn").mockImplementationOnce(() => { throw new Error("failed to start"); });
+    try {
+      await expect(launchHardenedCdpDriver({ allowedHosts: DEFAULT_ALLOW_LIST, ...mockBrowser })).rejects.toThrow("failed to start");
+      const options = spawn.mock.calls[0]?.[2];
+      expect(options).toMatchObject({ shell: false, env: { DO_NOT_TRACK: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+      expect(options?.env).not.toHaveProperty("CDP_PARENT_ONLY");
+      if (!options?.cwd) throw new Error("Missing temporary working directory");
+      expect(existsSync(options.cwd)).toBe(false);
+    } finally {
+      spawn.mockRestore();
+      if (old === undefined) delete process.env["CDP_PARENT_ONLY"];
+      else process.env["CDP_PARENT_ONLY"] = old;
+    }
+  });
+
   it("leaves a caller-owned directory alone when close follows exit immediately", async () => {
     const profile = mkdtempSync(path.join(tmpdir(), "cdp-test-"));
     const child = new childProcess.ChildProcess();
     const spawn = jest.spyOn(childProcess, "spawn").mockReturnValueOnce(child);
     try {
-      const launch = launchHardenedCdpDriver({ allowedHosts: DEFAULT_ALLOW_LIST, executablePath: __filename, userDataDir: profile });
+      const launch = launchHardenedCdpDriver({ allowedHosts: DEFAULT_ALLOW_LIST, ...mockBrowser, userDataDir: profile });
       Object.defineProperty(child, "exitCode", { value: 1 });
       child.emit("exit", 1, null);
       child.emit("close", 1, null);
@@ -868,10 +901,21 @@ describeLiveChrome("cdp-browser-driver: live headless Chrome CDP integration (#3
           overlayElementsFound: 0,
         });
 
+        // Input and the resulting CDP event travel on different channels. Drain the
+        // driver as events arrive and wait for evidence within the same test deadline.
+        const waitForEvidence = async (observed: () => boolean): Promise<void> => {
+          const deadline = performance.now() + 3_000;
+          do {
+            await driver.flushPendingEvents();
+            if (observed()) return;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          } while (performance.now() < deadline);
+          throw new Error("Missing CDP event. Refusal codes: " + driver.getTraceRefusals().map((r) => r.code).join(", "));
+        };
+
         // 4. Trigger disallowed popup (`window.open("https://evil.example/popup?tok=secret")`) via real click.
         await driver.clickAt(80, 40);
-        await new Promise((r) => setTimeout(r, 400));
-        await driver.flushPendingEvents();
+        await waitForEvidence(() => driver.getTraceRefusals().some((r) => r.code === "disallowed_origin"));
 
         expect(driver.isViewTokenFresh(snap.viewToken)).toBe(false);
         expect(await driver.listLivePageTargets()).toHaveLength(1);
@@ -886,8 +930,7 @@ describeLiveChrome("cdp-browser-driver: live headless Chrome CDP integration (#3
 
         // 5. Trigger download (`<a download href="/download">`) via real click -> denied with download_refused!
         await driver.clickAt(80, 160);
-        await new Promise((r) => setTimeout(r, 400));
-        await driver.flushPendingEvents();
+        await waitForEvidence(() => driver.getTraceRefusals().some((r) => r.code === "download_refused"));
 
         const downloadRefusal = driver
           .getTraceRefusals()
@@ -897,8 +940,7 @@ describeLiveChrome("cdp-browser-driver: live headless Chrome CDP integration (#3
 
         // 6. Trigger allowed popup (`window.open("/popup-landing")`) via real click -> closes popup, loads in single active tab!
         await driver.clickAt(80, 100);
-        await new Promise((r) => setTimeout(r, 500));
-        await driver.flushPendingEvents();
+        await waitForEvidence(() => driver.getState().currentUrl === `${baseUrl}/popup-landing`);
 
         expect(await driver.listLivePageTargets()).toHaveLength(1);
         expect(driver.getState().currentUrl).toBe(`${baseUrl}/popup-landing`);
