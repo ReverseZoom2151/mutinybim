@@ -157,6 +157,28 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
+test("a failed model hello closes the assistant connection and a fresh read can succeed", async () => {
+  const cookie = await signUp("open@example.com", "Model owner");
+  const modelId = await makeModel(cookie, "Opening a model");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const read = () => client.callTool({ name: "bim_model_summary", arguments: { model_id: modelId } });
+  const logs = jest.spyOn(console, "error").mockImplementation(() => {});
+  const admission = jest.spyOn(app!.models, "copyAdmission").mockRejectedValueOnce(new Error("internal storage detail"));
+  try {
+    const refused = await read();
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("Could not open the model.");
+    expect(textOf(refused)).not.toContain("internal storage detail");
+    expect(admission).toHaveBeenCalledTimes(1);
+    expect((await read()).isError).not.toBe(true);
+  } finally {
+    admission.mockRestore();
+    logs.mockRestore();
+    await client.close();
+  }
+}, 45_000);
+
 test("a person saves several connections together and can approve one exact, read-only assistant proposal", async () => {
   const cookie = await signUp("batch@example.test", "Batch");
   const other = await signUp("other@example.test", "Other");

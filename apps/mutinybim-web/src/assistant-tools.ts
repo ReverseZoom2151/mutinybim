@@ -586,6 +586,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       const modelId = new URL(url).searchParams.get("model");
       const onWelcome = handlers.onWelcome?.bind(handlers);
       let closed = false;
+      let opening = true;
       let queue: Promise<void> = Promise.resolve();
       function leave(reason: string): void {
         if (closed) return;
@@ -603,7 +604,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return {
         send: (data) => {
           if (closed) return;
-          queue = track(queue.then(() => attachment.receive(data)).catch((err: unknown) => console.error("[mutinybim-web] an assistant's model message failed", { err })));
+          const hello = opening;
+          opening = false;
+          queue = track(queue.then(() => attachment.receive(data)).catch((err: unknown) => {
+            console.error("[mutinybim-web] an assistant's model message failed", { err });
+            // The initial hello cannot produce a welcome after a failed receive.
+            // Wake the waiting client without exposing the underlying server error.
+            if (hello) leave("Could not open the model.");
+          }));
         },
         close: () => leave("closed"),
       };
