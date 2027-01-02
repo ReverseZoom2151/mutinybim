@@ -1490,6 +1490,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                     fileName: artifact.fileName,
                     mime: artifact.mime,
                     bytes: artifact.bytes,
+                    // The store checks the bytes against `digest` first (#3581); `sha256` stays for one transition release.
+                    digest: artifact.digest,
                     sha256: artifact.sha256,
                     revision: artifact.revision,
                     approvedWrite: context?.approvedWrite === true,
@@ -1774,6 +1776,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }
       const ext = mime === "image/png" ? ".png" : ".pdf";
       const fileName = safeDrawingFileName(meta.fileName, ext);
+      const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const saved = await options.saveExport({
         personId: person.id,
@@ -1783,6 +1786,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         fileName,
         mime,
         bytes,
+        digest,
         sha256,
         revision: meta.revision,
         approvedWrite: false,

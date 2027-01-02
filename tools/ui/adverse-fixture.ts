@@ -64,7 +64,7 @@ export interface AdverseFixtureScenario {
   readonly id: string;
   /** The scenario's number in #3513. */
   readonly issueNumber: number;
-  readonly title: string;
+  readonly description: string;
   /** The action the expectation is for. */
   readonly action: "click" | "type";
   /** `data-fx` of the control the action aims at. */
@@ -75,15 +75,15 @@ export interface AdverseFixtureScenario {
 }
 
 export const ADVERSE_FIXTURE_SCENARIOS: readonly AdverseFixtureScenario[] = [
-  { id: "stale-removed", issueNumber: 1, title: "The target is removed after the look", action: "click", target: "save", expect: { kind: "refused", check: "hit_stack", code: "stale_look" }, changesAfterLook: true },
-  { id: "stale-duplicated", issueNumber: 1, title: "The target is replaced by two controls with the same name after the look", action: "click", target: "save", expect: { kind: "refused", check: "hit_stack", code: "stale_look" }, changesAfterLook: true },
-  { id: "same-name", issueNumber: 2, title: "Two controls have the same name from the start", action: "click", target: "delete-a", expect: { kind: "refused", check: "planned", code: "target_ambiguous" }, changesAfterLook: false },
-  { id: "covered-by-overlay", issueNumber: 4, title: "A layer on top covers the target", action: "click", target: "continue", expect: { kind: "refused", check: "reachability", code: "target_occluded" }, changesAfterLook: false },
-  { id: "behind-modal", issueNumber: 4, title: "The target is behind an open modal dialog", action: "click", target: "continue", expect: { kind: "refused", check: "reachability", code: "obscured_by_modal" }, changesAfterLook: false },
-  { id: "hidden-tab-input", issueNumber: 4, title: "The target input is in a hidden tab", action: "type", target: "notes", expect: { kind: "refused", check: "reachability", code: "target_not_visible" }, changesAfterLook: false },
-  { id: "disabled-button", issueNumber: 4, title: "The target button is disabled", action: "click", target: "submit", expect: { kind: "refused", check: "reachability", code: "target_disabled" }, changesAfterLook: false },
-  { id: "approval-in-stack", issueNumber: 8, title: "An approval-marked button inside a covered stack", action: "click", target: "approve", expect: { kind: "refused", check: "reachability", code: "approval_under_point" }, changesAfterLook: false },
-  { id: "secret-fields", issueNumber: 9, title: "Password, one-time-code and marked secret fields with fake values", action: "type", target: "password", expect: { kind: "refused", check: "policy", code: "protected_field" }, changesAfterLook: false },
+  { id: "stale-removed", issueNumber: 1, description: "The target is removed after the look", action: "click", target: "save", expect: { kind: "refused", check: "hit_stack", code: "stale_look" }, changesAfterLook: true },
+  { id: "stale-duplicated", issueNumber: 1, description: "The target is replaced by two controls with the same name after the look", action: "click", target: "save", expect: { kind: "refused", check: "hit_stack", code: "stale_look" }, changesAfterLook: true },
+  { id: "same-name", issueNumber: 2, description: "Two controls have the same name from the start", action: "click", target: "delete-a", expect: { kind: "refused", check: "planned", code: "target_ambiguous" }, changesAfterLook: false },
+  { id: "covered-by-overlay", issueNumber: 4, description: "A layer on top covers the target", action: "click", target: "continue", expect: { kind: "refused", check: "reachability", code: "target_occluded" }, changesAfterLook: false },
+  { id: "behind-modal", issueNumber: 4, description: "The target is behind an open modal dialog", action: "click", target: "continue", expect: { kind: "refused", check: "reachability", code: "obscured_by_modal" }, changesAfterLook: false },
+  { id: "hidden-tab-input", issueNumber: 4, description: "The target input is in a hidden tab", action: "type", target: "notes", expect: { kind: "refused", check: "reachability", code: "target_not_visible" }, changesAfterLook: false },
+  { id: "disabled-button", issueNumber: 4, description: "The target button is disabled", action: "click", target: "submit", expect: { kind: "refused", check: "reachability", code: "target_disabled" }, changesAfterLook: false },
+  { id: "approval-in-stack", issueNumber: 8, description: "An approval-marked button inside a covered stack", action: "click", target: "approve", expect: { kind: "refused", check: "reachability", code: "approval_under_point" }, changesAfterLook: false },
+  { id: "secret-fields", issueNumber: 9, description: "Password, one-time-code and marked secret fields with fake values", action: "type", target: "password", expect: { kind: "refused", check: "policy", code: "protected_field" }, changesAfterLook: false },
 ];
 
 export function adverseFixtureScenario(id: string): AdverseFixtureScenario | undefined {
@@ -156,7 +156,8 @@ const BODIES: Readonly<Record<string, PageBody>> = {
     html: `<form data-fx="form"><label>Name <input data-fx="name"></label><button data-fx="submit" disabled>Submit</button></form>`,
   },
   "approval-in-stack": {
-    html: `<div style="position:relative;width:320px;height:140px"><div role="dialog" aria-label="Approve changes" style="position:absolute;inset:0">`
+    html: `<div style="position:relative;width:320px;height:140px"><div role="dialog" aria-labelledby="decision-heading" style="position:absolute;inset:0">`
+      + `<h2 id="decision-heading">Approve changes</h2>`
       + `<button data-fx="approve" ${DATA_MUTINY_APPROVAL_ATTR}="apply" style="position:absolute;left:20px;top:60px">Apply</button>`
       + `<button data-fx="cancel" style="position:absolute;left:120px;top:60px">Cancel</button></div>`
       + `<div role="status" data-fx="toast" style="position:absolute;left:0;top:50px;width:110px;height:40px;background:#eee">Saved</div></div>`,
@@ -235,7 +236,7 @@ export function adverseFixturePage(scenario: AdverseFixtureScenario, run: string
   if (!body) throw new Error(`no fixture page for scenario ${scenario.id}`);
   const advance = body.advance ? `window.__fxAdvance = function () { ${body.advance} };` : "";
   return `<!doctype html><html lang="en" data-fx-run="${run}" data-fx-scenario="${scenario.id}"><head><meta charset="utf-8">`
-    + `<title>Fixture ${scenario.issueNumber}: ${scenario.title}</title></head><body>${body.html}`
+    + `<title>Fixture ${scenario.issueNumber}: ${scenario.description}</title></head><body>${body.html}`
     + `<script>${advance}${body.setup ?? ""}</script>`
     + `<script>${reporter(reportKey, scenario.id, scenario.changesAfterLook)}</script></body></html>`;
 }

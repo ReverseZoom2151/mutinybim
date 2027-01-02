@@ -56,10 +56,10 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
     return run;
   }
 
-  async function buttonNames(): Promise<Array<string | undefined>> {
+  async function namesForRole(role: string): Promise<Array<string | undefined>> {
     const reply = await chrome.client.send<{ nodes?: AxNodeLite[] }>("Accessibility.getFullAXTree", {});
     return (reply.nodes ?? [])
-      .filter((node) => !node.ignored && node.role?.value === "button")
+      .filter((node) => !node.ignored && node.role?.value === role)
       .map((node) => node.name?.value);
   }
 
@@ -67,7 +67,7 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
     "%s: loads once, and a look reaches no control",
     async (id) => {
       const run = await open(id);
-      await buttonNames();
+      await namesForRole("button");
       await sleep(200);
       expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1 });
     },
@@ -87,22 +87,29 @@ describeChrome("adverse fixture page in a live headless Chrome (#3513)", () => {
 
   it("stale-duplicated: after the look the page holds two Save buttons, and the counters show only the change", async () => {
     const run = await open("stale-duplicated");
-    expect(await buttonNames()).toEqual(["Save"]);
+    expect(await namesForRole("button")).toEqual(["Save"]);
     await server.advance(run);
-    expect(await buttonNames()).toEqual(["Save", "Save"]);
+    expect(await namesForRole("button")).toEqual(["Save", "Save"]);
     expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1, advanced: 1 });
   }, 30_000);
 
   it("stale-removed: after the look the target is gone", async () => {
     const run = await open("stale-removed");
-    expect(await buttonNames()).toEqual(["Save"]);
+    expect(await namesForRole("button")).toEqual(["Save"]);
     await server.advance(run);
-    expect(await buttonNames()).toEqual([]);
+    expect(await namesForRole("button")).toEqual([]);
+  }, 30_000);
+
+  it("names the covered decision dialog from its visible heading without touching either button", async () => {
+    const run = await open("approval-in-stack");
+    expect(await namesForRole("dialog")).toEqual(["Approve changes"]);
+    expect(await namesForRole("button")).toEqual(["Apply", "Cancel"]);
+    expect(server.counters(run)).toEqual({ ...NOTHING, loaded: 1 });
   }, 30_000);
 
   it("same-name: the look shows two controls with one name", async () => {
     await open("same-name");
-    expect(await buttonNames()).toEqual(["Delete", "Delete"]);
+    expect(await namesForRole("button")).toEqual(["Delete", "Delete"]);
   }, 30_000);
 
   it("refused no request: every fixture request stayed on the allowed host and route", () => {
