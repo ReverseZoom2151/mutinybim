@@ -30,6 +30,7 @@
 
 import {
   ACTIONABLE_AX_ROLES,
+  indexAxRelations,
   INTRINSIC_TOGGLE_AX_ROLES,
   type AxNode,
   type AxTreeSnapshot,
@@ -130,6 +131,8 @@ export interface IndexedTree {
   readonly examined: number;
   readonly capped: boolean;
   readonly rows: readonly TreeRow[];
+  /** Full accessible names stay in the index, outside the display rows. */
+  readonly names: ReadonlyMap<string, string>;
   readonly byId: ReadonlyMap<string, TreeRow>;
   readonly children: ReadonlyMap<string, readonly string[]>;
 }
@@ -179,38 +182,44 @@ function tierOf(row: Omit<TreeRow, "tier">): RowTier {
  * tiers. Ignored nodes are skipped. The walk stops after `examineCap` nodes.
  */
 export function indexTree(tree: AxTreeSnapshot, examineCap: number = DEFAULT_EXAMINE_CAP): IndexedTree {
-  const cap = Math.max(1, Math.floor(examineCap));
-  const nodes = tree.nodes;
-  const nodeById = new Map<string, AxNode>();
-  for (const node of nodes) nodeById.set(node.nodeId, node);
-
+  const cap = Number.isFinite(examineCap) ? Math.max(1, Math.floor(examineCap)) : DEFAULT_EXAMINE_CAP;
+  const nodes = tree.nodes.slice(0, cap);
+  const { nodesById: nodeById, parentByChild } = indexAxRelations(nodes);
   const rows: TreeRow[] = [];
+  const names = new Map<string, string>();
   const byId = new Map<string, TreeRow>();
   const children = new Map<string, string[]>();
-  const examined = Math.min(nodes.length, cap);
+  const examined = nodes.length;
 
-  for (let order = 0; order < examined; order += 1) {
-    const node = nodes[order] as AxNode;
+  for (const [order, node] of nodes.entries()) {
+    // Ignored nodes carry topology but never get display rows or searchable names.
+    const parent = parentByChild.get(node.nodeId);
+    if (parent !== undefined && nodeById.has(parent)) {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(node.nodeId);
+      children.set(parent, siblings);
+    }
     if (node.ignored === true) continue;
+    const fullName = text(node.name);
+    names.set(node.nodeId, fullName);
     const role = roleOf(node);
     const path: string[] = [];
     let inDialog = false;
     let inCollection = false;
-    let parentId = node.parentId;
+    let parentId = parentByChild.get(node.nodeId);
+    const ancestors = new Set([node.nodeId]);
     for (let depth = 0; parentId !== undefined && depth < 64; depth += 1) {
+      if (ancestors.has(parentId)) break;
+      ancestors.add(parentId);
       const parent = nodeById.get(parentId);
       if (parent === undefined) break;
+      parentId = parentByChild.get(parent.nodeId);
+      if (parent.ignored) continue;
       const parentRole = roleOf(parent);
       if (DIALOG_ROLES.has(parentRole) || isTrue(property(parent, "modal"))) inDialog = true;
       if (COLLECTION_ROLES.has(parentRole)) inCollection = true;
       const parentName = text(parent.name);
       if (REGION_ROLES.has(parentRole) && parentName !== "") path.unshift(cut(parentName));
-      parentId = parent.parentId;
-    }
-    if (node.parentId !== undefined) {
-      const siblings = children.get(node.parentId) ?? [];
-      siblings.push(node.nodeId);
-      children.set(node.parentId, siblings);
     }
     const states: string[] = [];
     for (const name of STATE_PROPERTIES) {
@@ -229,7 +238,7 @@ export function indexTree(tree: AxTreeSnapshot, examineCap: number = DEFAULT_EXA
       nodeId: node.nodeId,
       order,
       role,
-      name: cut(text(node.name)),
+      name: cut(fullName),
       actionable,
       visibility: visibilityOf(node),
       focused: isTrue(property(node, "focused")),
@@ -243,7 +252,7 @@ export function indexTree(tree: AxTreeSnapshot, examineCap: number = DEFAULT_EXA
     rows.push(row);
     byId.set(row.nodeId, row);
   }
-  return { totalNodes: nodes.length, examined, capped: examined < nodes.length, rows, byId, children };
+  return { totalNodes: tree.nodes.length, examined, capped: tree.truncated === true || examined < tree.nodes.length, rows, names, byId, children };
 }
 
 // ---------------------------------------------------------------------------
@@ -339,7 +348,14 @@ export interface FindHit {
   readonly match: FindMatch;
 }
 
-export interface FindResult {
+/** A capped result describes the examined prefix. An empty result cannot rule out later matches. */
+export type Coverage = Pick<IndexedTree, "examined" | "totalNodes" | "capped">;
+
+function coverage({ examined, totalNodes, capped }: IndexedTree): Coverage {
+  return { examined, totalNodes, capped };
+}
+
+export interface FindResult extends Coverage {
   readonly hits: readonly FindHit[];
   readonly total: number;
   /** Set when the search matched more than `BROAD_SEARCH_THRESHOLD` rows. */
@@ -393,7 +409,7 @@ export function findRows(tree: AxTreeSnapshot | IndexedTree, query: FindQuery): 
     if (query.capability !== undefined && !hasCapability(row, query.capability)) continue;
     let match: FindMatch = "exact";
     if (query.text !== undefined) {
-      const found = matchText(row.name, query.text);
+      const found = matchText(indexed.names.get(row.nodeId) ?? row.name, query.text);
       if (found === undefined) continue;
       match = found;
     } else if (role === undefined && query.capability === undefined) {
@@ -404,6 +420,7 @@ export function findRows(tree: AxTreeSnapshot | IndexedTree, query: FindQuery): 
   hits.sort((a, b) => MATCH_RANK[a.match] - MATCH_RANK[b.match] || a.row.order - b.row.order);
   const total = hits.length;
   return {
+    ...coverage(indexed),
     hits: hits.slice(0, limit),
     total,
     ...(total > BROAD_SEARCH_THRESHOLD
@@ -412,14 +429,15 @@ export function findRows(tree: AxTreeSnapshot | IndexedTree, query: FindQuery): 
   };
 }
 
-export type ExpandResult =
+export type ExpandResult = Coverage & (
   | { readonly ok: true; readonly rows: readonly TreeRow[]; readonly total: number; readonly notShown: number }
-  | { readonly ok: false; readonly reason: "unknown_node" };
+  | { readonly ok: false; readonly reason: "unknown_node" | "not_examined" }
+);
 
 /** The rows under one node, in tree order, up to `limit`. */
 export function expandRow(tree: AxTreeSnapshot | IndexedTree, nodeId: string, limit: number = DEFAULT_LOOK_BUDGET): ExpandResult {
   const indexed = "rows" in tree ? tree : indexTree(tree);
-  if (!indexed.byId.has(nodeId)) return { ok: false, reason: "unknown_node" };
+  if (!indexed.byId.has(nodeId)) return { ...coverage(indexed), ok: false, reason: indexed.capped ? "not_examined" : "unknown_node" };
   const max = Math.min(MAX_LOOK_BUDGET, Math.max(1, Math.floor(limit)));
   const found: TreeRow[] = [];
   const stack = [...(indexed.children.get(nodeId) ?? [])].reverse();
@@ -429,14 +447,13 @@ export function expandRow(tree: AxTreeSnapshot | IndexedTree, nodeId: string, li
     if (seen.has(id)) continue;
     seen.add(id);
     const row = indexed.byId.get(id);
-    if (row === undefined) continue;
-    found.push(row);
+    if (row !== undefined) found.push(row);
     const kids = indexed.children.get(id);
     if (kids !== undefined) for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i] as string);
   }
   found.sort((a, b) => a.order - b.order);
   const shown = found.filter((row) => row.actionable || row.name !== "").slice(0, max);
-  return { ok: true, rows: shown, total: found.length, notShown: found.length - shown.length };
+  return { ...coverage(indexed), ok: true, rows: shown, total: found.length, notShown: found.length - shown.length };
 }
 
 export interface RegionEntry {
@@ -446,25 +463,47 @@ export interface RegionEntry {
 }
 
 /** A shallow map: every named region or landmark and how many controls it holds. */
-export function mapRegions(tree: AxTreeSnapshot | IndexedTree): readonly RegionEntry[] {
+export function mapRegions(tree: AxTreeSnapshot | IndexedTree): Coverage & { readonly regions: readonly RegionEntry[] } {
   const indexed = "rows" in tree ? tree : indexTree(tree);
-  const entries: RegionEntry[] = [];
-  for (const row of indexed.rows) {
-    if (!REGION_ROLES.has(row.role) || row.name === "") continue;
-    // Count every control below, not just the rows that fit a page.
-    let controls = 0;
-    const stack = [...(indexed.children.get(row.nodeId) ?? [])];
-    const seen = new Set<string>();
-    while (stack.length > 0) {
-      const id = stack.pop() as string;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      if (indexed.byId.get(id)?.actionable === true) controls += 1;
-      for (const kid of indexed.children.get(id) ?? []) stack.push(kid);
+  // Each node has one parent. Roll up each edge once, even with thousands of nested regions.
+  const parents = new Map<string, string>();
+  const pending = new Map<string, number>();
+  const totals = new Map<string, number>();
+  for (const [parent, children] of indexed.children) {
+    for (const child of children) {
+      if (parents.has(child)) continue;
+      parents.set(child, parent);
+      pending.set(parent, (pending.get(parent) ?? 0) + 1);
     }
-    entries.push({ row, controls });
   }
-  return entries;
+  const leaves = [...parents.keys()].filter((id) => !pending.has(id));
+  for (const id of leaves) {
+    const parent = parents.get(id);
+    if (parent === undefined) continue;
+    const below = (totals.get(id) ?? 0) + (indexed.byId.get(id)?.actionable ? 1 : 0);
+    totals.set(parent, (totals.get(parent) ?? 0) + below);
+    const remaining = (pending.get(parent) ?? 1) - 1;
+    if (remaining === 0) {
+      pending.delete(parent);
+      leaves.push(parent);
+    } else pending.set(parent, remaining);
+  }
+  // Only malformed cycles remain. All members share the same reachable descendants.
+  for (const start of pending.keys()) {
+    const cycle: string[] = [];
+    let controls = 0;
+    let id: string | undefined = start;
+    while (id !== undefined && pending.delete(id)) {
+      cycle.push(id);
+      controls += (totals.get(id) ?? 0) + (indexed.byId.get(id)?.actionable ? 1 : 0);
+      id = parents.get(id);
+    }
+    for (const member of cycle) totals.set(member, controls - (indexed.byId.get(member)?.actionable ? 1 : 0));
+  }
+  const entries = indexed.rows
+    .filter((row) => REGION_ROLES.has(row.role) && row.name !== "")
+    .map((row) => ({ row, controls: totals.get(row.nodeId) ?? 0 }));
+  return { ...coverage(indexed), regions: entries };
 }
 
 // ---------------------------------------------------------------------------

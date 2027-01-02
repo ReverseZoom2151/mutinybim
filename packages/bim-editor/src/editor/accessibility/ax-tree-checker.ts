@@ -320,6 +320,32 @@ function normalizeNameForComparison(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
+/** Index the supplied nodes only. An explicit parent wins over a child list. */
+export function indexAxRelations(nodes: readonly AxNode[]) {
+  const nodesById = new Map<string, AxNode>()
+  const parentByChild = new Map<string, string>()
+
+  for (const node of nodes) {
+    nodesById.set(node.nodeId, node)
+  }
+
+  for (const node of nodes) {
+    if (node.parentId !== undefined) {
+      parentByChild.set(node.nodeId, node.parentId)
+    }
+  }
+  for (const node of nodes) {
+    if (!node.childIds) continue
+    for (const childId of node.childIds) {
+      if (nodesById.has(childId) && !parentByChild.has(childId)) {
+        parentByChild.set(childId, node.nodeId)
+      }
+    }
+  }
+
+  return { nodesById, parentByChild }
+}
+
 /**
  * Inspect a schema-validated CDP accessibility tree offline and return
  * actionable error/warning findings plus an `agentReady` summary.
@@ -331,26 +357,7 @@ export function checkAccessibilityTree(
   const screen = options?.screen?.trim() || tree.screen?.trim() || 'unknown-screen'
   const findings: AxFinding[] = []
 
-  const nodesById = new Map<string, AxNode>()
-  const parentByChild = new Map<string, string>()
-
-  for (const node of tree.nodes) {
-    nodesById.set(node.nodeId, node)
-  }
-
-  for (const node of tree.nodes) {
-    if (node.parentId !== undefined) {
-      parentByChild.set(node.nodeId, node.parentId)
-    }
-  }
-  for (const node of tree.nodes) {
-    if (!node.childIds) continue
-    for (const childId of node.childIds) {
-      if (!parentByChild.has(childId)) {
-        parentByChild.set(childId, node.nodeId)
-      }
-    }
-  }
+  const { nodesById, parentByChild } = indexAxRelations(tree.nodes)
 
   const totalNodes = tree.nodes.length
   const nonIgnoredNodes = tree.nodes.filter((node) => !node.ignored)

@@ -8,6 +8,7 @@ import {
 } from "@permitzip/bim-editor/editor/accessibility/ax-tree-checker";
 import {
   compactLook,
+  indexTree,
   expandRow,
   findRows,
   formatCompactLook,
@@ -162,16 +163,16 @@ describe("find, expand and map over saved Showcase trees (#3519)", () => {
 
   it("expands the rows under one node in tree order, and refuses an unknown node", () => {
     const dialog = loadTree("showcase-render-export-dialog.axtree.json");
-    const region = mapRegions(dialog).find((e) => e.row.name === "Render & Export");
+    const region = mapRegions(dialog).regions.find((e) => e.row.name === "Render & Export");
     expect(region).toBeDefined();
     const expanded = expandRow(dialog, region?.row.nodeId as string);
     if (!expanded.ok) throw new Error("expected rows");
     expect(expanded.rows.map((r) => r.name)).toContain("Render & Download Still");
-    expect(expandRow(dialog, "no-such-node")).toEqual({ ok: false, reason: "unknown_node" });
+    expect(expandRow(dialog, "no-such-node")).toEqual({ ok: false, reason: "unknown_node", examined: dialog.nodes.length, totalNodes: dialog.nodes.length, capped: false });
   });
 
   it("maps named regions with how many controls each holds", () => {
-    const map = mapRegions(inspector);
+    const map = mapRegions(inspector).regions;
     expect(map.length).toBeGreaterThan(0);
     expect(map.some((e) => e.controls > 0)).toBe(true);
   });
@@ -187,5 +188,55 @@ describe("size report on the saved trees (#3519)", () => {
   it("cuts the big inspector tree to under a tenth of its bytes", () => {
     const report = sizeReport(loadTree("showcase-inspector-panel.axtree.json"));
     expect(report.compactBytes * 10).toBeLessThan(report.fullBytes);
+  });
+});
+
+describe("saved tree boundaries", () => {
+  it("walks through ignored wrappers using child lists alone and keeps full names searchable", () => {
+    const long = "A".repeat(88) + " Export detail";
+    const tree = indexTree({ nodes: [
+      n("outer", "region", "Sheets", undefined, { childIds: ["wrap"] }),
+      n("wrap", "list", "hidden wrapper", undefined, { ignored: true, childIds: ["ok"] }),
+      n("ok", "button", long),
+    ] });
+    const result = findRows(tree, { text: long });
+    expect(result).toMatchObject({ capped: false, total: 1, hits: [{ match: "exact", row: { path: ["Sheets"], inCollection: false } }] });
+    expect(JSON.stringify(result)).not.toContain("Export detail");
+    expect(findRows(tree, { text: "Export detail" }).total).toBe(1);
+    expect(expandRow(tree, "outer")).toMatchObject({ ok: true, total: 1, rows: [{ nodeId: "ok" }] });
+    expect(mapRegions(tree).regions).toMatchObject([{ controls: 1 }]);
+  });
+
+  it("counts controls through deep nested regions and malformed cycles once", () => {
+    const chain = Array.from({ length: 400 }, (_, i) => n(String(i), "region", "Group", String(i - 1)));
+    const { regions } = mapRegions({ nodes: [
+      ...chain, n("last", "button", "Apply", "399"),
+      n("a", "region", "First", "b"), n("b", "region", "Second", "a"),
+      n("x", "button", "Open", "a"), n("y", "button", "Close", "b"),
+    ] });
+    expect(regions.map((entry) => entry.controls)).toEqual([...chain.map(() => 1), 2, 2]);
+  });
+
+  it("honors an explicit parent and never walks a cycle indefinitely", () => {
+    const tree = indexTree({ nodes: [
+      n("other", "region", "Other", undefined, { childIds: ["button"] }),
+      n("dlg", "dialog", "Confirm", "button"),
+      n("button", "button", "Save", "dlg"),
+    ] });
+    expect(expandRow(tree, "other")).toMatchObject({ ok: true, total: 0 });
+    expect(expandRow(tree, "dlg")).toMatchObject({ ok: true, total: 1 });
+    expect(tree.byId.get("button")?.inDialog).toBe(true);
+  });
+
+  it("never reads past the cap and reports incomplete results on every query", () => {
+    const nodes = [n("r", "region", "Tasks", undefined, { childIds: ["b"] }), n("b", "button", "Save")];
+    Object.defineProperty(nodes, "1", { get() { throw new Error("read beyond cap"); } });
+    const tree = indexTree({ nodes }, 1);
+    const partial = { capped: true, examined: 1, totalNodes: 2 };
+    expect(findRows(tree, { text: "Save" })).toMatchObject({ ...partial, total: 0 });
+    expect(expandRow(tree, "r")).toMatchObject({ ...partial, ok: true });
+    expect(expandRow(tree, "b")).toMatchObject({ ...partial, ok: false, reason: "not_examined" });
+    expect(mapRegions(tree)).toMatchObject({ ...partial, regions: [{ controls: 0 }] });
+    expect(findRows({ nodes: [], truncated: true }, { text: "Save" })).toMatchObject({ capped: true });
   });
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { solverNumber, solverTime } from "./solver-history.mjs";
 // Host only. Generate every case locally. Never load a caller's OpenFOAM dictionary.
-import { DENSITY_KG_M3, SPECIFIC_HEAT_J_KG_K } from "./reference-air.mjs";
+import { checkSpecificHeat, DENSITY_KG_M3, SPECIFIC_HEAT_J_KG_K } from "./reference-air.mjs";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -51,17 +52,24 @@ export function pressureSolvers(angled) {
 export function verifyClippedPressure(log,steps,{outerLoops,extraPasses}=pimple) {
   const perLoop = correctors*(1+extraPasses);
   const perStep = outerLoops*perLoop;
-  let times = 0, passes = 0;
-  const rows = /^Time = |^DICPCG:\s+Solving for p_rgh, Initial residual = (\S+), Final residual = (\S+), No Iterations (\d+)$/gm;
-  for (const [,before,after,iterations] of log.matchAll(rows)) {
-    if (before===undefined) {
+  let times = 0, passes = 0, lastTime;
+  const pressure = /^DICPCG:[ \t]+Solving for p_rgh, Initial residual = (\S+), Final residual = (\S+), No Iterations (\d+)$/;
+  for (const [row] of log.matchAll(/^.+$/gm)) {
+    const line = row.trim();
+    const time = solverTime(line, lastTime, "pressure");
+    if (time !== undefined) {
       if (passes!==times*perStep) throw Error("Incomplete pressure history.");
+      lastTime = time;
       times++;
       continue;
     }
-    const residual = Number(after);
+    if (!/\bSolving[ \t]+for[ \t]+p_rgh\b/.test(line)) continue;
+    const solve = pressure.exec(line);
+    if (!solve) throw Error("Incomplete pressure correction.");
+    const [,before,after,iterations] = solve;
+    const initial = solverNumber(before), residual = solverNumber(after);
     passes++;
-    if (passes>times*perStep || !Number.isFinite(Number(before)) || Number(before)<0 ||
+    if (passes>times*perStep || !Number.isFinite(initial) || initial<0 ||
         !Number.isFinite(residual) || residual<0 || Number(iterations)>=pressureIterations ||
         (passes%perLoop===0 && residual>pressureTolerance)) {
       throw Error("Invalid or unconverged pressure correction.");
@@ -69,7 +77,7 @@ export function verifyClippedPressure(log,steps,{outerLoops,extraPasses}=pimple)
   }
   if (times!==steps || passes!==steps*perStep) throw Error("Incomplete pressure history.");
 }
-const properties = (initialK, centre, rans, angled, {outerLoops,extraPasses}) => ({
+const properties = (initialK, centre, rans, angled, {outerLoops,extraPasses}, specificHeatJkgK) => ({
   "constant/g": header("g","uniformDimensionedVectorField")+"dimensions [acceleration]; value (0 0 -9.81);",
   "constant/momentumTransport": header("momentumTransport")+"simulationType laminar;",
   "constant/physicalProperties": header("physicalProperties")+`
@@ -77,7 +85,7 @@ const properties = (initialK, centre, rans, angled, {outerLoops,extraPasses}) =>
       equationOfState Boussinesq; specie specie; energy sensibleInternalEnergy; }
     mixture { specie { molWeight 28.96; }
       equationOfState { rho0 ${DENSITY_KG_M3}; T0 ${initialK}; beta 0.00333333333333333; }
-      thermodynamics { Cv ${SPECIFIC_HEAT_J_KG_K}; hf 0; }
+      thermodynamics { Cv ${specificHeatJkgK}; hf 0; }
       transport { mu 1.8e-5; Pr 0.71; } }`,
   "system/fvSchemes": header("fvSchemes")+`
     ddtSchemes { default Euler; }
@@ -249,7 +257,9 @@ export function peakCourant(log,steps,endpoint,cells) {
 }
 
 /** One serial worker per room. A trial always starts from the accepted checkpoint. */
-export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, initialK, captureFrames, fitTerminals, symmetry = false, layers = 0, terminals, openings, jets, turbulence, occupied, originM = [0,0,0] }, signal) {
+export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, initialK, captureFrames, fitTerminals, symmetry = false,
+  layers = 0, terminals, openings, jets, turbulence, occupied, originM = [0,0,0], specificHeatJkgK = SPECIFIC_HEAT_J_KG_K }, signal) {
+  checkSpecificHeat(specificHeatJkgK);
   if (process.env.WM_PROJECT_VERSION !== "14") throw Error("Source the OpenFOAM Foundation 14 environment.");
   if (!Array.isArray(dimensionsM) || dimensionsM.length !== 3 ||
       !temperature(initialK)) throw Error("Check the room dimensions and air temperature.");
@@ -294,7 +304,7 @@ export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, init
   const slip = i => symmetry && (i === 2 || i === 3);
   try {
     for (const folder of ["constant","system","0"]) await mkdir(join(cwd,folder));
-    for (const [path,data] of Object.entries(properties(initialK,reference,rans,grid.footprintM,algorithm))) {
+    for (const [path,data] of Object.entries(properties(initialK,reference,rans,grid.footprintM,algorithm,specificHeatJkgK))) {
       await write(path,path==="system/functions" ? data+(domain || turbulence ? endpointProbe : "")+(turbulence ? wallMonitor : "")+"\n"+portMonitors(ports) : data);
     }
     await control(0,1,1,1);
@@ -352,7 +362,7 @@ export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, init
     const glass = solarSources(solar,openings,operating);
     timeStep?.before(operating,grid.widths);
     const bc = boundaries(walls,p => p==="obstacle" || temperatureK[p] === null ? "type zeroGradient;" :
-      "type fixedValue; value uniform "+temperatureK[p]+";",operating,portTemperature);
+      "type fixedValue; value uniform "+temperatureK[p]+";",operating,p=>portTemperature(p,specificHeatJkgK));
     busy = true;
     try {
       // Drop rejected trials and per-substep function output, retaining only
@@ -389,11 +399,11 @@ export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, init
       }
       const log = await execute("foamRun");
       if (grid.footprintM || turbulence) verifyClippedPressure(log,steps,algorithm);
-      if (jetModel) verifyRans(log);
+      if (jetModel) verifyRans(log,{steps});
       const wallYPlus = turbulence && roomRansEvidence(log,steps,walls);
       const series = await readFile(join(cwd,"postProcessing","heat",String(start),"wallHeatFlux.dat"),"utf8");
       const energyJ = integrateHeat(series,solidAreas,start,dt,steps);
-      const ventilation = ports.length ? await terminalBudget(cwd,operating,start,dt,steps) : undefined;
+      const ventilation = ports.length ? await terminalBudget(cwd,operating,start,dt,steps,specificHeatJkgK) : undefined;
       // Decimal substeps can make Foundation write 119.999999999997 for 120.
       // Require one matching endpoint and normalize its clock for the next run.
       const matches = (await readdir(cwd)).filter(n => Math.abs(Number(n)-end) < 1e-7);
@@ -414,7 +424,7 @@ export async function thermalRoom({ domain, mapping, dimensionsM, maxCellM, init
       const transport = turbulence && turbulenceSummary(grid.volumes,velocities,
         await positiveField("k"),await positiveField("epsilon"),wallYPlus);
       const samples = probes && sampleOccupied(probes,temperatures,velocities);
-      const storageJ = (grid.airVolumeM3 ?? product(dims))*DENSITY_KG_M3*SPECIFIC_HEAT_J_KG_K*(meanK-airK);
+      const storageJ = (grid.airVolumeM3 ?? product(dims))*DENSITY_KG_M3*specificHeatJkgK*(meanK-airK);
       const residualJ = storageJ-(internalW+(solar?.windowW ?? 0))*durationS-(ventilation?.netJ ?? 0)-Object.values(energyJ).reduce((a,b) => a+b,0);
       const endpoint = domain || turbulence ? await readFile(join(cwd,String(end),"endpointCo"),"utf8") : undefined;
       const maxCo = peakCourant(log,steps,endpoint,grid.volumes.length);
