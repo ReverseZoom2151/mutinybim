@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { pipeSegmentOf, type ElementId, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
+import { convert } from "@permitzip/bim-units";
+import { round } from "@permitzip/bim-calc";
+import { nominalSizeText, unitSystemOf, pipeSegmentOf, type ElementId, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import { DEFAULT_MAX_FRICTION_FT_PER_100FT, defaultMaxVelocityFps } from "@permitzip/bim-pack-mechanical";
-import { sizeHydronicSystem } from "../calc/plumbing/system-sizing";
+import { sizeHydronicSystem, type PipeSizeProposal } from "../calc/plumbing/system-sizing";
 
 /**
  * Heating and chilled water pipe sizing as a live calculation block: what `plumbing.size_system` finds on one
@@ -36,14 +38,31 @@ export function hydronicPipeSizingSpec(model: Pick<ModelState, "elements">, requ
   const oversized = sizing.proposals.filter((p) => p.change === "down");
   const unsized = sizing.findings.filter((f) => f.code === "no_size_fits" || f.code === "not_sized_here" || (f.code === "walk" && f.severity === "error"));
   const notChecked = unsized.length + (sizing.proposals.length === 0 ? 1 : 0);
-  const listed = (items: readonly { readonly label: string; readonly current: string | null; readonly proposed: string }[]) =>
-    items.slice(0, 4).map((p) => `${p.label} ${p.current ?? "?"}" to ${p.proposed}"`).join(", ");
-  const method = basis?.frictionMethod === "hazen_williams" ? "Hazen-Williams, C by material" : `Darcy-Weisbach (Colebrook), water at ${basis?.waterTempF ?? "?"} °F`;
+  const metric = unitSystemOf(model as ModelState) === "metric";
+  const listed = (items: readonly PipeSizeProposal[]) => items.slice(0, 4).map((p) => {
+    if (!metric) return `${p.label} ${p.current ?? "?"}" to ${p.proposed}"`;
+    const size = pipeSegmentOf(model.elements, p.segmentId)?.size;
+    // Use the actual product's designation. Some metric pipes are labelled by outside diameter, not DN.
+    if (size?.shape !== "pipe") return `${p.segmentId}: NPS ${p.current ?? "?"} to NPS ${p.proposed}`;
+    const proposed = { ...size, nominalMm: convert(p.proposedIn, "in", "mm") };
+    return `${p.segmentId}: ${nominalSizeText(size, "metric")} to ${nominalSizeText(proposed, "metric")}`;
+  }).join(", ");
+  const temp = basis?.waterTempF;
+  const water = temp === undefined ? "unknown temperature" : metric ? `${round(convert(temp, "degF", "degC"), 1)} °C` : `${temp} °F`;
+  const method = basis?.frictionMethod === "hazen_williams" ? "Hazen-Williams, C by material" : `Darcy-Weisbach (Colebrook), water at ${water}`;
+  // The ratio of head to run has the same value in both systems.
+  const head = metric ? "m" : "ft";
+  const speed = (inches: number) => {
+    const fps = defaultMaxVelocityFps(inches);
+    return metric ? `${round(convert(fps, "ft/s", "m/s"), 3)} m/s` : `${fps} ft/s`;
+  };
+  const velocity = basis?.velocityLimitFrom === "system" ? "the system's" : basis?.velocityLimitFrom === "project" ? "the project's"
+    : `${speed(2)} to NPS 2, ${speed(3)} to NPS 3, ${speed(4)} above`;
 
   const inputs: CalcSheetInput[] = [
-    { key: "flow", label: "Flow at the plant", unit: "gpm", bind: { from: "typed", value: sizing.totalLoad }, basis: "The most any pipe carries: what the coils it serves draw" },
+    { key: "flow", label: "Flow at the plant", unit: metric ? "L/s" : "gpm", bind: { from: "typed", value: metric ? convert(sizing.totalLoad, "gpm", "L/s") : sizing.totalLoad }, basis: "The most any pipe carries: what the coils it serves draw" },
     { key: "pipes", label: "Pipes sized", unit: "ea", bind: { from: "typed", value: sizing.proposals.length }, basis: `Each the smallest listed size of its own product. Friction by ${method}${basis?.frictionMethodFrom === "default" ? " (the default)" : ""}` },
-    { key: "max_friction", label: "Friction limit", unit: "ft/100 ft", bind: { from: "typed", value: basis?.maxFrictionFtPer100Ft ?? 0 }, basis: basis?.maxFrictionFrom === "project" ? "The project's setting" : "The default of Mechanical's pump head calculation" },
+    { key: "max_friction", label: "Friction limit", unit: `${head}/100 ${head}`, bind: { from: "typed", value: basis?.maxFrictionFtPer100Ft ?? 0 }, basis: basis?.maxFrictionFrom === "project" ? "The project's setting" : "The default of Mechanical's pump head calculation" },
     { key: "undersized", label: "Pipes smaller than their flow needs", unit: "ea", bind: { from: "typed", value: undersized.length }, basis: undersized.length > 0 ? listed(undersized) : "None" },
     { key: "oversized", label: "Pipes larger than their flow needs", unit: "ea", bind: { from: "typed", value: oversized.length }, basis: oversized.length > 0 ? listed(oversized) : "None" },
     { key: "not_checked", label: "Pipes not sized", unit: "ea", bind: { from: "typed", value: notChecked }, basis: notChecked > 0 ? (unsized[0]?.message ?? `No pipe on ${system.name} has a flow`) : "None" },
@@ -60,7 +79,7 @@ export function hydronicPipeSizingSpec(model: Pick<ModelState, "elements">, requ
     citations: [
       {
         section: "ASHRAE Handbook—Fundamentals, Ch. 22 (pipe sizing)",
-        note: `Each pipe within ${basis?.maxFrictionFtPer100Ft ?? DEFAULT_MAX_FRICTION_FT_PER_100FT} ft of head per 100 ft and its velocity limit by size (${basis?.velocityLimitFrom === "system" ? "the system's" : basis?.velocityLimitFrom === "project" ? "the project's" : `${defaultMaxVelocityFps(2)} ft/s to 2 in., ${defaultMaxVelocityFps(3)} to 3 in., ${defaultMaxVelocityFps(4)} above`}). PermitZIP design defaults: verify them for the project.`,
+        note: `Each pipe within ${basis?.maxFrictionFtPer100Ft ?? DEFAULT_MAX_FRICTION_FT_PER_100FT} ${head} of head per 100 ${head} and its velocity limit by size (${velocity}). PermitZIP design defaults: verify them for the project.`,
       },
     ],
     result: { key: "passes", label: "Pipe sizing passes (1=yes, 0=no)" },

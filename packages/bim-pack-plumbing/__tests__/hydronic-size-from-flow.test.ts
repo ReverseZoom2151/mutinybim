@@ -154,6 +154,19 @@ describe("hydronic pipe sized from its flow (plumbing.size_system)", () => {
     expect(engine.report(loop(PLANT, COILS, { service: "chilled_water" }), systemId)).toMatchObject({ method: { friction: "darcy", waterTempF: 44 } });
   });
 
+  it("prints metric hydronic limits and product sizes without changing the flow calculation", () => {
+    const original = loop(PLANT, COILS);
+    const metric = run(original, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    const spec = hydronicPipeSizingSpec(metric, { subjectId: asElementId("supply") });
+    if ("refused" in spec) throw new Error(spec.refused);
+    expect(spec.inputs.find((x) => x.key === "flow")).toMatchObject({ unit: "L/s", bind: { value: expect.closeTo(3.15451, 4) } });
+    expect(spec.inputs.find((x) => x.key === "max_friction")).toMatchObject({ unit: "m/100 m", bind: { value: 4 } });
+    expect(spec.inputs.find((x) => x.key === "pipes")?.basis).toContain("82.2 °C");
+    expect(spec.inputs.find((x) => x.key === "undersized")?.basis).toContain("DN50 to DN65");
+    expect(spec.citations[0]?.note).toContain("1.219 m/s");
+    expect(proposed(size(metric, "supply"))).toEqual(proposed(size(original, "supply")));
+  });
+
   it("refreshes a sizing-only sheet on edits to its runs, coil types, settings and new branches", () => {
     const sheet = run(loop(PLANT, COILS), { type: "create_sheet", sheetId: "sizes", number: "M-1", name: "Sizing", discipline: "mechanical" });
     const before = run(sheet, { type: "add_field_block", itemId: "block", sheetId: "sizes", at: { x: 20, y: 20 }, block: { template: "Sizing", subjectId: "supply", calc: { template: HYDRONIC_PIPE_SIZING_TEMPLATE_ID } } });
