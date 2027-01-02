@@ -140,7 +140,7 @@ function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>, h
     { type: "assign_elements_to_group", groupId, ids },
     { type: "create_view", viewId: "view-g974-slab-section", viewType: "section", name: "Fitted slabs",
       crop: { min: { x: 0, y: Math.min(...fit.slabs.map(s => s.bottomMm)) - 400 }, max: { x: right - left, y: Math.max(...fit.slabs.map(s => s.topMm)) + 400 } },
-      props: { scale: 125, discipline: "architecture", hiddenElementIds: hostLevelIds, groupDisplay: { [groupId]: "show" },
+      props: { scale: 125, discipline: "architecture", hiddenElementIds: [...hostLevelIds], groupDisplay: { [groupId]: "show" },
         section: { start: { x: left, y }, end: { x: right, y }, depthMm: 500, direction: 1 } } },
   );
   return commands;
