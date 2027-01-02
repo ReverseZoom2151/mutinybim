@@ -4,7 +4,7 @@
  * person states, this offsets the outline outward by that thickness and pairs each one-face candidate lying on an
  * outline edge with that edge's offset, so the candidate becomes a two-face exterior wall on the centre line.
  *
- * Adapted from Cloud2BIM's `swell_polygon` and its exterior `group_segments` step (aux_functions.py, MIT, Copyright (c)
+ * Adapted from Cloud2BIM's `swell_polygon` and the exterior `group_segments` call in `identify_walls` (aux_functions.py, MIT, Copyright (c)
  * 2025 Václav Nežerka, revision cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e), the method of Zbirovský and Nežerka,
  * "Cloud2BIM: an open-source automatic pipeline for efficient conversion of large-scale point clouds into IFC format",
  * Automation in Construction 177 (2025) 106303, https://doi.org/10.1016/j.autcon.2025.106303. What changed:
@@ -20,6 +20,8 @@
  *   face is the seen face moved out by that thickness, so an outline drawn a few millimetres off the face does not
  *   change the wall. How far the face sits from the edge is reported as `outlineOffsetMm`.
  * - The wall runs the seen face's length, not the longer of the two segments.
+ * - The thickness has no default and must be stated. Upstream's driver (cloud2entities.py) passes a hard-coded 0.45 m
+ *   and ignores the configured `exterior_walls_thickness`; that is not carried over.
  *
  * Pure geometry on model millimetres: it proposes, it places nothing.
  */

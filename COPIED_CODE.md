@@ -13,7 +13,7 @@ Source: https://github.com/VaclavNezerka/Cloud2BIM. License: MIT.
 
 | File | Upstream | Revision | Notice | Matches | Changed since it was copied |
 | --- | --- | --- | --- | --- | --- |
-| packages/bim-kernel/src/survey/cloud2bim/exterior-walls.ts | aux_functions.py | cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e | packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt | yes | Rewritten in TypeScript from swell_polygon and the exterior group_segments step of identify_walls. The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states and the seen face length. |
+| packages/bim-kernel/src/survey/cloud2bim/exterior-walls.ts | aux_functions.py | cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e | packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt | yes | Rewritten in TypeScript from swell_polygon and the exterior group_segments call in identify_walls (aux_functions.py). The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states, with no default (upstream passes a hard-coded 0.45 m from cloud2entities.py, ignoring its config), and the seen face length. |
 
 ## DetailCraft
 
