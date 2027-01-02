@@ -1,5 +1,5 @@
 Cloud2BIM, https://github.com/VaclavNezerka/Cloud2BIM, revision cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e.
-scan-join.ts in this folder adapts its wall merge, junction snap and end extension (aux_functions.py, space_generator.py).
+scan-outline.ts in this folder adapts its slab outline method (aux_functions.py).
 
 MIT License
 
