@@ -1059,7 +1059,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (asked.answer === "declined") return { approved: false, declined: true, message: `Not applied: ${person.display_name} declined it. Nothing changed.` };
         if (asked.saved) return { approved: false, message: `Not applied a second time. ${asked.item.outcome ?? "A newer preview of the same script was already saved."} Nothing changed from this request. Read the model before previewing it again.` };
         if (asked.outdated) return { approved: false, outdated: true, message: "Not applied: the model changed while this waited for approval, so this preview can't be approved any more. Nothing changed. Run bim_run_script again and show the person the new preview." };
-        return { approved: false, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
+        const pendingApprovalUrl = `${origin}/approvals/${asked.item.id}`;
+        return { approved: false, pendingApprovalUrl, message: `Not applied yet: waiting for ${person.display_name} to approve it at ${pendingApprovalUrl}. Tell them to open that link and press Approve, then send exactly the same request again. Nothing changed.` };
       },
     });
     const approvalsGate = makeApprovalsGate();

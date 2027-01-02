@@ -109,6 +109,15 @@ export function pdfUploads(host: PdfHost) {
           }, approvalIoFromRequest(extra));
           if (!decision.approved) {
             if (decision.declined && previews.delete(token)) clearTimeout(row.timer);
+            if (decision.pendingApprovalUrl && !decision.declined && !decision.outdated) {
+              // Unlike a background apply, this upload stops here. Only an exact replay can save it.
+              if (!await allowed() || row.expires <= Date.now()) return refuse(stale);
+              const pending = {
+                status: "pending", waiting_for: "approval", approval_url: decision.pendingApprovalUrl, nothing_changed: true,
+                next: "Show the person the approval link. After they approve, call bim_apply_output again with the original apply_with.args unchanged.",
+              };
+              return { ...reply(pending), structuredContent: pending };
+            }
             return refuse(decision.message);
           }
         }

@@ -240,6 +240,8 @@ export type ApprovalDecision = { readonly approved: true; readonly by: string } 
   readonly declined?: true;
   /** Nobody answered, and nobody can any more: the model changed what this preview touches while it waited. */
   readonly outdated?: true;
+  /** The host is still waiting for this person's decision on this exact request. */
+  readonly pendingApprovalUrl?: string;
   readonly reviewFeedback?: ScriptReviewFeedback;
 };
 

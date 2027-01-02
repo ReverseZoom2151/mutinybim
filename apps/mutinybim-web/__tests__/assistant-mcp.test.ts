@@ -1166,7 +1166,7 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
   const { access, clientId } = await signInAssistant(owner);
   const client = await connect(access, "/mcp", message => {
     asked.push(message);
-    return accept ? "accept" : "decline";
+    return accept ? "accept" : "cancel";
   });
   const reader = await connect((await signInAssistant(viewer)).access);
   try {
@@ -1187,7 +1187,21 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
     expect(await call(tool, { ...args, values: { ...args.values, name: "other.pdf" } })).toMatchObject({ status: "refused" });
     expect(asked).toHaveLength(0);
-    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    // An unanswered box leaves a page open. The response must reach clients that hide tool errors.
+    const waiting = await client.callTool({ name: tool, arguments: args });
+    expect(waiting.isError).not.toBe(true);
+    const waitingBody = JSON.parse(textOf(waiting));
+    expect(waitingBody).toMatchObject({
+      status: "pending", waiting_for: "approval", nothing_changed: true,
+      next: expect.stringContaining("apply_with.args"),
+    });
+    expect(waiting.structuredContent).toEqual(waitingBody);
+    const idMatch = String(waitingBody.approval_url).match(new RegExp(`^${base}/approvals/([0-9a-f-]{36})$`));
+    expect(idMatch).not.toBeNull();
+    expect(JSON.stringify(waiting)).not.toContain(args.values.preview);
+    expect(JSON.stringify(waiting)).not.toContain(encoded.slice(0, 80));
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect((await post(`/approvals/${idMatch?.[1]}`, { decision: "decline" }, owner)).status).toBe(200);
     expect(reserved).toBe("");
     accept = true;
     const chunks = { name: "sample.pdf", totalBytes: String(original.length), expectedDigest: digest };
@@ -1223,7 +1237,7 @@ test("hosted PDF uploads require approval by default and respect an owner grant 
     const reply = await call(tool, next, resumed).finally(() => resumed.close());
     expect(concurrent).toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/already.*approval/i) });
     expect(savesWhileWaiting).toBe(0);
-    expect(asked).toHaveLength(1); // The initial decline only.
+    expect(asked).toHaveLength(1); // The initial unanswered box only.
     expect(prompts.join(" ")).not.toContain(encoded.slice(0, 80));
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(digest);
