@@ -161,6 +161,15 @@ describe("reading the identity at the boundary", () => {
     });
   });
 
+  it("refuses a repeated child id and an empty loader even if both records agree", () => {
+    const duplicate = { frameTree: { ...tree.frameTree, childFrames: [...tree.frameTree.childFrames, ...tree.frameTree.childFrames] } };
+    const read = readDocumentIdentity(duplicate, FRAME);
+    if (!read.ok) throw new Error("expected a readable main frame");
+    expect(refusalOf(checkDocument(inFrame, read.identity)).code).toBe("document_unread");
+    const empty = { ...page, loaderId: "" };
+    expect(refusalOf(checkDocument(empty, empty)).code).toBe("document_unread");
+  });
+
   it("leaves a frame that is not in the tree unread, so the check refuses it", () => {
     const seen = readDocumentIdentity(tree, FRAME);
     const live = readDocumentIdentity({ frameTree: { frame: tree.frameTree.frame } }, FRAME);

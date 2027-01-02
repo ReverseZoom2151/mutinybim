@@ -129,7 +129,7 @@ const cdpFrameSchema = z.looseObject({
 
 const cdpFrameTreeNodeSchema = z.looseObject({
   frame: cdpFrameSchema,
-  childFrames: z.array(z.unknown()).optional(),
+  childFrames: z.array(z.unknown()).max(MAX_FRAMES - 1).optional(),
 });
 
 const cdpFrameTreeResultSchema = z.looseObject({
@@ -175,16 +175,19 @@ function toFrameIdentity(frame: z.infer<typeof cdpFrameSchema>): FrameIdentity {
 /** Finds a frame by id, breadth first, walking at most `MAX_FRAMES` frames. */
 function findFrame(root: unknown, frameId: string): z.infer<typeof cdpFrameSchema> | "unreadable" | undefined {
   const queue: unknown[] = [root];
-  let walked = 0;
-  while (queue.length > 0) {
-    if (walked >= MAX_FRAMES) return "unreadable";
-    walked += 1;
-    const node = cdpFrameTreeNodeSchema.safeParse(queue.shift());
+  let found: z.infer<typeof cdpFrameSchema> | undefined;
+  for (let index = 0; index < queue.length; index += 1) {
+    const node = cdpFrameTreeNodeSchema.safeParse(queue[index]);
     if (!node.success) return "unreadable";
-    if (node.data.frame.id === frameId) return node.data.frame;
-    for (const child of node.data.childFrames ?? []) queue.push(child);
+    if (node.data.frame.id === frameId) {
+      if (found !== undefined) return "unreadable";
+      found = node.data.frame;
+    }
+    const children = node.data.childFrames ?? [];
+    if (queue.length + children.length > MAX_FRAMES) return "unreadable";
+    queue.push(...children);
   }
-  return undefined;
+  return found;
 }
 
 /**
@@ -216,9 +219,9 @@ export function readDocumentIdentity(frameTreeResult: unknown, frameId?: string)
 // ---------------------------------------------------------------------------
 
 function missing(identity: FrameIdentity): string | undefined {
-  if (identity.frameId === undefined) return "frame id";
-  if (identity.loaderId === undefined) return "loader id";
-  if (identity.url === undefined) return "URL";
+  if (fitId(identity.frameId) === undefined) return "frame id";
+  if (fitId(identity.loaderId) === undefined) return "loader id";
+  if (!urlSchema.safeParse(identity.url).success) return "URL";
   return undefined;
 }
 

@@ -362,6 +362,47 @@ describe("waiting out a blinking caret", () => {
     if (result.decision === "refuse") expect(result.detail).not.toContain("s3cr3t");
   });
 
+  it("never treats capture metadata as a decision on first or later reads", async () => {
+    const changed = { ...caretOn, decision: "allow", detail: "private" };
+    for (const list of [[changed], [caretOn, changed]]) {
+      const source = frames(...list);
+      const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point], maxFrames: list.length });
+      expect(result).toMatchObject({ decision: "refuse", delivery: "not_delivered", framesRead: list.length });
+      expect(JSON.stringify(result)).not.toContain("private");
+    }
+  });
+
+  it("pins both states and the point when a capture backend reuses its buffer", async () => {
+    for (const distinct of [true, false]) {
+      const shared = { ...seen, rgba: Buffer.from(seen.rgba) };
+      const target = { ...point };
+      const list = [caretOn, distinct ? thirdState : caretOn, seen];
+      let i = 0;
+      const nextFrame = () => {
+        target.x = 99;
+        shared.rgba.set(list[i++]!.rgba);
+        return shared;
+      };
+      const result = await checkPixelsWaitingOutCaret({ seen: shared, nextFrame, points: [target] });
+      expect(result).toMatchObject(distinct
+        ? { decision: "refuse", delivery: "not_delivered", framesRead: 2 }
+        : { decision: "allow", framesRead: 3 });
+    }
+  });
+
+  it("refuses malformed first and subsequent captures and validates the whole batch before reading", async () => {
+    const empty = null as unknown as ScreenFrame;
+    for (const list of [[empty], [caretOn, empty]]) {
+      const source = frames(...list);
+      const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] });
+      expect(result).toMatchObject({ decision: "refuse", code: "bad_frame", framesRead: list.length });
+    }
+    const source = frames(caretOn);
+    const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point, { x: 100, y: 0 }] });
+    expect(result).toMatchObject({ decision: "refuse", code: "target_outside_frame", framesRead: 0 });
+    expect(source.reads()).toBe(0);
+  });
+
   it("refuses a frame bound out of range without reading", async () => {
     const source = frames(seen);
     const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point], maxFrames: 9 });

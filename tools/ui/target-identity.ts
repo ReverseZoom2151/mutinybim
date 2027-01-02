@@ -32,9 +32,11 @@
 // look's ref table; the `<view id>:<n>` string and its view id belong to the
 // view ledger, not to this module.
 
+import { isUint8Array } from "node:util/types";
 import { z } from "zod";
 import type { ActionDelivery } from "./action-retry-safety";
 import {
+  classifyReadError,
   evidenceSchema,
   isLookTrulyComplete,
   parseScreenLook,
@@ -419,13 +421,104 @@ const pixelPointSchema: z.ZodType<PixelPoint> = z.looseObject({
 });
 
 function frameProblem(frame: ScreenFrame, label: string): string | undefined {
-  if (!Number.isInteger(frame.width) || !Number.isInteger(frame.height) || frame.width <= 0 || frame.height <= 0) {
+  if (!frame || !Number.isInteger(frame.width) || !Number.isInteger(frame.height) || frame.width <= 0 || frame.height <= 0) {
     return `The ${label} frame has no valid size.`;
   }
-  if (!(frame.rgba instanceof Uint8Array) || frame.rgba.length !== frame.width * frame.height * 4) {
+  if (!isUint8Array(frame.rgba) || frame.rgba.length !== frame.width * frame.height * 4) {
     return `The ${label} frame's bytes do not match its size.`;
   }
   return undefined;
+}
+
+interface TargetWindow {
+  readonly point: PixelPoint;
+  readonly x0: number;
+  readonly y0: number;
+  readonly rowBytes: number;
+  readonly rows: number;
+}
+
+interface PixelReference {
+  readonly width: number;
+  readonly height: number;
+  readonly windows: readonly TargetWindow[];
+  readonly bytes: Uint8Array;
+  readonly packed?: boolean;
+}
+
+function pixelReference(seen: ScreenFrame, points: readonly PixelPoint[], square: number): PixelReference | (TargetRefusal & { point?: PixelPoint }) {
+  const seenProblem = frameProblem(seen, "seen");
+  if (seenProblem !== undefined) return refuse("bad_frame", seenProblem);
+  if (!Number.isInteger(square) || square < 1 || square % 2 === 0 || square > MAX_TARGET_SQUARE) {
+    return refuse("bad_frame", `The square must be an odd number of pixels from 1 to ${MAX_TARGET_SQUARE}.`);
+  }
+  if (!Array.isArray(points) || points.length === 0 || points.length > MAX_TARGET_POINTS) {
+    return refuse("bad_frame", `A batch names 1 to ${MAX_TARGET_POINTS} pixel targets.`);
+  }
+  const windows: TargetWindow[] = [];
+  const half = (square - 1) / 2;
+  for (const raw of points) {
+    const parsed = pixelPointSchema.safeParse(raw);
+    if (!parsed.success) return refuse("bad_frame", "A pixel target is not a whole, non-negative point.");
+    const point = { x: parsed.data.x, y: parsed.data.y };
+    if (point.x >= seen.width || point.y >= seen.height) {
+      return { ...refuse("target_outside_frame", `Point ${point.x},${point.y} is outside the frame.`), point };
+    }
+    const x0 = Math.max(0, point.x - half);
+    const x1 = Math.min(seen.width - 1, point.x + half);
+    const y0 = Math.max(0, point.y - half);
+    const y1 = Math.min(seen.height - 1, point.y + half);
+    windows.push({ point, x0, y0, rowBytes: (x1 - x0 + 1) * 4, rows: y1 - y0 + 1 });
+  }
+  return { width: seen.width, height: seen.height, windows, bytes: seen.rgba };
+}
+
+// A capture can reuse the same Buffer on every read. Pin only the clipped
+// target windows before awaiting a new frame, never a whole desktop.
+function snapshot(reference: PixelReference, frame: ScreenFrame): PixelReference {
+  const bytes = new Uint8Array(reference.windows.reduce((size, w) => size + w.rows * w.rowBytes, 0));
+  let cursor = 0;
+  for (const { x0, y0, rowBytes, rows } of reference.windows) {
+    for (let y = y0; y < y0 + rows; y += 1) {
+      const start = (y * reference.width + x0) * 4;
+      bytes.set(frame.rgba.subarray(start, start + rowBytes), cursor);
+      cursor += rowBytes;
+    }
+  }
+  return { ...reference, bytes, packed: true };
+}
+
+function comparePixels(seen: PixelReference, fresh: ScreenFrame): PixelCheckResult {
+  const freshProblem = frameProblem(fresh, "fresh");
+  if (freshProblem !== undefined) return refuse("bad_frame", freshProblem);
+  if (seen.width !== fresh.width || seen.height !== fresh.height) {
+    return refuse(
+      "screen_changed_under_target",
+      `The frame changed size from ${seen.width}x${seen.height} to ${fresh.width}x${fresh.height}.`,
+    );
+  }
+  let cursor = 0;
+  for (const { point, x0, y0, rowBytes, rows } of seen.windows) {
+    for (let y = y0; y < y0 + rows; y += 1) {
+      const start = (y * seen.width + x0) * 4;
+      const referenceStart = seen.packed ? cursor : start;
+      cursor += rowBytes;
+      for (let i = 0; i < rowBytes; i += 1) {
+        if (seen.bytes[referenceStart + i] !== fresh.rgba[start + i]) {
+          const at = { x: x0 + Math.floor(i / 4), y };
+          return {
+            ...refuse(
+              "screen_changed_under_target",
+              `The screen changed at ${at.x},${at.y}, under the target at ${point.x},${point.y}.`,
+            ),
+            point,
+            at,
+          };
+        }
+      }
+    }
+  }
+  return { decision: "allow" };
 }
 
 /**
@@ -440,53 +533,8 @@ export function checkPixelsUnderTargets(
   points: readonly PixelPoint[],
   square: number = DEFAULT_TARGET_SQUARE,
 ): PixelCheckResult {
-  const seenProblem = frameProblem(seen, "seen");
-  if (seenProblem !== undefined) return refuse("bad_frame", seenProblem);
-  const freshProblem = frameProblem(fresh, "fresh");
-  if (freshProblem !== undefined) return refuse("bad_frame", freshProblem);
-  if (!Number.isInteger(square) || square < 1 || square % 2 === 0 || square > MAX_TARGET_SQUARE) {
-    return refuse("bad_frame", `The square must be an odd number of pixels from 1 to ${MAX_TARGET_SQUARE}.`);
-  }
-  if (points.length === 0 || points.length > MAX_TARGET_POINTS) {
-    return refuse("bad_frame", `A batch names 1 to ${MAX_TARGET_POINTS} pixel targets.`);
-  }
-  if (seen.width !== fresh.width || seen.height !== fresh.height) {
-    return refuse(
-      "screen_changed_under_target",
-      `The frame changed size from ${seen.width}x${seen.height} to ${fresh.width}x${fresh.height}.`,
-    );
-  }
-  const half = (square - 1) / 2;
-  for (const raw of points) {
-    const parsed = pixelPointSchema.safeParse(raw);
-    if (!parsed.success) return refuse("bad_frame", "A pixel target is not a whole, non-negative point.");
-    const point = { x: parsed.data.x, y: parsed.data.y };
-    if (point.x >= seen.width || point.y >= seen.height) {
-      return { ...refuse("target_outside_frame", `Point ${point.x},${point.y} is outside the frame.`), point };
-    }
-    const x0 = Math.max(0, point.x - half);
-    const x1 = Math.min(seen.width - 1, point.x + half);
-    const y0 = Math.max(0, point.y - half);
-    const y1 = Math.min(seen.height - 1, point.y + half);
-    for (let y = y0; y <= y1; y += 1) {
-      const rowStart = (y * seen.width + x0) * 4;
-      const rowEnd = (y * seen.width + x1) * 4 + 4;
-      for (let i = rowStart; i < rowEnd; i += 1) {
-        if (seen.rgba[i] !== fresh.rgba[i]) {
-          const at = { x: x0 + Math.floor((i - rowStart) / 4), y };
-          return {
-            ...refuse(
-              "screen_changed_under_target",
-              `The screen changed at ${at.x},${at.y}, under the target at ${point.x},${point.y}.`,
-            ),
-            point,
-            at,
-          };
-        }
-      }
-    }
-  }
-  return { decision: "allow" };
+  const reference = pixelReference(seen, points, square);
+  return "decision" in reference ? reference : comparePixels(reference, fresh);
 }
 
 // ---------------------------------------------------------------------------
@@ -509,10 +557,6 @@ export interface CaretWaitOptions {
 
 export type CaretWaitResult = PixelCheckResult & { readonly framesRead: number };
 
-function errorClass(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
-}
-
 /**
  * `checkPixelsUnderTargets` with a short wait for a blinking caret. The frame
  * the model saw is the first state. If a fresh frame differs under a target,
@@ -530,30 +574,35 @@ export async function checkPixelsWaitingOutCaret(options: CaretWaitOptions): Pro
   if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > MAX_CARET_FRAMES) {
     return { ...refuse("bad_frame", `A caret wait reads 1 to ${MAX_CARET_FRAMES} frames.`), framesRead: 0 };
   }
+  const reference = pixelReference(seen, points, square);
+  if ("decision" in reference) return { ...reference, framesRead: 0 };
+  const original = snapshot(reference, seen);
   let framesRead = 0;
-  const read = async (): Promise<ScreenFrame | TargetRefusal> => {
+  const read = async (): Promise<{ frame: ScreenFrame } | TargetRefusal> => {
     try {
       const frame = await nextFrame();
       framesRead += 1;
-      return frame;
+      // Capture metadata is external data. Only our own wrapper can refuse.
+      return { frame };
     } catch (error) {
-      return refuse("bad_frame", `A fresh frame could not be read (${errorClass(error)}).`);
+      const { classification } = classifyReadError(error);
+      return refuse("bad_frame", `A fresh frame could not be read (${classification}).`);
     }
   };
 
   const first = await read();
   if ("decision" in first) return { ...first, framesRead };
-  const firstCheck = checkPixelsUnderTargets(seen, first, points, square);
+  const firstCheck = comparePixels(original, first.frame);
   // Only a changed pixel can be a caret. Anything else refuses without waiting.
   if (firstCheck.decision === "allow" || firstCheck.at === undefined) return { ...firstCheck, framesRead };
 
-  const other = first;
+  const other = snapshot(reference, first.frame);
   while (framesRead < maxFrames) {
-    const frame = await read();
-    if ("decision" in frame) return { ...frame, framesRead };
-    const back = checkPixelsUnderTargets(seen, frame, points, square);
-    if (back.decision === "allow") return { decision: "allow", framesRead };
-    const same = checkPixelsUnderTargets(other, frame, points, square);
+    const result = await read();
+    if ("decision" in result) return { ...result, framesRead };
+    const back = comparePixels(original, result.frame);
+    if (back.decision === "allow" || back.at === undefined) return { ...back, framesRead };
+    const same = comparePixels(other, result.frame);
     if (same.decision === "refuse") {
       const at = same.at ?? back.at;
       return {
@@ -561,7 +610,7 @@ export async function checkPixelsWaitingOutCaret(options: CaretWaitOptions): Pro
           "screen_changed_under_target",
           `A third state appeared under a target${at !== undefined ? ` at ${at.x},${at.y}` : ""}, so it is not a blinking caret.`,
         ),
-        ...(back.point !== undefined ? { point: back.point } : {}),
+        point: same.point ?? back.point,
         ...(at !== undefined ? { at } : {}),
         framesRead,
       };
