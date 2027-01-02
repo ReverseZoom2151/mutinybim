@@ -9,6 +9,11 @@
       "project": "DetailCraft",
       "repository": "https://github.com/getcadcraft/detailcraft",
       "license": "Apache-2.0"
+    },
+    "cloud2bim": {
+      "project": "Cloud2BIM",
+      "repository": "https://github.com/VaclavNezerka/Cloud2BIM",
+      "license": "MIT"
     }
   },
   "files": [
@@ -451,6 +456,19 @@
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "c50bead5695e36c5a0780ada036f04339d502a33399b420181b50160909d12b8095c8e90d97740c86e70de810e7104dc",
       "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-kernel/src/survey/third-party/scan-storeys.ts",
+      "source": "cloud2bim",
+      "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
+      "upstream": [
+        "aux_functions.py#identify_slabs",
+        "aux_functions.py#split_pointcloud_to_storeys",
+        "cloud2entities.py (the per-storey wall z_placement and wall_height rule)"
+      ],
+      "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
+      "sha384": "82235aa22dc414cd6d8a95affd515cb9addbaf68ba29d6ddfb82c1b2f70c31ae5b040d564492d03339ef7f1a75eea257",
+      "changed": "Adapted, not copied: identify_slabs and split_pointcloud_to_storeys rewritten in TypeScript in mm, with the driver's wall base and height rule. Half-open bins, stated bottom and top slab thicknesses with no defaults, named refusals (too few points, walls outweighing floors, one surface, a pair too far apart), every storey's walls run to the top of the slab above, and empty storeys are kept. The file's header lists each change."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",

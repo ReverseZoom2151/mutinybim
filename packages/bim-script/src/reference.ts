@@ -8452,6 +8452,62 @@ export interface HorizontalPlaneCandidate {
   readonly confidence: number;
   readonly role: HorizontalPlaneRole;
 }
+export type ScanStoreyWallRule = "through_slab" | "clear";
+export interface FitStoreysSpec {
+  readonly link: string;
+  readonly bottomSlabThickness: Measure;
+  readonly topSlabThickness: Measure;
+  readonly binHeight?: Measure;
+  readonly peakFraction?: number;
+  readonly margin?: Measure;
+  readonly minPoints?: number;
+  readonly maxSlabThickness?: Measure;
+  readonly maxSurfaceHeight?: Measure;
+  readonly wallRule?: ScanStoreyWallRule;
+}
+/** A horizontal surface building.fitStoreys found: its bins from fromMm up to toMm, and its points' median height. */
+export interface ScanHorizontalSurface {
+  readonly fromMm: number;
+  readonly toMm: number;
+  readonly elevationMm: number;
+  readonly pointCount: number;
+}
+export interface ScanHeightHistogram {
+  readonly fromMm: number;
+  readonly binHeightMm: number;
+  readonly counts: readonly number[];
+  readonly thresholdCount: number;
+}
+/** A slab building.fitStoreys proposes: outline goes straight into building.floor. */
+export interface StoreySlabCandidate {
+  readonly bottomMm: number;
+  readonly topMm: number;
+  readonly thickness: Measure;
+  readonly thicknessMm: number;
+  readonly thicknessFrom: "paired" | "stated_bottom" | "stated_top";
+  readonly surfaces: readonly number[];
+  readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly outlineMm: readonly { readonly x: number; readonly y: number }[];
+  readonly areaMm2: number;
+  readonly pointCount: number;
+}
+/** A storey building.fitStoreys proposes: elevation goes to building.level, wallBase and wallHeight to its walls. */
+export interface StoreyCandidate {
+  readonly elevation: Measure;
+  readonly elevationMm: number;
+  readonly fromMm: number;
+  readonly toMm: number;
+  readonly pointCount: number;
+  readonly floorSlab: number;
+  readonly ceilingSlab: number;
+  readonly wallBase: Measure;
+  readonly wallBaseMm: number;
+  readonly wallHeight: Measure;
+  readonly wallHeightMm: number;
+}
+export type StoreysReport =
+  | { readonly status: "fitted"; readonly link: string; readonly histogram: ScanHeightHistogram; readonly surfaces: readonly ScanHorizontalSurface[]; readonly slabs: readonly StoreySlabCandidate[]; readonly storeys: readonly StoreyCandidate[]; readonly wallRule: ScanStoreyWallRule }
+  | { readonly status: "refused"; readonly link: string; readonly reason: "too_few_points" | "no_horizontal_surface" | "single_plane" | "slab_too_thick"; readonly detail: string; readonly histogram: ScanHeightHistogram | null; readonly surfaces: readonly ScanHorizontalSurface[] };
 export type WallOpeningKind = "door" | "window" | "opening";
 export interface FitWallOpeningsWallInput {
   readonly from: { readonly x: Measure | number; readonly y: Measure | number };

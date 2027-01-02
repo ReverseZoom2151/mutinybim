@@ -77,6 +77,17 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   `building.floor` or `building.ceiling`), `areaMm2`, `confidence`, and
   suggested `role` (`"floor"`, `"ceiling"`, or `"horizontal"` when the
   vertical neighborhood is ambiguous). Read-only.
+- `building.fitStoreys(ctx, { link, bottomSlabThickness, topSlabThickness })`:
+  horizontal surfaces from a height histogram (150 mm bins, more than 0.6 of
+  the fullest bin), paired into slabs (a ceiling below and the floor above,
+  with the thickness between them), and each storey's height range, level
+  elevation and wall base and height. The scan sees only the top of the bottom
+  slab and the underside of the top one, so those two thicknesses are the
+  person's and required. It refuses with a named reason (`too_few_points`,
+  `no_horizontal_surface` when walls outweigh the floors, `single_plane`,
+  `slab_too_thick`) instead of guessing. Outlines are convex.
+  Adapted from Cloud2BIM (doi:10.1016/j.autcon.2025.106303); see `NOTICE`.
+  The worked example is `scan-to-storeys`. Read-only.
 - `building.fitWallOpenings(ctx, spec)`: candidate door, window and cased
   openings from gaps in a wall's scan points (placed wall id or inline
   `{ from, to, thicknessMm?, baseElevationMm?, heightMm? }`). Reports
@@ -101,8 +112,9 @@ Walls are placed through the normal check, preview and approval.
 ## On this computer
 
 The local tool server links the Showcase's synthetic room scan
-(`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) to every
-model it serves. A host passes its own links with `createLocalHost({
+(`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) and its
+two-storey scan (`scan-two-storeys-synthetic.las`, as `showcase-scan-storeys`)
+to every model it serves. A host passes its own links with `createLocalHost({
 pointClouds })`. Set `target: { projectId, modelId }` on each custom file
 link. Other models, including working copies with different IDs, cannot
 read the file through this provider. An empty list links none.
@@ -129,4 +141,4 @@ one and names a source with rights to use it.
 - A stored deviation record on each placed wall.
 - LAZ, E57, PLY and CSV files.
 - Saving or sharing the local preview as a persistent host link.
-- Curved walls, slabs, columns and openings.
+- Curved walls, columns and openings, and non-convex slab outlines.

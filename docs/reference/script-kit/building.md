@@ -72,6 +72,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
 - [`building.fitHorizontalPlanes`](#buildingfithorizontalplanes): Candidate floor, ceiling and horizontal slab planes fitted from a linked point cloud, sorted by `elevationMm` ascending.
+- [`building.fitStoreys`](#buildingfitstoreys): Storeys and slabs from a linked point cloud, adapted from Cloud2BIM (Zbirovský and Nežerka, Automation in Construction 177, 2025, doi:10.1016/j.autcon.2025.106303).
 - [`building.fitWallOpenings`](#buildingfitwallopenings): Candidate door, window and cased openings fitted from voids in a wall's scan points.
 - [`building.scanDeviation`](#buildingscandeviation): How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points.
 - [`building.compareScanToModel`](#buildingcomparescantomodel): Compare a linked as-built point cloud (`scan`) against modeled building elements (`wall`, `slab`, `ceiling`, filtered by `include`, `level`, or `elementIds`).
@@ -3052,7 +3053,7 @@ export default defineScript({
 
 ## building.scanLinks
 
-The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. The local demo links the Showcase's synthetic scan as `showcase-scan`.
+The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. The local demo links the Showcase's synthetic room scan as `showcase-scan` and its two-storey scan as `showcase-scan-storeys`.
 
 ```ts
 scanLinks(ctx: ScriptContext): readonly ScanLinkRead[]
@@ -3201,6 +3202,61 @@ export default defineScript({
   run(ctx) {
     const planes = building.fitHorizontalPlanes(ctx, { link: "showcase-scan", level: "Level 1" });
     ctx.report("Horizontal planes", planes.map((p) => ({ role: p.role, elevationMm: p.elevationMm, areaM2: Math.round(p.areaMm2 / 1e4) / 100, residualMm: p.residualMm, confidence: p.confidence })));
+  },
+});
+```
+
+</details>
+
+## building.fitStoreys
+
+Storeys and slabs from a linked point cloud, adapted from Cloud2BIM (Zbirovský and Nežerka, Automation in Construction 177, 2025, doi:10.1016/j.autcon.2025.106303). Counts the sample's points in height bins (`binHeight`, default 150 mm) from the lowest point; a run of bins holding more than `peakFraction` (default 0.6) of the fullest bin is a horizontal surface, at the median height of its points. The lowest surface is the top of the bottom slab and an unpaired highest one the underside of the top slab: the scan sees one face of each, so their thicknesses are the person's and required (`bottomSlabThickness`, `topSlabThickness`). The surfaces between pair up, a ceiling below and the floor above, into one slab each with the thickness between them. Each storey's range in the cloud runs from `margin` (default 100 mm) below its floor slab's top to `margin` above the underside of the slab above. Each storey proposes a level `elevation` (its floor slab's top) and a `wallBase` and `wallHeight`: `wallRule: "through_slab"` (default) stands walls on their floor slab (the bottom storey on the bottom slab's underside) and runs them up through the slab above; `"clear"` gives the clear height between slabs. Slab `outline`s are convex plan outlines, ready for `building.floor`. Returns `status: "fitted"` with `histogram`, `surfaces`, `slabs` and `storeys`, or `status: "refused"` with a named `reason` (`too_few_points` under `minPoints`, default 200; `no_horizontal_surface` when a run of full bins is taller than `maxSurfaceHeight`, default 600 mm, so walls outweigh the floors and ceilings; `single_plane` when the scan holds one horizontal surface; `slab_too_thick` when a pair is further apart than `maxSlabThickness`, default 1.5 m) and `detail` in words, with the surfaces it found. Read-only: proposes only, never mutates the model.
+
+```ts
+fitStoreys(ctx: ScriptContext, spec: FitStoreysSpec): StoreysReport
+```
+
+Topics: point cloud, scan to model, storeys, levels from scan, slabs from scan, slab thickness, floor to floor, wall height, height histogram, as-built
+
+Search phrases: levels from a point cloud, find storeys in a scan, slab thickness from scan, split a point cloud into floors, floor elevations from a laser scan, wall height from scan
+
+<details><summary>Example script</summary>
+
+```ts
+/** Scan to storeys: find the horizontal surfaces of a linked point cloud, pair them into slabs, and propose each storey's level and wall height. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // The host checks the linked file against its digest and sends a bounded sample with the run: the script opens no file.
+  reads: { levels: true, pointClouds: ["showcase-scan-storeys"] },
+  parameters: {
+    // The scan sees only the top of the bottom slab and the underside of the top one: their thicknesses are the person's.
+    bottom_slab_mm: { type: "number", label: "Bottom slab thickness (mm)", default: 300, min: 50, max: 1500 },
+    top_slab_mm: { type: "number", label: "Top slab thickness (mm)", default: 400, min: 50, max: 1500 },
+    place: { type: "boolean", label: "Place a level at each proposed storey", default: false },
+  },
+  run(ctx, { bottom_slab_mm, top_slab_mm, place }) {
+    const [scan] = building.scanLinks(ctx);
+    if (!scan) {
+      ctx.report("Scan to storeys", "This host links no point cloud named showcase-scan-storeys to the model.");
+      return;
+    }
+    const fit = building.fitStoreys(ctx, {
+      link: scan.link, bottomSlabThickness: units.mm(bottom_slab_mm), topSlabThickness: units.mm(top_slab_mm),
+    });
+    ctx.report("Horizontal surfaces", fit.surfaces.map((s, i) => ({ no: i + 1, elevationMm: s.elevationMm, binsMm: `${s.fromMm} to ${s.toMm}`, points: s.pointCount })));
+    if (fit.status === "refused") {
+      // A named reason, never a guess: too_few_points, no_horizontal_surface, single_plane or slab_too_thick.
+      ctx.report("Refused", { reason: fit.reason, detail: fit.detail });
+      return;
+    }
+    ctx.report("Slabs", fit.slabs.map((s, i) => ({ no: i + 1, bottomMm: s.bottomMm, topMm: s.topMm, thicknessMm: s.thicknessMm, from: s.thicknessFrom, areaM2: Math.round(s.areaMm2 / 1e4) / 100 })));
+    ctx.report("Storeys", fit.storeys.map((t, i) => ({ no: i + 1, levelMm: t.elevationMm, rangeMm: `${t.fromMm} to ${t.toMm}`, points: t.pointCount, wallBaseMm: t.wallBaseMm, wallHeightMm: t.wallHeightMm })));
+    if (!place) return;
+    ctx.note({ publicNote: "Levels proposed from the linked scan's floor slabs." });
+    const levels = fit.storeys.map((t, i) => building.level(ctx, { name: `Scan storey ${i + 1}`, elevation: t.elevation }));
+    ctx.label(`Place ${levels.length} levels from the linked scan's slabs`);
   },
 });
 ```

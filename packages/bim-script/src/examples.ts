@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "scan-to-storeys",
+    title: "Scan to storeys",
+    builds: "Reports the four horizontal surfaces of the Showcase's synthetic two-storey scan (the one G-974 prints), the three slabs they pair into with the bottom and top thicknesses the person states, and the two storeys with their level elevations and wall base and height. Places a level per storey only when asked.",
+    topics: ["point cloud", "scan to model", "storeys", "levels from scan", "slab thickness", "wall height", "LAS", "building.fitStoreys", "existing conditions"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",

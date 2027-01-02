@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK } from "@permitzip/bim-first-party/seed";
+import { SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_STOREYS_SHOWCASE_FILE, SCAN_STOREYS_SHOWCASE_LINK } from "@permitzip/bim-first-party/seed";
 import { readScanCloud, ScanReadError, SCAN_LIMITS, scanLinkProblem, type ScanCloud, type ScanLink } from "@permitzip/bim-kernel";
 import type { ScriptToolHost } from "../host";
 
@@ -14,13 +14,20 @@ export interface LocalPointCloudLink {
   readonly link: ScanLink;
   /** The file on this computer. */
   readonly file: string;
-  /** Required for private scans. Only the bundled synthetic fixture is available without a target. */
+  /** Required for private scans. Only the bundled synthetic fixtures are available without a target. */
   readonly target?: { readonly projectId: string; readonly modelId: string };
 }
 
-/** The local demo's links: the Showcase's synthetic room scan, from the kit's example fixtures. Offered to every model. */
+/** The bundled synthetic links every model may read: the Showcase's room scan and its two-storey scan. */
+const DEMO_LINKS: ReadonlySet<ScanLink> = new Set([SCAN_SHOWCASE_LINK, SCAN_STOREYS_SHOWCASE_LINK]);
+
+/** The local demo's links: the Showcase's synthetic room and two-storey scans, from the kit's example fixtures. Offered to every model. */
 export function demoPointCloudLinks(repoRoot: string): readonly LocalPointCloudLink[] {
-  return [{ link: SCAN_SHOWCASE_LINK, file: join(repoRoot, "packages/bim-script/examples/fixtures", SCAN_SHOWCASE_FILE) }];
+  const fixtures = join(repoRoot, "packages/bim-script/examples/fixtures");
+  return [
+    { link: SCAN_SHOWCASE_LINK, file: join(fixtures, SCAN_SHOWCASE_FILE) },
+    { link: SCAN_STOREYS_SHOWCASE_LINK, file: join(fixtures, SCAN_STOREYS_SHOWCASE_FILE) },
+  ];
 }
 
 /** A `pointClouds` provider over these links. Reuse decoded samples only after rechecking the file on every run. */
@@ -63,7 +70,7 @@ export function localPointClouds(links: readonly LocalPointCloudLink[]): NonNull
     // Check before opening a file or reporting its existence. Working copies have distinct model ids.
     const visible = links.filter(({ link, target }) => target
       ? target.projectId === projectId && target.modelId === modelId
-      : link === SCAN_SHOWCASE_LINK);
+      : DEMO_LINKS.has(link));
     const chosen = wanted === true ? visible : visible.filter((l) => wanted.includes(l.link.id));
     const missing = wanted === true ? [] : wanted.filter((id) => !visible.some((l) => l.link.id === id));
     const clouds: ScanCloud[] = [];

@@ -536,6 +536,22 @@ function polygonArea2(poly: readonly Pt2[]): number {
   return Math.abs(sum) / 2;
 }
 
+/**
+ * The counter-clockwise convex outline of plan points, model mm, with near-collinear jitter corners removed within
+ * `toleranceMm`, and its area. The same outline `fitHorizontalPlaneCandidates` gives; fewer than three distinct
+ * corners fall back to the points' bounding box.
+ */
+export function convexPlanOutline(points: readonly { readonly x: number; readonly y: number }[], toleranceMm: number): { readonly outlineMm: { readonly x: number; readonly y: number }[]; readonly areaMm2: number } {
+  let outline = simplifyConvexLoop(convexHull2(points), toleranceMm);
+  if (outline.length < 3 && points.length) {
+    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+    for (const p of points) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
+    const x0 = round(minX); const y0 = round(minY); const x1 = round(maxX); const y1 = round(maxY);
+    outline = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  }
+  return { outlineMm: outline, areaMm2: round(polygonArea2(outline)) };
+}
+
 function medianSorted(sorted: readonly number[]): number {
   const n = sorted.length;
   if (n === 0) return 0;

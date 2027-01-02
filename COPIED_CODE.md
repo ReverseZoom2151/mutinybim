@@ -7,6 +7,14 @@ Ideas and prior art taken from other projects need no entry: only copied or adap
 Each file's sha384 digest (with LF line endings) was taken when it was recorded. "Matches" says whether the file is still the same.
 A file that no longer matches must say what changed. A revision of "unrecorded" means the file was copied before this record began.
 
+## Cloud2BIM
+
+Source: https://github.com/VaclavNezerka/Cloud2BIM. License: MIT.
+
+| File | Upstream | Revision | Notice | Matches | Changed since it was copied |
+| --- | --- | --- | --- | --- | --- |
+| packages/bim-kernel/src/survey/third-party/scan-storeys.ts | aux_functions.py#identify_slabs, aux_functions.py#split_pointcloud_to_storeys, cloud2entities.py (the per-storey wall z_placement and wall_height rule) | cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e | packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt | yes | Adapted, not copied: identify_slabs and split_pointcloud_to_storeys rewritten in TypeScript in mm, with the driver's wall base and height rule. Half-open bins, stated bottom and top slab thicknesses with no defaults, named refusals (too few points, walls outweighing floors, one surface, a pair too far apart), every storey's walls run to the top of the slab above, and empty storeys are kept. The file's header lists each change. |
+
 ## DetailCraft
 
 Source: https://github.com/getcadcraft/detailcraft. License: Apache-2.0.

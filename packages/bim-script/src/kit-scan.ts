@@ -4,6 +4,7 @@ import {
   compareScanToSurfaces,
   constructionStages,
   fitHorizontalPlaneCandidates,
+  fitScanStoreys,
   fitWallCandidates,
   fitWallOpeningCandidates,
   installStatusOn,
@@ -35,6 +36,11 @@ import {
   type ScanCompareSurfaceInput,
   type ScanCompareWallInput,
   type ScanCrsCitation,
+  type ScanHeightHistogram,
+  type ScanHorizontalSurface,
+  type ScanSlabThicknessFrom,
+  type ScanStoreysRefusal,
+  type ScanStoreyWallRule,
   type ScanUnit,
   type Slab,
   type Tilt,
@@ -50,7 +56,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError } from "./slice";
 import { onWorking, sliceOf } from "./working";
 
-export type { HorizontalPlaneRole, ScanCompareElementKind, ScanCompareStatus, WallOpeningCandidate, WallOpeningKind };
+export type { HorizontalPlaneRole, ScanHeightHistogram, ScanHorizontalSurface, ScanSlabThicknessFrom, ScanStoreysRefusal, ScanStoreyWallRule, ScanCompareElementKind, ScanCompareStatus, WallOpeningCandidate, WallOpeningKind };
 
 const mmLength = (v: number): Measure => measure("length", v, "mm");
 
@@ -475,6 +481,141 @@ export function fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlane
     confidence: f.confidence,
     role: f.role,
   }));
+}
+
+export interface FitStoreysSpec {
+  readonly link: string;
+  /** The bottom slab's thickness: the scan sees only its top. The person states it; there is no default. */
+  readonly bottomSlabThickness: Measure;
+  /** The top slab's thickness, when the highest surface has no floor above it. The person states it; there is no default. */
+  readonly topSlabThickness: Measure;
+  /** Height bin of the histogram (default 150 mm). */
+  readonly binHeight?: Measure;
+  /** A bin is part of a horizontal surface when it holds more than this fraction of the fullest bin (default 0.6). */
+  readonly peakFraction?: number;
+  /** How far a storey's range reaches into the slabs above and below it (default 100 mm). */
+  readonly margin?: Measure;
+  /** Fewest sample points to fit at all (default 200). */
+  readonly minPoints?: number;
+  /** A ceiling and the floor above it further apart than this are refused as a slab (default 1.5 m). */
+  readonly maxSlabThickness?: Measure;
+  /** A run of full bins taller than this is walls, not a floor or ceiling, and is refused (default 600 mm). */
+  readonly maxSurfaceHeight?: Measure;
+  /** `"through_slab"` (default): walls stand on their floor slab (the bottom storey on the bottom slab's underside) and run up through the slab above. `"clear"`: the clear height between slabs. */
+  readonly wallRule?: ScanStoreyWallRule;
+}
+
+/** One slab `building.fitStoreys` proposes. `outline` goes straight into `building.floor`. */
+export interface StoreySlabCandidate {
+  readonly bottomMm: number;
+  readonly topMm: number;
+  readonly thickness: Measure;
+  readonly thicknessMm: number;
+  /** `"paired"` (a ceiling below and the floor above), or `"stated_bottom"` / `"stated_top"` (the person's thickness). */
+  readonly thicknessFrom: ScanSlabThicknessFrom;
+  /** Indexes into the report's `surfaces`. */
+  readonly surfaces: readonly number[];
+  readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly outlineMm: readonly { readonly x: number; readonly y: number }[];
+  readonly areaMm2: number;
+  readonly pointCount: number;
+}
+
+/** One storey `building.fitStoreys` proposes: a level elevation and where its walls stand. */
+export interface StoreyCandidate {
+  /** The top of its floor slab: pass to `building.level`. */
+  readonly elevation: Measure;
+  readonly elevationMm: number;
+  /** Its height range in the cloud, margin included, mm. */
+  readonly fromMm: number;
+  readonly toMm: number;
+  /** Sample points in the range; 0 means the scan saw nothing between these slabs. */
+  readonly pointCount: number;
+  /** Indexes into the report's `slabs`. */
+  readonly floorSlab: number;
+  readonly ceilingSlab: number;
+  /** Wall base above model zero, and height. */
+  readonly wallBase: Measure;
+  readonly wallBaseMm: number;
+  readonly wallHeight: Measure;
+  readonly wallHeightMm: number;
+}
+
+/** `building.fitStoreys`'s report: `status` is `"fitted"`, or `"refused"` with a named `reason` and words. */
+export type StoreysReport =
+  | {
+    readonly status: "fitted";
+    readonly link: string;
+    readonly histogram: ScanHeightHistogram;
+    readonly surfaces: readonly ScanHorizontalSurface[];
+    readonly slabs: readonly StoreySlabCandidate[];
+    readonly storeys: readonly StoreyCandidate[];
+    readonly wallRule: ScanStoreyWallRule;
+  }
+  | {
+    readonly status: "refused";
+    readonly link: string;
+    readonly reason: ScanStoreysRefusal;
+    readonly detail: string;
+    readonly histogram: ScanHeightHistogram | null;
+    readonly surfaces: readonly ScanHorizontalSurface[];
+  };
+
+const FIT_STOREYS_OPTIONS = knownOptionKeys<FitStoreysSpec>({
+  link: true, bottomSlabThickness: true, topSlabThickness: true, binHeight: true, peakFraction: true, margin: true, minPoints: true, maxSlabThickness: true, maxSurfaceHeight: true, wallRule: true,
+});
+
+/**
+ * Storeys and slabs from a linked point cloud: horizontal surfaces from a height histogram, paired into slabs, the
+ * height split into storey ranges, with each storey's level elevation and wall base and height. Adapted from
+ * Cloud2BIM (doi:10.1016/j.autcon.2025.106303). Proposes only: never mutates the model.
+ */
+export function fitStoreys(ctx: ScriptContext, spec: FitStoreysSpec): StoreysReport {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError("building.fitStoreys takes { link, bottomSlabThickness, topSlabThickness }.");
+  assertKnownOptions(spec, FIT_STOREYS_OPTIONS, "building.fitStoreys");
+  const cloud = cloudOf(ctx, spec.link);
+  if (spec.bottomSlabThickness === undefined || spec.topSlabThickness === undefined) {
+    throw new ScriptRunError("building.fitStoreys needs bottomSlabThickness and topSlabThickness, such as units.mm(300): the scan sees one face of those slabs, so their thickness is the person's.");
+  }
+  const mmOf = (m: Measure | undefined, what: string) => (m === undefined ? undefined : lengthMm(m, what));
+  const wallRule = spec.wallRule;
+  if (wallRule !== undefined && wallRule !== "through_slab" && wallRule !== "clear") throw new ScriptRunError(`wallRule is "through_slab" or "clear", not ${JSON.stringify(wallRule)}.`);
+  const binHeightMm = mmOf(spec.binHeight, "binHeight");
+  const marginMm = mmOf(spec.margin, "margin");
+  const maxSlabThicknessMm = mmOf(spec.maxSlabThickness, "maxSlabThickness");
+  const maxSurfaceHeightMm = mmOf(spec.maxSurfaceHeight, "maxSurfaceHeight");
+  let fit;
+  try {
+    fit = fitScanStoreys(cloud.points, {
+      bottomSlabThicknessMm: lengthMm(spec.bottomSlabThickness, "bottomSlabThickness"),
+      topSlabThicknessMm: lengthMm(spec.topSlabThickness, "topSlabThickness"),
+      ...(binHeightMm !== undefined ? { binHeightMm } : {}),
+      ...(spec.peakFraction !== undefined ? { peakFraction: spec.peakFraction } : {}),
+      ...(marginMm !== undefined ? { marginMm } : {}),
+      ...(spec.minPoints !== undefined ? { minPoints: spec.minPoints } : {}),
+      ...(maxSlabThicknessMm !== undefined ? { maxSlabThicknessMm } : {}),
+      ...(maxSurfaceHeightMm !== undefined ? { maxSurfaceHeightMm } : {}),
+      ...(wallRule !== undefined ? { wallRule } : {}),
+      units: onWorking(ctx, "building.fitStoreys", (model) => unitSystemOf(model)),
+    });
+  } catch (e) {
+    if (e instanceof RangeError) throw new ScriptRunError(`building.fitStoreys: ${e.message}`);
+    throw e;
+  }
+  if (fit.status === "refused") return { ...fit, link: cloud.linkId };
+  return {
+    status: "fitted", link: cloud.linkId, histogram: fit.histogram, surfaces: fit.surfaces, wallRule: fit.wallRule,
+    slabs: fit.slabs.map((s) => ({
+      bottomMm: s.bottomMm, topMm: s.topMm, thickness: mmLength(s.thicknessMm), thicknessMm: s.thicknessMm, thicknessFrom: s.thicknessFrom,
+      surfaces: s.surfaces, outline: s.outlineMm.map((p) => ({ x: mmLength(p.x), y: mmLength(p.y) })), outlineMm: s.outlineMm,
+      areaMm2: s.areaMm2, pointCount: s.pointCount,
+    })),
+    storeys: fit.storeys.map((t) => ({
+      elevation: mmLength(t.levelElevationMm), elevationMm: t.levelElevationMm, fromMm: t.fromMm, toMm: t.toMm, pointCount: t.pointCount,
+      floorSlab: t.floorSlab, ceilingSlab: t.ceilingSlab,
+      wallBase: mmLength(t.wallBaseMm), wallBaseMm: t.wallBaseMm, wallHeight: mmLength(t.wallHeightMm), wallHeightMm: t.wallHeightMm,
+    })),
+  };
 }
 
 /**

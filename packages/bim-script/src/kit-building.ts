@@ -61,6 +61,7 @@ import {
   compareScanProgress as compareScanProgressImpl,
   compareScanToModel as compareScanToModelImpl,
   fitHorizontalPlanes as fitHorizontalPlanesImpl,
+  fitStoreys as fitStoreysImpl,
   fitWallOpenings as fitWallOpeningsImpl,
   fitWalls as fitWallsImpl,
   scanDeviation as scanDeviationImpl,
@@ -72,6 +73,7 @@ import {
   type CompareScanToModelReport,
   type CompareScanToModelSpec,
   type FitHorizontalPlanesSpec,
+  type FitStoreysSpec,
   type FitWallOpeningsSpec,
   type FitWallsSpec,
   type HorizontalPlaneCandidate,
@@ -80,6 +82,7 @@ import {
   type ScanLinkRead,
   type ScanOverlay,
   type ScanSlice,
+  type StoreysReport,
   type WallCandidate,
   type WallOpeningsReport,
 } from "./kit-scan";
@@ -3118,6 +3121,14 @@ export const building = {
    */
   fitHorizontalPlanes(ctx: ScriptContext, spec: FitHorizontalPlanesSpec): readonly HorizontalPlaneCandidate[] {
     return fitHorizontalPlanesImpl(ctx, spec);
+  },
+  /**
+   * Storeys and slabs from a linked point cloud: horizontal surfaces from a height histogram, paired into slabs with a
+   * thickness, storey height ranges, and each storey's level elevation and wall base and height. Refuses with a named
+   * reason. Read-only: never mutates the model.
+   */
+  fitStoreys(ctx: ScriptContext, spec: FitStoreysSpec): StoreysReport {
+    return fitStoreysImpl(ctx, spec);
   },
   /**
    * Candidate door, window and cased openings fitted from gaps in a wall's scan points. Reports horizontal scan
