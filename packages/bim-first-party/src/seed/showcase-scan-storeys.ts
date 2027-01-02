@@ -118,11 +118,12 @@ function table(viewId: string, name: string, columns: readonly { key: string; la
 /** A real section through the proposals. Move the study in plan, not in height. */
 function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>): Command[] {
   const groupId = "group-g974-fitted-slabs";
-  const ids = fit.slabs.map((_, i) => `g974-slab-${i + 1}`);
+  const ids: string[] = [];
   const translate = (p: { x: number; y: number }) => ({ x: p.x + 1_940_000, y: p.y + 1_315_000 });
   const commands: Command[] = [];
   fit.slabs.forEach((slab, i) => {
-    const elementId = ids[i]!;
+    const elementId = `g974-slab-${i + 1}`;
+    ids.push(elementId);
     const outline = slab.outlineMm.map(translate);
     commands.push(
       { type: "create_element", elementId, levelId: "L1", kind: "slab", placement: { kind: "area", outline },
@@ -138,7 +139,7 @@ function fittedSlabSection(fit: Extract<ScanStoreysFit, { status: "fitted" }>): 
     { type: "create_group", groupId, name: "G-974 Synthetic scan slabs", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", groupId, ids },
     { type: "create_view", viewId: "view-g974-slab-section", viewType: "section", name: "Fitted slabs",
-      crop: { min: { x: 0, y: fit.slabs[0]!.bottomMm - 400 }, max: { x: right - left, y: fit.slabs[fit.slabs.length - 1]!.topMm + 400 } },
+      crop: { min: { x: 0, y: Math.min(...fit.slabs.map(s => s.bottomMm)) - 400 }, max: { x: right - left, y: Math.max(...fit.slabs.map(s => s.topMm)) + 400 } },
       props: { scale: 125, discipline: "architecture", groupDisplay: { [groupId]: "show" },
         section: { start: { x: left, y }, end: { x: right, y }, depthMm: 500, direction: 1 } } },
   );
