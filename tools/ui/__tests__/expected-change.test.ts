@@ -90,6 +90,14 @@ describe("expected conditions on one look", () => {
     expect(evaluateExpectedCondition({ gone: { text: "Unsaved changes" } }, hidden).state).toBe("unknown");
   });
 
+  it("does not confirm a stale match on a hidden or unavailable screen", () => {
+    for (const observationStatus of ["hidden_for_privacy", "unavailable"] as const) {
+      const blocked: ScreenLook = { ...cut(saved), observationStatus };
+      expect(evaluateExpectedCondition({ text: "Editor" }, blocked).state).toBe("unknown");
+      expect(evaluateExpectedCondition({ gone: { text: "Editor" } }, blocked).state).toBe("unknown");
+    }
+  });
+
   it("does not guess a scope it cannot find, tell apart or follow", () => {
     expect(evaluateExpectedCondition({ text: "Saved", within: { role: "dialog" } }, saved)).toEqual(knownEvidence(false));
     expect(evaluateExpectedCondition({ gone: { text: "Saved" }, within: { role: "dialog" } }, saved).state).toBe("unknown");
@@ -150,6 +158,11 @@ describe("judging a change against its baseline", () => {
     expect(judgeExpectedChange(knownEvidence(false), knownEvidence(false))).toBe("failed");
     expect(judgeExpectedChange(unknownEvidence("x"), knownEvidence(true))).toBe("unknown");
     expect(judgeExpectedChange(knownEvidence(false), unknownEvidence("x"))).toBe("unknown");
+  });
+
+  it("cannot establish a known failure against an unreadable baseline", () => {
+    expect(judgeExpectedChange(unknownEvidence("no baseline"), knownEvidence(false))).toBe("unknown");
+    expect(judgeExpectedChange(absentEvidence(), knownEvidence(false))).toBe("unknown");
   });
 
   it("maps onto action-retry-safety's outcomes, with only verified as confirmed", () => {
@@ -221,6 +234,40 @@ describe("waiting for an expected change", () => {
     });
     expect(result).toEqual({ met: false, verdict: "failed", outcome: "failed_after_send", baseline: "known", elapsedMs: 250, reads: 3 });
     expect(take).toHaveBeenCalledTimes(3);
+  });
+
+  it("uses the clock for polling only, so an immediate read spends no virtual time", async () => {
+    let at = 0;
+    const clock = { now: () => at, sleep: async (ms: number) => { at += ms; } };
+    const result = await waitForExpectedChange({
+      baseline: knownEvidence(false), read: async () => knownEvidence(at > 0),
+      clock, timeoutMs: 500, pollIntervalMs: 40,
+    });
+    expect(result).toMatchObject({ verdict: "verified", met: true, elapsedMs: 40, reads: 2 });
+  });
+
+  it("clears the deadline on success and refusal", async () => {
+    jest.useFakeTimers();
+    try {
+      const clock = { now: Date.now, sleep: (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }) };
+      const options = { baseline: knownEvidence(false), clock, timeoutMs: 120_000 };
+      const result = await waitForExpectedChange({ ...options, read: async () => knownEvidence(true) });
+      expect(result.verdict).toBe("verified");
+      expect(jest.getTimerCount()).toBe(0);
+      await expect(waitForExpectedChange({ ...options, read: async () => { throw new Error("refused"); } })).rejects.toThrow("refused");
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("does not confirm a read at the session boundary", async () => {
+    const clock = fakeClock();
+    const result = await waitForExpectedChange({
+      baseline: knownEvidence(false), clock, timeoutMs: 500, remainingMs: 10,
+      read: async () => { clock.advance(10); return knownEvidence(true); },
+    });
+    expect(result).toMatchObject({ met: false, elapsedMs: 10, reads: 1, verdict: "unknown" });
   });
 
   it("does not accept a read that finishes after the deadline", async () => {

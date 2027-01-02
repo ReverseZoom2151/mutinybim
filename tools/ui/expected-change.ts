@@ -196,6 +196,10 @@ function presence(look: ScreenLook, predicate: (node: ScreenNode) => Evidence<bo
  * on positive evidence; anything else is `unknown`, never false (#3498).
  */
 export function evaluateExpectedCondition(condition: ExpectedCondition, look: ScreenLook): Evidence<boolean> {
+  // A hidden or unavailable observation may still carry nodes from a stale look.
+  if (look.observationStatus === "hidden_for_privacy" || look.observationStatus === "unavailable") {
+    return unknownEvidence("the screen could not be observed");
+  }
   if ("dialog" in condition) {
     const open = presence(look, isDialog);
     if (open.state !== "known") return open;
@@ -254,9 +258,8 @@ export function evaluateExpectedCondition(condition: ExpectedCondition, look: Sc
 export type ExpectedChangeVerdict = "verified" | "already_true" | "failed" | "unknown";
 
 export function judgeExpectedChange(before: Evidence<boolean>, after: Evidence<boolean>): ExpectedChangeVerdict {
-  if (after.state !== "known") return "unknown";
+  if (before.state !== "known" || after.state !== "known") return "unknown";
   if (!after.value) return "failed";
-  if (before.state !== "known") return "unknown";
   return before.value ? "already_true" : "verified";
 }
 
@@ -322,6 +325,13 @@ export async function waitForExpectedChange(options: WaitForExpectedChangeOption
   const startedAt = clock.now();
   if (!Number.isFinite(startedAt)) throw new RangeError("LoopGuardClock.now() must return a finite millisecond timestamp.");
 
+  let observedAt = startedAt;
+  const now = () => {
+    const at = clock.now();
+    if (!Number.isFinite(at) || at < observedAt) throw new RangeError("LoopGuardClock must be finite and monotonic.");
+    observedAt = at;
+    return at;
+  };
   const done = (last: Evidence<boolean>, reads: number): ExpectedChangeWaitResult => {
     const verdict = reads === 0 ? "unknown" : judgeExpectedChange(baseline, last);
     return Object.freeze({
@@ -329,7 +339,7 @@ export async function waitForExpectedChange(options: WaitForExpectedChangeOption
       verdict,
       outcome: expectedChangeActionOutcome(verdict),
       baseline: baseline.state,
-      elapsedMs: Math.max(0, clock.now() - startedAt),
+      elapsedMs: observedAt - startedAt,
       reads,
     });
   };
@@ -337,33 +347,39 @@ export async function waitForExpectedChange(options: WaitForExpectedChangeOption
   const deadline = startedAt + budget;
   let last: Evidence<boolean> = unknownEvidence("not read");
   for (let reads = 0; ; ) {
-    const left = deadline - clock.now();
+    const left = deadline - now();
     if (left <= 0) return done(last, reads);
     reads += 1;
-    const observed = await readBefore(read, clock, left);
-    // A read still running at the deadline, or one that finished after it, proves nothing either way.
-    if (observed === undefined || clock.now() > deadline) return done(unknownEvidence("the read did not finish in time"), reads);
+    const observed = await readBefore(read, left);
+    const at = now();
+    if (observed === undefined || at >= deadline) {
+      // The watchdog can expire while a virtual clock is stopped inside a stalled read.
+      observedAt = Math.max(at, deadline);
+      return done(unknownEvidence("the read did not finish in time"), reads);
+    }
     last = observed;
     if (last.state === "known" && last.value) return done(last, reads);
-    const wait = deadline - clock.now();
-    if (wait <= 0) return done(last, reads);
-    await clock.sleep(Math.min(timing.pollIntervalMs, wait));
+    await clock.sleep(Math.min(timing.pollIntervalMs, deadline - at));
+    if (now() === at) throw new Error("LoopGuardClock.sleep() did not advance clock.now().");
   }
 }
 
-/**
- * One read, bounded by the time left: undefined when `leftMs` runs out first. An error the read throws before then
- * reaches the caller; one it throws later is dropped, because the wait has already ended.
- */
+// A poll sleep advances an injected clock. It cannot also serve as a cancellable
+// watchdog for a concurrent read. Start the timer before calling the reader and
+// disarm it on every exit, including a refusal. The race observes late rejections.
 async function readBefore(
   read: () => Promise<Evidence<boolean>>,
-  clock: LoopGuardClock,
   leftMs: number,
 ): Promise<Evidence<boolean> | undefined> {
-  const reading = read();
-  reading.catch(() => undefined);
-  const timedOut = clock.sleep(leftMs).then(() => undefined);
-  return Promise.race([reading, timedOut]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), leftMs);
+    });
+    return await Promise.race([read(), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Reads a condition from fresh looks, for `waitForExpectedChange`. Each call is one look. */
