@@ -240,7 +240,7 @@ const failure = (message: string): ToolResult => ({ content: [{ type: "text", te
 const FIRM_SCOPE = "firm";
 /** Part pictures (SVG text) in one preview answer: all of them together stay within this. */
 const MAX_PICTURE_CHARS = 8_000;
-/** The first picture alone may be this long, so one part's picture is never lost to the budget. */
+/** A picture up to this size can be shown first or on its own. */
 const MAX_FIRST_PICTURE_CHARS = 20_000;
 /** Part types listed in one preview answer (the call that saves them still names every one). */
 const MAX_PART_LINES = 40;
@@ -3075,23 +3075,27 @@ function partRows(output: Extract<ScriptOutput, { kind: "part_types" }>) {
  */
 function partLines(output: Extract<ScriptOutput, { kind: "part_types" }>, check: OutputCheck) {
   let pictureChars = 0;
-  let withoutPicture = 0;
   const { shown, more } = capped(output.types, MAX_PART_LINES);
   const types = shown.map((t) => {
     const plan = check.kind === "part_types" ? check.types.find((c) => c.typeId === t.typeId)?.pictures.plan : undefined;
-    const fits = plan !== undefined && (pictureChars === 0 ? plan.length <= MAX_FIRST_PICTURE_CHARS : pictureChars + plan.length <= MAX_PICTURE_CHARS);
-    if (plan !== undefined && fits) pictureChars += plan.length;
-    if (plan !== undefined && !fits) withoutPicture += 1;
+    const omitted = plan === undefined ? undefined
+      : plan.length > MAX_FIRST_PICTURE_CHARS ? "picture_limit"
+      : pictureChars > 0 && pictureChars + plan.length > MAX_PICTURE_CHARS ? "combined_limit"
+      : undefined;
+    if (plan !== undefined && !omitted) pictureChars += plan.length;
     return {
       type_id: t.typeId,
       name: `${t.definition.familyName} ${t.definition.typeName}`,
       connectors: t.definition.connectors.map((c) => `${c.label} (${c.domain}, ${c.shape})`),
-      ...(plan !== undefined && fits ? { plan_svg: plan } : {}),
+      ...(omitted ? { plan_omitted: omitted } : plan !== undefined ? { plan_svg: plan } : {}),
     };
   });
   const notes = [
     ...(more > 0 ? [`${more} more part types aren't listed (${output.types.length} in all); the call that saves them names every one.`] : []),
-    ...(withoutPicture > 0 ? [`${withoutPicture} plan pictures were left out to keep this answer short. To see one, preview a script that defines only that type.`] : []),
+    ...(types.some((t) => "plan_omitted" in t && t.plan_omitted === "picture_limit")
+      ? [`A plan marked picture_limit exceeds ${MAX_FIRST_PICTURE_CHARS} SVG characters even on its own. The part definition is unchanged.`] : []),
+    ...(types.some((t) => "plan_omitted" in t && t.plan_omitted === "combined_limit")
+      ? ["To see a plan marked combined_limit, preview a script that defines only that type."] : []),
   ];
   return { types, notes };
 }
