@@ -7,6 +7,7 @@ import { absentEvidence, knownEvidence, unknownEvidence } from "../fail-closed-e
 import {
   BUILT_IN_DESKTOP_REFUSED_SET,
   builtInDesktopRefusedSetIsValid,
+  checkCloseOutcome,
   checkDesktopChord,
   checkDesktopTarget,
   DESKTOP_PLATFORMS,
@@ -15,6 +16,7 @@ import {
   loadDesktopRefusedSet,
   markRootWindows,
   REFUSED_CATEGORIES,
+  type ClosedAppWindow,
   type DesktopPlatform,
   type DesktopRefusedSet,
   type DesktopWindowFacts,
@@ -226,5 +228,70 @@ describe("desktop refused set: chords", () => {
     for (const keys of [[], ["a", "b"], "alt+f4", null, [3], ["ctrl", "a", "b", "c", "d", "e"]]) {
       expect(outcome(checkDesktopChord(refusedSet(), keys))).toBe("shortcut_refused");
     }
+  });
+});
+
+describe("desktop refused set: close outcome", () => {
+  const APP = { pid: 4120, startTimeMs: 1_700_000_000_000 };
+  const OTHER = { pid: 4120, startTimeMs: 1_600_000_000_000 };
+  const appWindow = (handle: string, extra: Partial<ClosedAppWindow> = {}): ClosedAppWindow => ({
+    handle,
+    process: knownEvidence(APP),
+    owners: absentEvidence(),
+    modal: knownEvidence(false),
+    role: knownEvidence("window"),
+    name: knownEvidence("Project1.rvt - Revit"),
+    ...extra,
+  });
+  const savePrompt = appWindow("0x2B", { owners: knownEvidence(["0x1A"]), modal: knownEvidence(true), role: knownEvidence("dialog"), name: knownEvidence("Save changes to Project1.rvt?") });
+  const snapshot = (windows: unknown) => ({ app: APP, windows });
+
+  it("lists a save prompt owned by the app's window as dialog_pending, with its role and name", () => {
+    const result = checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A"), savePrompt])));
+    expect(result).toMatchObject({ outcome: "dialog_pending", reason: "dialog_pending", stopsRun: true });
+    expect(result.outcome === "dialog_pending" && result.prompts).toEqual([{ handle: "0x2B", role: "dialog", name: "Save changes to Project1.rvt?" }]);
+    // A prompt hosted by another process but owned by the app's window is still the app's prompt.
+    const hosted = { ...savePrompt, process: knownEvidence({ pid: 900, startTimeMs: 5 }) };
+    expect(checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A"), hosted]))).outcome).toBe("dialog_pending");
+  });
+
+  it("presses nothing: the result names no button, only the prompt, and says the run stops", () => {
+    const withButtons = { ...savePrompt, buttons: [{ name: "Save" }, { name: "Don't Save" }, { name: "Cancel" }] };
+    const result = checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A"), withButtons])));
+    expect(result).toStrictEqual({
+      outcome: "dialog_pending",
+      reason: "dialog_pending",
+      ruleId: "desktop.close.dialog_pending",
+      prompts: [{ handle: "0x2B", role: "dialog", name: "Save changes to Project1.rvt?" }],
+      pressed: "nothing",
+      stopsRun: true,
+      detail: expect.any(String),
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Don't Save|Cancel|"Save"/);
+  });
+
+  it("refuses an unreadable owner chain, process or modal state, never treating it as a clean close", () => {
+    const cases: [unknown, string][] = [
+      [knownEvidence([appWindow("0x2B", { process: knownEvidence({ pid: 900, startTimeMs: 5 }), owners: unknownEvidence("owner_read_failed") })]), "desktop.close.owners_unreadable"],
+      [knownEvidence([appWindow("0x1A", { owners: unknownEvidence("owner_read_failed") })]), "desktop.close.owners_unreadable"],
+      [knownEvidence([appWindow("0x2B", { process: unknownEvidence("access_denied") })]), "desktop.close.process_unreadable"],
+      [knownEvidence([appWindow("0x1A", { modal: unknownEvidence("uia_timeout") })]), "desktop.close.modal_unreadable"],
+      [unknownEvidence("enum_windows_failed"), "desktop.close.windows_unreadable"],
+      [knownEvidence([appWindow("0x1A"), appWindow("0x1A")]), "desktop.close.snapshot_invalid"],
+      [{ state: "known", value: [{ handle: "0x1A" }] }, "desktop.close.snapshot_invalid"],
+    ];
+    for (const [windows, ruleId] of cases) {
+      expect(checkCloseOutcome(snapshot(windows))).toMatchObject({ outcome: "refuse", reason: "evidence_unknown", ruleId, category: "unresolved" });
+    }
+    expect(checkCloseOutcome(null)).toMatchObject({ outcome: "refuse", ruleId: "desktop.close.snapshot_invalid" });
+  });
+
+  it("passes a clean close, and keeps an app window that stays open without a prompt apart from it", () => {
+    expect(checkCloseOutcome(snapshot(knownEvidence([])))).toStrictEqual({ outcome: "closed", ruleId: "desktop.close.clean" });
+    expect(checkCloseOutcome(snapshot(absentEvidence()))).toStrictEqual({ outcome: "closed", ruleId: "desktop.close.clean" });
+    // Another process, and a reused process id with a different start time, are not the app; their modal dialogs are not its prompts.
+    const unrelated = [appWindow("0x9", { process: knownEvidence({ pid: 77, startTimeMs: 1 }), modal: knownEvidence(true) }), appWindow("0xA", { process: knownEvidence(OTHER), modal: knownEvidence(true) })];
+    expect(checkCloseOutcome(snapshot(knownEvidence(unrelated))).outcome).toBe("closed");
+    expect(checkCloseOutcome(snapshot(knownEvidence([appWindow("0x1A")])))).toMatchObject({ outcome: "still_open", handles: ["0x1A"] });
   });
 });

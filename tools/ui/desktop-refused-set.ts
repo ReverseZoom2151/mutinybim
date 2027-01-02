@@ -33,10 +33,16 @@
 // - Closing processes is not handled here: the app adapter's process ownership
 //   registry already refuses closing or killing any process this session did
 //   not start, which covers session-critical processes.
+// - After a close, `checkCloseOutcome` reads a snapshot of the app's windows
+//   (checked with a schema where it comes in). A modal dialog that a window of
+//   the app owns, such as a save prompt, is `dialog_pending` and lists the
+//   prompt's role and name. Nothing is pressed: the result names no button
+//   and the run stops and reports the prompt. A window whose process or owner
+//   chain cannot be read is refused, never treated as a clean close.
 
 import { canonicalBytes, sha384Digest, type ContentDigest } from "@permitzip/bim-authorship";
 import { z } from "zod";
-import { type Evidence } from "./fail-closed-evidence";
+import { evidenceSchema, type Evidence } from "./fail-closed-evidence";
 import {
   evaluateScreenPolicy,
   type PolicyDecision,
@@ -415,4 +421,145 @@ export function checkDesktopChord(refusedSet: DesktopRefusedSet, keys: unknown):
     if (holds(chord, blocked)) return refuse("shortcut_refused", "desktop.chord_blocked", `The chord holds the system chord ${entry.keys.join("+")}.`);
   }
   return { outcome: "allow", reason: "allowed", ruleId: "desktop.chord_clear" };
+}
+
+// ---------------------------------------------------------------------------
+// 6. Close outcome (save prompts)
+// ---------------------------------------------------------------------------
+
+/** A process as the OS reports it: a process id alone can be reused, so its start time comes with it. */
+export interface DesktopProcessIdentity {
+  readonly pid: number;
+  readonly startTimeMs: number;
+}
+
+export interface ClosedAppWindow {
+  /** The window handle as the reader reports it, for example "0x1A2B". */
+  readonly handle: string;
+  readonly process: Evidence<DesktopProcessIdentity>;
+  /** Owner window handles, nearest first. `absent` means an unowned top-level window. */
+  readonly owners: Evidence<readonly string[]>;
+  /** Whether the window is a modal dialog blocking its owner. */
+  readonly modal: Evidence<boolean>;
+  readonly role: Evidence<string>;
+  readonly name: Evidence<string>;
+}
+
+/** What the reader saw after the close was sent: the app's process and the windows that may belong to it. */
+export interface CloseSnapshot {
+  readonly app: DesktopProcessIdentity;
+  readonly windows: Evidence<readonly ClosedAppWindow[]>;
+}
+
+const processIdentitySchema: z.ZodType<DesktopProcessIdentity> = z.looseObject({
+  pid: z.number().int().positive(),
+  startTimeMs: z.number().int().nonnegative(),
+});
+
+const closedAppWindowSchema: z.ZodType<ClosedAppWindow> = z.looseObject({
+  handle: z.string().trim().min(1).max(64),
+  process: evidenceSchema(processIdentitySchema),
+  owners: evidenceSchema(z.array(z.string().trim().min(1).max(64)).max(64)),
+  modal: evidenceSchema(z.boolean()),
+  role: evidenceSchema(z.string().max(256)),
+  name: evidenceSchema(z.string().max(1024)),
+});
+
+export const closeSnapshotSchema: z.ZodType<CloseSnapshot> = z.looseObject({
+  app: processIdentitySchema,
+  windows: evidenceSchema(
+    z
+      .array(closedAppWindowSchema)
+      .max(500)
+      .refine((windows) => new Set(windows.map((w) => w.handle)).size === windows.length, "window handles must be unique"),
+  ),
+});
+
+export interface PendingPrompt {
+  readonly handle: string;
+  /** `null` when the role or name could not be read; the prompt is still pending. */
+  readonly role: string | null;
+  readonly name: string | null;
+}
+
+export type CloseOutcome =
+  | { readonly outcome: "closed"; readonly ruleId: "desktop.close.clean" }
+  | {
+      readonly outcome: "dialog_pending";
+      readonly reason: "dialog_pending";
+      readonly ruleId: "desktop.close.dialog_pending";
+      readonly prompts: readonly PendingPrompt[];
+      /** Always `"nothing"`: Save and Don't Save are the person's decision, never the driver's. */
+      readonly pressed: "nothing";
+      /** The run stops and reports the prompt. */
+      readonly stopsRun: true;
+      readonly detail: string;
+    }
+  | { readonly outcome: "still_open"; readonly ruleId: "desktop.close.still_open"; readonly handles: readonly string[]; readonly detail: string }
+  | DesktopRefusal;
+
+const sameProcess = (a: DesktopProcessIdentity, b: DesktopProcessIdentity): boolean => a.pid === b.pid && a.startTimeMs === b.startTimeMs;
+const valueOrNull = (evidence: Evidence<string>): string | null => (evidence.state === "known" ? evidence.value : null);
+
+/**
+ * Judges a close from a snapshot of the closed app's windows. Pure: it reads no window and presses nothing.
+ *
+ * - The snapshot is outside data, so it is checked here; a snapshot that fails the schema is refused.
+ * - A window belongs to the app when its process is the app's (id and start time), or when a window in its owner
+ *   chain is one of the app's windows.
+ * - A window whose process or owner chain cannot be read, or an app window whose modal state cannot be read, is
+ *   refused (`evidence_unknown`): it could be a prompt, so it is never a clean close.
+ * - A modal window of the app is `dialog_pending`, listed with its role and name. The result names no button.
+ * - App windows that remain with no prompt are `still_open`. Only no app window at all is `closed`.
+ */
+export function checkCloseOutcome(snapshotInput: unknown): CloseOutcome {
+  const parsed = closeSnapshotSchema.safeParse(snapshotInput);
+  if (!parsed.success) {
+    const where = parsed.error.issues[0]?.path.join(".") || "$";
+    return refuse("evidence_unknown", "desktop.close.snapshot_invalid", `The close snapshot could not be read (at ${where}).`, "unresolved");
+  }
+  const { app, windows } = parsed.data;
+  if (windows.state === "unknown") return refuse("evidence_unknown", "desktop.close.windows_unreadable", "The app's windows could not be listed after the close.", "unresolved");
+  const listed = windows.state === "known" ? windows.value : [];
+  for (const window of listed) {
+    if (window.process.state !== "known") {
+      return refuse("evidence_unknown", "desktop.close.process_unreadable", `The process of window ${window.handle} could not be read.`, "unresolved");
+    }
+    if (window.owners.state === "unknown") {
+      return refuse("evidence_unknown", "desktop.close.owners_unreadable", `The owner chain of window ${window.handle} could not be read.`, "unresolved");
+    }
+  }
+  const inAppProcess = new Set(
+    listed.filter((w) => w.process.state === "known" && sameProcess(w.process.value, app)).map((w) => w.handle),
+  );
+  const appWindows = listed.filter(
+    (w) => inAppProcess.has(w.handle) || (w.owners.state === "known" && w.owners.value.some((owner) => inAppProcess.has(owner))),
+  );
+  const prompts: PendingPrompt[] = [];
+  for (const window of appWindows) {
+    if (window.modal.state !== "known") {
+      return refuse("evidence_unknown", "desktop.close.modal_unreadable", `Whether window ${window.handle} is a modal dialog could not be read.`, "unresolved");
+    }
+    if (window.modal.value) prompts.push({ handle: window.handle, role: valueOrNull(window.role), name: valueOrNull(window.name) });
+  }
+  if (prompts.length > 0) {
+    return {
+      outcome: "dialog_pending",
+      reason: "dialog_pending",
+      ruleId: "desktop.close.dialog_pending",
+      prompts,
+      pressed: "nothing",
+      stopsRun: true,
+      detail: `The app shows ${prompts.length === 1 ? "a prompt" : `${prompts.length} prompts`} after the close; nothing was pressed and the run stops to report it.`,
+    };
+  }
+  if (appWindows.length > 0) {
+    return {
+      outcome: "still_open",
+      ruleId: "desktop.close.still_open",
+      handles: appWindows.map((w) => w.handle),
+      detail: "The app still has windows open after the close, with no prompt.",
+    };
+  }
+  return { outcome: "closed", ruleId: "desktop.close.clean" };
 }
