@@ -30,7 +30,7 @@ import {
 } from "./cdp-browser-driver";
 import { knownEvidence, unknownEvidence, type Evidence } from "./fail-closed-evidence";
 import { PersonSession, runPersonPrompt, type PersonLook, type PersonPromptEnding, type PersonScreen } from "./person-driver";
-import { policyManifestSchema, type PolicyManifest } from "./policy-replay";
+import { evaluateScreenPolicy, policyManifestSchema, type PolicyManifest } from "./policy-replay";
 import { createTraceStoreWriter, type TraceStoreWriter, type TraceWriterOptions } from "./trace-store";
 
 // ---------------------------------------------------------------------------
@@ -256,6 +256,21 @@ export async function runPersonDriverCli(
     return 2;
   }
 
+  // Opening a URL already contacts the target. Check the requested page here,
+  // then keep checking the observed origin on every command in PersonSession.
+  const mayOpen = (): boolean => {
+    const decision = evaluateScreenPolicy(
+      read.manifest,
+      { kind: "look", surface: "browser", stepCount: 1, actionCount: 0 },
+      { host: target.host + ":" + String(target.port), approvalMarker: "known_outside", protectedField: "known_safe", surface: "browser" },
+      (deps.now ?? Date.now)(),
+    );
+    if (decision.outcome === "allow") return true;
+    stderr("Error: the manifest file " + options.manifestPath + " refuses this page (" + decision.reason + ").");
+    return false;
+  };
+  if (!mayOpen()) return 2;
+
   let trace: TraceStoreWriter;
   try {
     trace = (deps.openTrace ?? createTraceStoreWriter)({
@@ -278,6 +293,7 @@ export async function runPersonDriverCli(
       launchTimeoutMs: options.timeoutMs,
       commandTimeoutMs: options.timeoutMs,
     });
+    if (!mayOpen()) return 2;
     const navigation = await driver.navigate(target.href, { waitForLoad: true, waitForLoadMs: options.timeoutMs });
     if (navigation.decision === "refuse") {
       stderr(`Error: the browser refused the page (${navigation.code}): ${navigation.message}`);

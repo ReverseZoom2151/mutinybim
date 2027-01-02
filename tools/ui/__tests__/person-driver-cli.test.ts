@@ -257,13 +257,47 @@ describe("runPersonDriverCli (#3530)", () => {
     expect(errors.join("\n")).toMatch(/not a strict loopback host[\s\S]*"interact" mode[\s\S]*not a valid screen policy manifest[\s\S]*missing --manifest/);
   });
 
+  it("rejects targets and expired grants before creating a trace or launching a browser", async () => {
+    for (const policy of [manifest({ allowedTargets: ["127.0.0.1:4000"] }), manifest({ expiresAtMs: NOW - 1 })]) {
+      const { state, launchDriver } = launched(fakeDriver());
+      const openTrace = jest.fn(() => { throw new Error("trace opened before policy check"); });
+      const code = await runPersonDriverCli(
+        [PAGE, "--manifest", "m.json", "--trace-dir", traceDir()],
+        { stderr: () => {} },
+        { launchDriver, openTrace, readFile: () => JSON.stringify(policy), now: () => NOW },
+      );
+      expect(code).toBe(2);
+      expect(openTrace).not.toHaveBeenCalled();
+      expect(state.launchOptions).toHaveLength(0);
+    }
+  });
+
+  it("checks the manifest again before navigating if browser startup consumes the remaining time", async () => {
+    const { state, launchDriver } = launched(fakeDriver());
+    let now = NOW;
+    const input = new PassThrough();
+    input.end("quit\n");
+    const code = await runPersonDriverCli(
+      [PAGE, "--manifest", "m.json", "--trace-dir", traceDir()],
+      { input, output: collect().stream, stderr: () => {} },
+      {
+        launchDriver: (options) => { now += 60_001; return launchDriver(options); },
+        readFile: () => JSON.stringify(manifest()), now: () => now,
+      },
+    );
+    expect(code).toBe(2);
+    expect(state.launchOptions).toHaveLength(1);
+    expect(state.navigated).toEqual([]);
+    expect(state.closed).toBe(1);
+  });
+
   it("refuses a trace folder inside the repository before the browser starts", async () => {
     const { state, launchDriver } = launched(fakeDriver());
     const errors: string[] = [];
     const code = await runPersonDriverCli(
       [PAGE, "--manifest", "m.json", "--trace-dir", path.resolve(__dirname, "person-trace-must-not-exist")],
       { input: new PassThrough(), output: collect().stream, stderr: (line) => errors.push(line) },
-      { launchDriver, readFile: () => JSON.stringify(manifest()) },
+      { launchDriver, readFile: () => JSON.stringify(manifest()), now: () => NOW },
     );
     expect(code).toBe(2);
     expect(errors[0]).toMatch(/cannot open the trace folder/);
@@ -276,7 +310,7 @@ describe("runPersonDriverCli (#3530)", () => {
     const code = await runPersonDriverCli(
       [PAGE, "--manifest", "m.json", "--trace-dir", traceDir()],
       { input: new PassThrough(), output: collect().stream, stderr: (line) => errors.push(line) },
-      { launchDriver, readFile: () => JSON.stringify(manifest()) },
+      { launchDriver, readFile: () => JSON.stringify(manifest()), now: () => NOW },
     );
     expect(code).toBe(1);
     expect(errors[0]).toMatch(/refused the page \(disallowed_origin\)/);
