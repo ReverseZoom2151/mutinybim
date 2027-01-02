@@ -40,6 +40,7 @@ export type PanelRequest =
   | { readonly kind: 'new_diagram'; readonly diagramKind: StoredDiagramKind }
   | { readonly kind: 'new_sheet' }
   | { readonly kind: 'new_schedule' }
+  | { readonly kind: 'new_chart' }
   | { readonly kind: 'rename_view'; readonly view: ViewElement }
   | { readonly kind: 'duplicate_view'; readonly view: ViewElement }
   | { readonly kind: 'save_detail'; readonly view: ViewElement }
@@ -150,6 +151,10 @@ export function NewMenuItems({ onRequest, disabled }: { onRequest: (request: Pan
         <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_schedule' })} data-testid="new-menu-schedule">
           <TableProperties data-icon="inline-start" />
           New schedule…
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_chart' })} data-testid="new-menu-chart">
+          <ChartColumn data-icon="inline-start" />
+          New chart…
         </DropdownMenuItem>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />

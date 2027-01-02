@@ -109,6 +109,8 @@ interface Props {
   readonly selectedElementIds?: readonly string[]
   /** Jump to / select a linked model element from a detail view's Linked model elements list. */
   readonly onSelectElement?: (elementId: string) => void
+  /** Open the chart editor dialog for a chart view (#2505). */
+  readonly onEditChart?: (view: ViewElement) => void
 }
 
 type QuickKey = keyof QuickProps
@@ -232,7 +234,7 @@ export function resolveHalftoneElementInput(
   return { ok: false, reason: `No live model element matches "${query}".` }
 }
 
-export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, selectedElementIds, onSelectElement }: Props) {
+export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, selectedElementIds, onSelectElement, onEditChart }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [halftoneQuery, setHalftoneQuery] = useState('')
   const [halftoneError, setHalftoneError] = useState<string | null>(null)
@@ -430,7 +432,16 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
 
       {/* A schedule is a table: it has no scale, crop, discipline, linked models or lines to set. */}
       {view.viewType === 'chart' ? (
-        props.chart && <ChartViewFacts chart={props.chart} elements={elements} units={units} />
+        props.chart && (
+          <ChartViewFacts
+            chart={props.chart}
+            elements={elements}
+            units={units}
+            canEdit={canEdit}
+            blockedReason={blockedReason}
+            onEdit={onEditChart ? () => onEditChart(view) : undefined}
+          />
+        )
       ) : view.viewType === 'schedule' ? (
         <>
           {!props.formSchedule && scheduleV2 && (
