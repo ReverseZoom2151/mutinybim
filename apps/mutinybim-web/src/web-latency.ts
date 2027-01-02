@@ -4,6 +4,7 @@
 const operations = new Set([
   "GET /healthz", "GET /m", "socket upgrade", "model message hello", "model message command",
   "tool bim_model_summary", "tool bim_query_elements", "tool bim_run_script",
+  "model file stat", "model queue small", "model queue large", "model read admission",
   "model read wait", "model file read", "model file encode", "model file install",
 ]);
 const boundsMs = [10, 25, 50, 100, 250, 500, 1000, 2000, 4000, 8000, 15000, 30000];

@@ -46,9 +46,11 @@ import {
   OCCUPANT_DIVERSITY_POINT,
   SEQUENCE_VENTILATION_POINT,
   STAGED_UNIT_CHART,
+  STAGED_UNIT_CHART_SOURCE,
   VELOCITY_SLICE_GRAPHICS,
   VELOCITY_PLAYBACK_GRAPHICS,
   UNIT_VENTILATION_CHART,
+  UNIT_VENTILATION_CHART_SOURCE,
 } from "@permitzip/bim-pack-thermal";
 import { FIELD_RESOLVER_POINT, IFC_INSULATION_SHELL_FIELD_RESOLVER, BUILTIN_LIBRARY_VERSION, guard, isDuctDesignCommand, ductDesignCommandSchemas, refuse, type BlockTableDef, type FieldProviderRow, type NetworkAdapterItem, type PackCommandDef, type PressureTargetRow, type TagFieldAliasRow, type TagStylePresetRow } from "@permitzip/bim-kernel";
 import { mechanicalStarterPartTypeRows } from "./library/mechanical";
@@ -353,7 +355,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(OCCUPANT_DIVERSITY_POINT, [OCCUPANT_DIVERSITY_READER]),
   contribute(CHART_KIND_POINT, [UNIT_VENTILATION_CHART, STAGED_UNIT_CHART]),
   contribute(CHART_SPACE_POINT, [PSYCHROMETRIC_CHART_SPACE]),
-  contribute(CHART_SOURCE_POINT, [UNIT_AIR_STATES_SOURCE, COOLING_HOURS_SOURCE, ANNUAL_COMFORT_SOURCE, ANNUAL_SERIES_SOURCE, DESIGN_DAY_SOURCE]),
+  contribute(CHART_SOURCE_POINT, [UNIT_AIR_STATES_SOURCE, COOLING_HOURS_SOURCE, ANNUAL_COMFORT_SOURCE, ANNUAL_SERIES_SOURCE, DESIGN_DAY_SOURCE, UNIT_VENTILATION_CHART_SOURCE, STAGED_UNIT_CHART_SOURCE]),
   contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, damperPlaceholderRule, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, occupancyBelowTableRule, equipmentAirClearanceRule, serviceSpaceRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),

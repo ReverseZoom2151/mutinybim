@@ -7,7 +7,7 @@
 import { DEFAULT_SETTINGS, executeCommand, importedBodiesChanged, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { LintEngine } from "@permitzip/bim-lint";
 import { checks, defineScript, runScript, sliceModel, type ScriptContext } from "../src";
-import { evaluateClashes, evaluateClashReport, type RawClashReportOptions } from "../src/kit-checks";
+import { evaluateClashes, evaluateClashReport, evaluateTrialClashes, type RawClashReportOptions } from "../src/kit-checks";
 
 const cabinet = {
   familyName: "Cabinet", typeName: "Standard", category: "generic", typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"], connectors: [],
@@ -136,4 +136,38 @@ it("shares nothing between two scripts", async () => {
   await run((ctx) => { checks.clashes(ctx); });
   await run((ctx) => { checks.clashes(ctx); });
   expect([builds.mock.calls.length, checked.mock.calls.length]).toEqual([2, 2]);
+});
+
+it("keeps the untouched part that reports a touched wall and leaves neighborhood queries whole", () => {
+  const crowded = apply(base, place("p4", 250), wall("w3", 300));
+  const options = { types: ["hard"] } as const;
+  for (const id of ["w3", "p0", "p4"]) {
+    const near = fresh(crowded, { ...options, ids: [id] });
+    const fromEitherSide = near.filter(f => f.elementIds.includes(id));
+    expect(fromEitherSide.length).toBeGreaterThan(0);
+    expect(near.length).toBeGreaterThan(fromEitherSide.length);
+    expect(fresh(crowded, { ...options, scope: "touched" }, [id])).toEqual(fromEitherSide);
+  }
+});
+
+it("narrows direct pair measurements only when the report can discard unrelated pairs", () => {
+  fresh(base, { scope: "touched", types: ["hard", "self"] }, ["p0"]);
+  fresh(base, { scope: "touched", types: ["hard", "penetrations"] }, ["p0"]);
+  fresh(base, { scope: "touched" }, ["p0"]);
+  fresh(base, { ids: ["p0"], types: ["hard"] });
+  const narrowed = { pairsTouchingIdsOnly: true };
+  expect(checked).toHaveBeenCalledTimes(4);
+  expect(checked).toHaveBeenNthCalledWith(1, expect.objectContaining(narrowed));
+  for (const call of [2, 3, 4]) expect(checked).toHaveBeenNthCalledWith(call, expect.not.objectContaining(narrowed));
+});
+
+it("keeps the entire comparison when a running script tracks findings below its threshold", () => {
+  const options = { ids: ["p0"], scope: "touched", types: ["hard"] } as const;
+  const trials = { keepAnswers: true } as const;
+  const full = evaluateTrialClashes(base, options, trials);
+  expect(hard(full)).toEqual(["p0+p1"]);
+  expect(evaluateTrialClashes(base, { ...options, minSeverity: "error" }, trials)).toEqual(full);
+  const narrowed = { pairsTouchingIdsOnly: true };
+  expect(checked).toHaveBeenNthCalledWith(1, expect.objectContaining(narrowed));
+  expect(checked).toHaveBeenNthCalledWith(2, expect.not.objectContaining(narrowed));
 });

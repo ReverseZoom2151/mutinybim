@@ -2,11 +2,17 @@
 import {
   ANALYSIS_RESULT_LIMITS,
   analysisInputDigest,
+  analysisResultId,
   analysisResultOf,
   analysisResultStatus,
   analysisResultWords,
+  defineChartSource,
+  elementsOfKind,
+  isLiveElement,
+  partLabelOf,
   type AnalysisResultStatus,
   type AnalysisValue,
+  type ChartColumn,
   type ChartData,
   type ChartKind,
   type ChartSeries,
@@ -14,7 +20,8 @@ import {
   type ElementId,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { convert } from "@permitzip/bim-units";
+import { convert, toSI } from "@permitzip/bim-units";
+import { z } from "zod";
 import { roomCapacitanceNotes, roomCapacitanceOf } from "./epjson/room-capacitance";
 import { StagedUnitRefusal } from "./epjson/staged-unit-export";
 import { chartAxis, dayNames, hourKey, keyHour, SUMMARY_KEY, unique } from "./saved-days";
@@ -162,6 +169,26 @@ export function savedStagedRun(model: Pick<ModelState, "elements">, unitId: Elem
   return { status: analysisResultStatus(model, saved), run: analysisResultWords(saved), days, reasons: unique(saved.values.flatMap((v) => (v.value === null && v.reason ? [v.reason] : []))), notes: saved.notes };
 }
 
+function stagedChartDay(saved: SavedStagedRun, requested: unknown): SavedStagedDay | undefined {
+  if (requested) return saved.days.find(d => d.designDay === requested);
+  const ran = (d: SavedStagedDay): number => d.values.stage_1_hours ?? 0;
+  let best: SavedStagedDay | undefined;
+  let score = -Infinity;
+  for (const day of saved.days) {
+    const value = ran(day);
+    if (value > score) { best = day; score = value; }
+  }
+  return best;
+}
+
+function stagedModes(day: SavedStagedDay): readonly string[] {
+  return unique(day.hours.flatMap((h) => Object.keys(h).filter((k) => k.startsWith("minutes_")).map((k) => k.replace(/_stage_\d+$/, "")))).toSorted();
+}
+
+function modeMinutes(h: SavedStagedDay["hours"][number], kind: string): number {
+  return Object.entries(h).reduce((a, [k, v]) => (k === kind || k.startsWith(`${kind}_stage_`) ? a + v : a), 0);
+}
+
 export const STAGED_UNIT_CHART_ID = "thermal.staged_unit";
 export const STAGED_UNIT_CHART_SHOWS = ["modes", "temperature", "humidity"] as const;
 export type StagedUnitChartShows = (typeof STAGED_UNIT_CHART_SHOWS)[number];
@@ -183,8 +210,7 @@ export const STAGED_UNIT_CHART: ChartKind = {
     const mark = part.mark || String(part.id);
     const saved = savedStagedRun(model, part.id);
     if (saved.status === "not_simulated") return { reason: `No staged run is saved for ${mark}. Run EnergyPlus with stagedUnits and its results saved.` };
-    const ran = (d: SavedStagedDay): number => d.values.stage_1_hours ?? 0;
-    const day = params.designDay ? saved.days.find((d) => d.designDay === params.designDay) : [...saved.days].sort((a, b) => ran(b) - ran(a))[0];
+    const day = stagedChartDay(saved, params.designDay);
     if (!day) return { reason: `${mark}'s saved run has no design day ${String(params.designDay ?? "")}.` };
     const show = STAGED_UNIT_CHART_SHOWS.find((s) => s === params.show) ?? "modes";
     const metric = "settings" in model && model.settings.unitSystem === "metric";
@@ -194,10 +220,10 @@ export const STAGED_UNIT_CHART: ChartKind = {
       points: day.hours.flatMap((h) => { const v = h[quantity]; return v === undefined ? [] : [{ x: h.hour - 0.5, y: value(v) }]; }),
     });
     // Stages of a mode are drawn as one line: a sheet prints few line styles, and the hours of each stage are in the result.
-    const kinds = unique(day.hours.flatMap((h) => Object.keys(h).filter((k) => k.startsWith("minutes_")).map((k) => k.replace(/_stage_\d+$/, "")))).toSorted();
+    const kinds = stagedModes(day);
     const minutes = (kind: string): ChartSeries => ({
       id: kind, label: stagedModeLabel(kind.slice("minutes_".length)),
-      points: day.hours.map((h) => ({ x: h.hour - 0.5, y: Object.entries(h).reduce((a, [k, v]) => (k === kind || k.startsWith(`${kind}_stage_`) ? a + v : a), 0) })),
+      points: day.hours.map((h) => ({ x: h.hour - 0.5, y: modeMinutes(h, kind) })),
     });
     const series = show === "modes"
       ? kinds.map(minutes)
@@ -219,3 +245,98 @@ export const STAGED_UNIT_CHART: ChartKind = {
     };
   },
 };
+
+const stagedUnitParamsSchema = z.strictObject({
+  unit: z.string({ error: "Pick a unit" }).min(1, "Pick a unit"),
+  show: z.enum(STAGED_UNIT_CHART_SHOWS).optional(),
+  designDay: z.string().min(1).optional(),
+});
+
+/**
+ * Live chart-view data source (`kernel.chart_source`) for a unit's saved
+ * staged EnergyPlus run: minutes per mode, control-room temperature, or
+ * control-room relative humidity over one design day.
+ */
+export const STAGED_UNIT_CHART_SOURCE = defineChartSource({
+  id: STAGED_UNIT_CHART_ID,
+  label: "Unit in whole stages (EnergyPlus run)",
+  params: stagedUnitParamsSchema,
+  choices: (model) =>
+    elementsOfKind(model.elements, "part")
+      .filter((p) => isLiveElement(p) && analysisResultOf(model.elements, p.id, STAGED_UNIT_ANALYSIS) !== null)
+      .flatMap((p) => {
+        const label = partLabelOf(model.elements, p);
+        return [
+          { label: `${label} — Minutes by mode`, group: "Units", params: { unit: p.id, show: "modes" as const } },
+          { label: `${label} — Room temperature`, group: "Units", params: { unit: p.id, show: "temperature" as const } },
+          { label: `${label} — Room humidity`, group: "Units", params: { unit: p.id, show: "humidity" as const } },
+        ];
+      }),
+  read: (model, params) => {
+    const part = model.elements[params.unit];
+    if (part?.kind !== "part" || !isLiveElement(part)) {
+      return { refused: "The unit this chart reads isn't in the model any more. Pick another.", reads: { ids: [params.unit] } };
+    }
+    const record = analysisResultOf(model.elements, part.id, STAGED_UNIT_ANALYSIS);
+    const reads = {
+      ids: [part.id, analysisResultId(part.id, STAGED_UNIT_ANALYSIS), ...(record?.watchedIds ?? [])],
+    };
+    const mark = part.mark || String(part.id);
+    const saved = savedStagedRun(model, part.id);
+    if (saved.status === "not_simulated") {
+      return { refused: `No staged run is saved for ${mark}. Run EnergyPlus with stagedUnits and its results saved.`, reads };
+    }
+    const day = stagedChartDay(saved, params.designDay);
+    if (!day) {
+      return { refused: `${mark}'s saved run has no design day ${params.designDay ?? ""}.`, reads };
+    }
+    const show: StagedUnitChartShows = params.show ?? "modes";
+    interface Row { readonly hour: number; readonly value: number; readonly series: string }
+    const rows: Row[] = [];
+    if (show === "modes") {
+      const kinds = stagedModes(day);
+      for (const kind of kinds) {
+        const seriesLabel = stagedModeLabel(kind.slice("minutes_".length));
+        for (const h of day.hours) {
+          const mins = modeMinutes(h, kind);
+          if (Number.isFinite(mins)) rows.push({ hour: h.hour - 0.5, value: toSI(mins, "min"), series: seriesLabel });
+        }
+      }
+    } else if (show === "temperature") {
+      for (const h of day.hours) {
+        const v = h.temperature;
+        if (v !== undefined && Number.isFinite(v)) rows.push({ hour: h.hour - 0.5, value: toSI(v, "degC"), series: "Control room, hourly average" });
+      }
+    } else {
+      for (const h of day.hours) {
+        const v = h.relative_humidity;
+        if (v !== undefined && Number.isFinite(v)) rows.push({ hour: h.hour - 0.5, value: toSI(v, "%"), series: "Control room, hourly average" });
+      }
+    }
+    if (rows.length === 0) {
+      return { refused: `${mark}: ${saved.reasons[0] ?? "the run reported no values"}`, reads };
+    }
+    const yCol: ChartColumn =
+      show === "modes"
+        ? { id: "minutes", label: "Minutes of the hour", unit: "min", values: { type: "quantity", kind: "time", values: Float64Array.from(rows, (r) => r.value) } }
+        : show === "temperature"
+          ? { id: "temperature", label: "Temperature", values: { type: "quantity", kind: "temperature", values: Float64Array.from(rows, (r) => r.value) } }
+          : { id: "relative_humidity", label: "Relative humidity", unit: "%", values: { type: "quantity", kind: "ratio", values: Float64Array.from(rows, (r) => r.value) } };
+    const columns: ChartColumn[] = [
+      { id: "hour", label: "Hour of the day", unit: "h", values: { type: "quantity", kind: "time", values: Float64Array.from(rows, (r) => toSI(r.hour, "h")) } },
+      yCol,
+      { id: "series", label: "Series", values: { type: "text", values: rows.map((r) => r.series) } },
+    ];
+    const notes: string[] = [`${mark}, ${day.designDay}`];
+    if (saved.notes[0]) notes.push(saved.notes[0]);
+    return {
+      rowCount: rows.length,
+      rowsAre: "hours",
+      elementIds: rows.map(() => part.id),
+      columns,
+      status: { kind: saved.status === "current" ? "saved" : "out_of_date", from: saved.run ?? record?.engine ?? "EnergyPlus" },
+      notes,
+      reads,
+    };
+  },
+});

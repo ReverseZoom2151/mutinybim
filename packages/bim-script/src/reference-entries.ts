@@ -8223,7 +8223,7 @@ export default defineScript({
     signature: "clashes(ctx: ScriptContext, spec?: ClashCheckSpec): readonly Finding[]",
     example: route(`${DUCTS}\n    const found = checks.clashes(ctx, { types: ["hard", "clearance", "dedicated_space"], minSeverity: "error" });\n    ctx.label(found.length > 0 ? \`Ducts routed; \${found.length} hard clash to resolve: \${found[0]?.message ?? ""}\` : "Ducts routed, no clashes");`),
     topics: ["check again after an edit", "repeated clash check", "stage", "stage floors", "valley flashing", "flashing through roof", "roof trim clash", "envelope-missing-thermal-data", "exterior slab", "exterior door", "interior deck", "mezzanine deck", "attic floor", "clash", "clash check", "hard clash", "soft clash", "part clash", "modeled parts", "projecting trim", "touching parts", "linked ifc", "linked clash", "ifc clash", "overlap", "service overlap", "coordination", "lint", "interference", "clearance", "dedicated space", "wall junction", "roof attachment", "vertical roof clearance", "wall base", "wall top", "slab underside", "slab attachment", "wall head gap", "wall short of slab", "wall-top-structure-gap", "attach wall top", "wall-thickness-differs-from-type", "wall type thickness", "onlyRules", "named rules", "run one rule", "large model", "script time limit", "structure", "structural clash", "member clash", "clashes near ids", "clashes near new work", "only these elements", "linked false positive", "linked hull", "linked panel copy", "reference copy", "wall sweep", "outside-building", "outside the building", "wall-supported", "eave bracket", "facade bracket", "bears on wall", "linked outline wraps", "involving", "findings involving ids", "clashes of one element", "door clearance", "door_clearance", "ruleParams", "rule parameters", "double tee", "tee section", "precast tee", "trough", "between stems", "jet fan", "type edit", "part type edit", "placed parts", "scope touched", "structural part", "frame part", "plumb duct", "rectangular riser", "duct drop", "rooftop unit drop", "linked drawing", "cad coordination", "off drawing"],
-    searchPhrases: ["linked clearance", "clearance-intrusion", "working space", "service access", "linked roof penetration", "linked slab crossing", "vertical duct", "rectangular drop clash turned", "mesh face", "pipe clearance", "nominal pipe diameter", "pipe through hole in part", "false clash sloped panel", "measured on an outline box", "wall stops short of slab", "gap between wall top and ceiling slab", "walls don't meet the floor above", "wall top short of the structure above", "wall thickness differs from its type", "wall opening ratings", "opening rating check"],
+    searchPhrases: ["clash tolerance", "tolerance_in", "linked clearance", "clearance-intrusion", "working space", "service access", "linked roof penetration", "linked slab crossing", "vertical duct", "rectangular drop clash turned", "mesh face", "pipe clearance", "nominal pipe diameter", "pipe through hole in part", "false clash sloped panel", "measured on an outline box", "wall stops short of slab", "gap between wall top and ceiling slab", "walls don't meet the floor above", "wall top short of the structure above", "wall thickness differs from its type", "wall opening ratings", "opening rating check"],
   },
   {
     name: "checks.doorClearance",
@@ -12269,6 +12269,14 @@ export default defineScript({
     topics: ["chart", "chart data", "schedule chart", "graph a schedule"],
   },
   {
+    name: "charts.calculation",
+    summary: "The evaluated numeric lines (inputs, lookups and steps) of a live calculation block placed on a sheet. Give the block drawing item's id (`charts.sources(ctx)` lists all placed calculation blocks). Columns are `label`, `value`, `part`, `key` and `unit`; when every line shares one physical unit kind, `value` converts automatically between imperial and metric.",
+    signature: "calculation(blockId: string): ChartDataSpec",
+    example: chartLayout(`    const calcSource = charts.sources(ctx).find((s) => s.id === "calculation");\n    const first = calcSource?.choices[0];\n    if (!first) return ctx.report("charts", "No calculation block in this model.");\n    const id = charts.create(ctx, { name: "Calculation Summary", data: charts.calculation(String(first.params.blockId)), layers: [{ mark: "bar", fields: { x: "label", y: "value" }, aggregate: "sum" }] });\n    ctx.report("Chart values", charts.values(ctx, id));`, "{ all: true }"),
+    searchPhrases: ["chart a calculation", "plot a calculation block", "graph a calculation sheet", "calculation chart source"],
+    topics: ["chart", "chart data", "calculation chart", "calc block chart", "calculation", "live chart"],
+  },
+  {
     name: "charts.table",
     summary: "A small table typed into a chart (24 columns, 2,000 rows), for numbers the model doesn't hold. The chart prints TYPED VALUES. When the model has the numbers, chart a schedule instead.",
     signature: "table(spec: ChartTableSpec): ChartDataSpec",
@@ -12291,10 +12299,11 @@ export default defineScript({
   },
   {
     name: "charts.sources",
-    summary: "Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.",
+    summary: "Every kind of data a chart can read in this model, add-ons' included (schedules, calculations, typed tables, plumbing Hunter/friction curves, civil inlet capacity, mechanical cooling/air states, and thermal CO2 ventilation and staged-unit runs), with what there is to pick from each. A choice's `params` go in `data: { source: id, params }`.",
     signature: "sources(ctx: ScriptContext): readonly { readonly id: string; readonly label: string; readonly choices: readonly { readonly label: string; readonly group?: string; readonly params: Readonly<Record<string, unknown>> }[] }[]",
     example: chartLayout(`    ctx.report("Chart data", charts.sources(ctx).map((s) => ({ id: s.id, label: s.label, choices: s.choices.length })));`, "{ kinds: [\"view\"] }"),
-    topics: ["chart", "chart data", "chart sources", "what can I chart"],
+    searchPhrases: ["list chart sources", "what chart sources are available", "unit ventilation chart source", "staged unit chart source"],
+    topics: ["chart", "chart data", "chart sources", "what can I chart", "calculation", "unit ventilation", "staged unit", "co2 chart"],
   },
   {
     name: "charts.spaces",

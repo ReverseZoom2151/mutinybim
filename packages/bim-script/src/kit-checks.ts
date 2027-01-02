@@ -1301,8 +1301,12 @@ function* freshClashSteps(
   // A level or zone read can be complete for that area alone. A rule that reads the whole model must not take it for the whole.
   const coverage = { partial: !!options.partialModel || (!!slice && (!slice.complete || slice.areaOnly === true)) };
   let edited: Set<string> | undefined;
+  const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : SEVERITY_RANK.info;
   const raw = yield* engine.checkSteps({
     config, ...coverage,
+    // A touched report drops native solid pairs with neither end in the selection.
+    // Keep the whole neighborhood for sleeve checks and for threshold comparisons.
+    ...(touched && rules && !rules.has("penetration") && (!belowThreshold || minRank === SEVERITY_RANK.info) ? { pairsTouchingIdsOnly: true } : {}),
     ...(slice?.policy !== undefined ? { policy: slice.policy } : {}),
     linkedGap: options.includeLinked === false && resolvedLinked.length > 0 ? "left_out" : slice?.linkedIncomplete || options.linkedUnread?.length ? "not_read" : null,
     linkedUnread: options.linkedUnread ?? slice?.linkedUnread ?? [],
@@ -1328,7 +1332,6 @@ function* freshClashSteps(
   }
 
   const { idPrefix } = options;
-  const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
   const previous = !involving && touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
     ? previousArrivalReaders(model, input.elements, touched) : undefined;
   const wantedLevel = options.level ? clashLevelName(model, options.level).toLowerCase() : null;

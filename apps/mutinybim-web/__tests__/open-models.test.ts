@@ -16,6 +16,7 @@ import type { Actor, Command, ModelState } from "@permitzip/bim-kernel";
 import { SyncClient, type CommitOutcome, type SyncHub } from "@permitzip/bim-sync";
 import { openDb, type Db } from "../src/db";
 import { blankModel, ModelStore } from "../src/models";
+import { watchWebLatency } from "../src/web-latency";
 import { ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "../src/open-models";
 
 const MiB = 1024 * 1024;
@@ -473,4 +474,23 @@ test("a model deleted while something still holds it is not written again", asyn
   late.leave();
   await expect(stat(path.join(dir, "m-gone-0001.json"))).rejects.toThrow();
   await expect(store.head("m-gone-0001")).rejects.toThrow();
+});
+
+test("read timings separate both queues from memory waits, even on refusal", async () => {
+  const store = storeWith({ largeFileBytes: MiB, waitMs: 0, collect: () => {}, heap: () => ({ ...empty, used: empty.limit }) });
+  await store.create("m-small-job", "blank");
+  await bigFile("m-large-job", 2 * MiB);
+  const watcher = watchWebLatency(performance.now());
+  try {
+    await expect(store.head("m-large-job")).rejects.toThrow(ModelsBusy);
+    expect((await store.head("m-small-job")).revision).toBe(0);
+  } finally {
+    watcher.stop();
+  }
+  const log = jest.mocked(console.log);
+  const samples = log.mock.calls.filter(([tag]) => tag === "[mutinybim-web] latency").map(([, body]) => String(body));
+  for (const operation of ["model file stat", "model queue large", "model queue small", "model read admission", "model read wait"]) {
+    expect(samples.some(row => row.includes(`"operation":"${operation}"`))).toBe(true);
+  }
+  expect(samples.join(" ")).not.toMatch(/m-small-job|m-large-job/);
 });
