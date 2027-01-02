@@ -20,15 +20,17 @@
 //    driver takes a fresh frame and compares a small square around each pixel
 //    target with the same square in the frame the model saw. Any difference,
 //    or a frame of another size, refuses the whole batch with
-//    `screen_changed_under_target`.
+//    `screen_changed_under_target`. `checkPixelsWaitingOutCaret` may wait out
+//    a blinking caret: it rechecks a few frames and accepts at most two
+//    alternating states, passing only once the seen state is back. A third
+//    state is never accepted.
 //
 // Every refusal is `not_delivered`: nothing was sent, so the loop takes a new
 // look and never guesses. The look and node shapes are main's `ScreenLook` and
 // `ScreenNode` from `fail-closed-evidence.ts`, with the two extra stable
 // fields read as the same three-state `Evidence`. Refs are indexes into the
 // look's ref table; the `<view id>:<n>` string and its view id belong to the
-// view ledger, not to this module. Waiting out a blinking caret is left for a
-// later slice.
+// view ledger, not to this module.
 
 import { z } from "zod";
 import type { ActionDelivery } from "./action-retry-safety";
@@ -485,4 +487,93 @@ export function checkPixelsUnderTargets(
     }
   }
   return { decision: "allow" };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Waiting out a blinking caret
+// ---------------------------------------------------------------------------
+
+/** Frames read by default when waiting out a caret: the first fresh frame and two rechecks. */
+export const DEFAULT_CARET_FRAMES = 3;
+export const MAX_CARET_FRAMES = 8;
+
+export interface CaretWaitOptions {
+  readonly seen: ScreenFrame;
+  /** Takes one fresh frame. The caller paces the reads, for example half a caret blink apart. */
+  readonly nextFrame: () => ScreenFrame | Promise<ScreenFrame>;
+  readonly points: readonly PixelPoint[];
+  readonly square?: number;
+  /** Most fresh frames read, counting the first. From 1 to `MAX_CARET_FRAMES`. */
+  readonly maxFrames?: number;
+}
+
+export type CaretWaitResult = PixelCheckResult & { readonly framesRead: number };
+
+function errorClass(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * `checkPixelsUnderTargets` with a short wait for a blinking caret. The frame
+ * the model saw is the first state. If a fresh frame differs under a target,
+ * it is taken as the caret's second state and frames are read again, up to
+ * `maxFrames` in all. A frame that matches the seen frame again allows the
+ * batch. A frame that matches neither state is a third state and refuses at
+ * once; so does running out of frames. A size change, a bad frame or a point
+ * outside the frame refuses without waiting, and a frame that cannot be read
+ * refuses as `bad_frame`, naming only the error's class.
+ */
+export async function checkPixelsWaitingOutCaret(options: CaretWaitOptions): Promise<CaretWaitResult> {
+  const { seen, nextFrame, points } = options;
+  const square = options.square ?? DEFAULT_TARGET_SQUARE;
+  const maxFrames = options.maxFrames ?? DEFAULT_CARET_FRAMES;
+  if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > MAX_CARET_FRAMES) {
+    return { ...refuse("bad_frame", `A caret wait reads 1 to ${MAX_CARET_FRAMES} frames.`), framesRead: 0 };
+  }
+  let framesRead = 0;
+  const read = async (): Promise<ScreenFrame | TargetRefusal> => {
+    try {
+      const frame = await nextFrame();
+      framesRead += 1;
+      return frame;
+    } catch (error) {
+      return refuse("bad_frame", `A fresh frame could not be read (${errorClass(error)}).`);
+    }
+  };
+
+  const first = await read();
+  if ("decision" in first) return { ...first, framesRead };
+  const firstCheck = checkPixelsUnderTargets(seen, first, points, square);
+  // Only a changed pixel can be a caret. Anything else refuses without waiting.
+  if (firstCheck.decision === "allow" || firstCheck.at === undefined) return { ...firstCheck, framesRead };
+
+  const other = first;
+  while (framesRead < maxFrames) {
+    const frame = await read();
+    if ("decision" in frame) return { ...frame, framesRead };
+    const back = checkPixelsUnderTargets(seen, frame, points, square);
+    if (back.decision === "allow") return { decision: "allow", framesRead };
+    const same = checkPixelsUnderTargets(other, frame, points, square);
+    if (same.decision === "refuse") {
+      const at = same.at ?? back.at;
+      return {
+        ...refuse(
+          "screen_changed_under_target",
+          `A third state appeared under a target${at !== undefined ? ` at ${at.x},${at.y}` : ""}, so it is not a blinking caret.`,
+        ),
+        ...(back.point !== undefined ? { point: back.point } : {}),
+        ...(at !== undefined ? { at } : {}),
+        framesRead,
+      };
+    }
+  }
+  return {
+    ...refuse(
+      "screen_changed_under_target",
+      `The screen stayed changed under a target for ${framesRead} frames, so it is not a blinking caret.`,
+    ),
+    ...(firstCheck.point !== undefined ? { point: firstCheck.point } : {}),
+    at: firstCheck.at,
+    framesRead,
+  };
 }

@@ -3,6 +3,7 @@ import { knownEvidence, unknownEvidence, type Evidence } from "../fail-closed-ev
 import {
   buildRefTable,
   checkPixelsUnderTargets,
+  checkPixelsWaitingOutCaret,
   parseIdentityLook,
   resolveRef,
   type IdentityLook,
@@ -285,5 +286,86 @@ describe("pixels under the target (#3505)", () => {
     expect(checkPixelsUnderTargets(seen, seen, [{ x: 1, y: 1 }], 64)).toMatchObject({ code: "bad_frame" });
     expect(checkPixelsUnderTargets(seen, seen, [])).toMatchObject({ code: "bad_frame" });
     expect(checkPixelsUnderTargets(seen, seen, [{ x: 1.5, y: 1 }])).toMatchObject({ code: "bad_frame" });
+  });
+});
+
+describe("waiting out a blinking caret", () => {
+  const seen = frame(100, 100);
+  const caretOn = setPixel(seen, 21, 20, 255);
+  const thirdState = setPixel(seen, 22, 20, 128);
+  const point = { x: 20, y: 20 };
+
+  function frames(...list: ScreenFrame[]): { nextFrame: () => ScreenFrame; reads: () => number } {
+    let i = 0;
+    return {
+      nextFrame: () => {
+        const next = list[i];
+        i += 1;
+        if (next === undefined) throw new Error("no more frames");
+        return next;
+      },
+      reads: () => i,
+    };
+  }
+
+  it("passes at once when the first fresh frame matches, reading one frame", async () => {
+    const source = frames(seen);
+    expect(await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] })).toEqual({
+      decision: "allow",
+      framesRead: 1,
+    });
+    expect(source.reads()).toBe(1);
+  });
+
+  it("accepts two alternating states once the seen state is back", async () => {
+    const source = frames(caretOn, caretOn, seen);
+    expect(await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] })).toEqual({
+      decision: "allow",
+      framesRead: 3,
+    });
+  });
+
+  it("refuses a third state, even when the seen state would come back", async () => {
+    const source = frames(caretOn, thirdState, seen);
+    const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] });
+    expect(result).toMatchObject({
+      decision: "refuse",
+      code: "screen_changed_under_target",
+      delivery: "not_delivered",
+      framesRead: 2,
+    });
+    expect(source.reads()).toBe(2);
+  });
+
+  it("refuses a change that never goes back within the bound", async () => {
+    const source = frames(caretOn, caretOn, caretOn, seen);
+    const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] });
+    expect(result).toMatchObject({ decision: "refuse", code: "screen_changed_under_target", framesRead: 3 });
+    expect(source.reads()).toBe(3);
+  });
+
+  it("does not wait on a frame of another size", async () => {
+    const source = frames(frame(50, 50), seen);
+    const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point] });
+    expect(result).toMatchObject({ decision: "refuse", code: "screen_changed_under_target", framesRead: 1 });
+  });
+
+  it("fails closed when a fresh frame cannot be read, naming only the error class", async () => {
+    const result = await checkPixelsWaitingOutCaret({
+      seen,
+      nextFrame: () => {
+        throw new TypeError("capture failed at http://127.0.0.1/?token=s3cr3t");
+      },
+      points: [point],
+    });
+    expect(result).toMatchObject({ decision: "refuse", code: "bad_frame", framesRead: 0 });
+    if (result.decision === "refuse") expect(result.detail).not.toContain("s3cr3t");
+  });
+
+  it("refuses a frame bound out of range without reading", async () => {
+    const source = frames(seen);
+    const result = await checkPixelsWaitingOutCaret({ seen, nextFrame: source.nextFrame, points: [point], maxFrames: 9 });
+    expect(result).toMatchObject({ decision: "refuse", code: "bad_frame" });
+    expect(source.reads()).toBe(0);
   });
 });
