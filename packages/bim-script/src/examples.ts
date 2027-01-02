@@ -2730,6 +2730,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["undo", "undo my change", "revert", "roll back", "take back", "saved revision", "history", "restore", "original ids", "branch", "showcase"],
   },
   {
+    name: "suggest-next-commands",
+    title: "Suggest your next command from your own history",
+    builds: "Ranks your likely next commands from your own recent saves on this branch (no undo steps, no revisions an undo took back) with `history.nextCommands`: the last three commands, then two, then one, then plain frequency, each suggestion with the context it matched and its counts. Also ranks a synthetic sample of sheet set-up sessions to show the back-off. Read-only; returns command types and counts, never anyone's id.",
+    fixture: "showcase",
+    topics: ["next command", "suggest next", "suggested next", "recommend", "recommendation", "predict", "markov", "back-off", "command history", "history", "my saves", "workflow", "showcase"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",

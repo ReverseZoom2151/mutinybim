@@ -785,6 +785,8 @@ export type { CrossedElement, CrossedLayer, InsideElement, InsideStep, InsideWin
 export * from "./kit-charts";
 export * from "./kit-effects";
 export { pullRequests } from "./kit-pull-requests";
+export { history, type HistoryNextCommandsSpec } from "./kit-history";
+export { rankNextCommands, NEXT_COMMANDS_MAX_K, NEXT_COMMANDS_MAX_ORDER, NEXT_COMMANDS_MAX_STEPS, type NextCommandOrder, type NextCommandSuggestion, type NextCommandsInput, type NextCommandsOptions, type NextCommandsOrderTried, type NextCommandsResult } from "./next-commands";
 export type { BranchRevisionStatus } from "@permitzip/bim-kernel";
 export { type BranchLine, type SliceBranchQuestions } from "./branch-questions";
 export * from "./kit-ifc";

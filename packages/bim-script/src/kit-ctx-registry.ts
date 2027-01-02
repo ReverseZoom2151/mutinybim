@@ -2,6 +2,7 @@ import { units } from "./define";
 import { acoustics } from "./kit-acoustics";
 import { anchorage } from "./kit-anchorage";
 import { pullRequests } from "./kit-pull-requests";
+import { history } from "./kit-history";
 import { branches } from "./kit-branches";
 import { barriers } from "./kit-barriers";
 import { building, equipment } from "./kit-building";
@@ -65,6 +66,7 @@ export const KIT_NAMESPACES: Readonly<Record<string, object>> = {
   ifc,
   branches,
   pullRequests,
+  history,
   use,
   games,
   reinforcement,
