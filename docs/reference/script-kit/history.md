@@ -27,7 +27,7 @@ Search phrases: my command history, what commands did I use, my recent commands,
 /**
  * Your own command history as sessions (#5283).
  *
- * history.commandSequence reads the saves this run's `reads: { undo: true }`
+ * history.commandSequence reads the saves the history read (reads.undo) gave
  * gave it, keeps only your own, leaves out undo steps and the saves they took
  * back, folds repeats in a row into one step with a count, and starts a new
  * session when the editor or agent session changes or after a long gap. It
@@ -49,7 +49,7 @@ const original = "Undo exercise wall";
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: [view, "sheet-e001"], undo: true },
+  reads: { ids: ["view-undo-phase-review", "sheet-e001"], undo: true },
   notes: { publicNote: "Read your own recent saves as sessions of commands, or rename a Showcase view to add to them." },
   parameters: {
     step: {
