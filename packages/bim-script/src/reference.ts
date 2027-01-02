@@ -3504,7 +3504,7 @@ export interface MovedRunLabel {
   readonly result: "placed" | "nudged" | "outside_crop" | "not_printed";
 }
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "missing_view" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
 export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
   readonly source?: "generated" | "typed" | "nominal"; readonly viewId?: string; readonly dense?: boolean;

@@ -51,6 +51,27 @@ describe("set-mode Print Proof (#2149)", () => {
   const m = fixture();
   const r = setProof(m);
 
+  it("reports a missing schedule once on the sheet and in the set, even when only its sheet reference survives", () => {
+    const elements = { ...m.elements };
+    delete elements["v-index"];
+    const broken = { ...m, elements };
+    expect(sheetProof(broken, "s-cover").findings).toContainEqual(expect.objectContaining({
+      kind: "missing_view", ids: ["s-cover", "v-index", "vp-index"], viewId: "v-index", at: { x: 250, y: 200 },
+    }));
+    const result = setProof(broken);
+    expect(result.counts.missing_view).toBe(1);
+    expect(result.sheets.find(s => s.sheetId === "s-cover")?.counts.missing_view).toBe(1);
+    expect(sheetProof(broken, "s-cover", { labelsOnly: true }).counts.missing_view).toBe(0);
+    const legacy = { ...elements };
+    delete legacy["vp-index"];
+    expect(sheetProof({ ...m, elements: legacy }, "s-cover").findings).toContainEqual(expect.objectContaining({
+      kind: "missing_view", ids: ["s-cover", "v-index"],
+    }));
+    expect(r.counts.missing_view).toBe(0);
+    const removed = run(m, { type: "remove_viewport", viewportId: "vp-index" });
+    expect(sheetProof(removed, "s-cover").counts.missing_view).toBe(0);
+  });
+
   it("proofs every sheet in set order, with totals per sheet and per kind", () => {
     expect(r.sheets.map((s) => s.sheetNumber)).toEqual(["G-001", "A-101", "A-501"]);
     expect(r.counts.callout_unresolved).toBe(3);

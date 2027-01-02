@@ -30472,7 +30472,8 @@ export default defineScript({
     const note = drafting.note(ctx, { view: detail, at: pt(0, 0), width: units.mm(65), text: "DOOR NOTES" });
     documents.place(ctx, sheet, detail, pt(610, 545));
     drafting.editNote(ctx, { note, append: Array.from({ length: 16 }, (_, i) => ({ runs: [{ text: `CHECK CLEARANCE AT DOOR ${i + 1}` }] })) });
-    const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang"] });
+    // Also catch stale references on older sheets, where a missing view would silently disappear from print.
+    const proof = documents.proofSheet(ctx, sheet, { kinds: ["collision", "note_overhang", "missing_view"] });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s), ${proof.counts.note_overhang} note overhang(s)`, proof);
     // The hash covers the native drawing. Check linked backgrounds, host-supplied pictures and the finished PDF separately.
     const first = documents.pageRevisionSet([], [proof]);
