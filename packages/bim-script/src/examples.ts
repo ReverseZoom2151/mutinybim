@@ -4799,9 +4799,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "linked-run-crossings",
-    title: "Check straight runs through linked roofs and slabs",
+    title: "Check straight runs and fittings through linked roofs and slabs",
     builds: "Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.",
-    topics: ["linked roof penetration", "linked slab crossing", "vertical duct", "mesh face", "riser", "IFC clash", "checks.clashReport"],
+    topics: ["linked roof penetration", "linked slab crossing", "pipe fitting", "deck footprint", "vertical duct", "mesh face", "riser", "IFC clash", "checks.clashReport"],
   },
   {
     name: "equipment-air-clearance",

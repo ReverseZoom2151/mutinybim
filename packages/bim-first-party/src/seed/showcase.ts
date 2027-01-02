@@ -5470,7 +5470,7 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "ROOF SUPPORT   /   RTU-1", bold: true }] },
         { runs: [{ text: "Run export-sheet-set-pdf or sheet-sets to print this roof plan and M-101 together in one PDF from the saved Mechanical Review Set." }] },
-        { runs: [{ text: "Run linked-roof-seats for deck height and linked-clearance for service access. Linked depths measure bounds overlap. Verify in section." }] },
+        { runs: [{ text: "Run linked-roof-seats for height, linked-clearance for access and linked-run-crossings for runs and fittings. Check bounds in section." }] },
       ],
     },
     {

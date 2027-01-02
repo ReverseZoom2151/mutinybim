@@ -80033,7 +80033,7 @@ export default defineScript({
 });
 ```
 
-## Check straight runs through linked roofs and slabs
+## Check straight runs and fittings through linked roofs and slabs
 
 Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.
 

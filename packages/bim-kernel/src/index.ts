@@ -164,7 +164,7 @@ export * from "./crop";
 export * from "./view3d";
 export * from "./walk/photo-camera";
 export { closestSegmentPair3, convexFaceDistance3, sweepContact3 } from "./segment-distance3";
-export { firstSegmentGap3 } from "./polygon-clip3";
+export { firstSegmentGap3, segmentInterval3 } from "./polygon-clip3";
 export * from "./walk/place";
 export * from "./walk/aisles";
 export * from "./walk/words";
