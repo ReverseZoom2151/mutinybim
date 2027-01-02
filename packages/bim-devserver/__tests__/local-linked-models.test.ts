@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,41 @@ const projectId = 'local-demo';
 const IFC = Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
 const IFC_SHA = createHash('sha256').update(IFC).digest('hex');
 const files = async (dir: string) => (await readdir(path.join(dir, 'files'))).sort();
+
+/*
+ * Writes that fail the same way on every system. Windows ignores chmod's write
+ * bits on folders, so a folder made read-only that way still takes files there.
+ * A file where a folder should be, or a folder where a file should be, can't
+ * be written on any system. Each one checks that it really blocks writes here.
+ */
+async function fileInPlaceOf(folder: string): Promise<() => Promise<void>> {
+  const aside = `${folder}.aside`;
+  await rename(folder, aside);
+  await writeFile(folder, '');
+  await expect(writeFile(path.join(folder, 'probe'), '')).rejects.toThrow();
+  let blocked = true;
+  return async () => {
+    if (!blocked) return;
+    blocked = false;
+    await rm(folder);
+    await rename(aside, folder);
+  };
+}
+
+async function folderInPlaceOf(file: string): Promise<() => Promise<void>> {
+  const aside = `${file}.aside`;
+  const had = existsSync(file);
+  if (had) await rename(file, aside);
+  await mkdir(file);
+  await expect(writeFile(file, '')).rejects.toThrow();
+  let blocked = true;
+  return async () => {
+    if (!blocked) return;
+    blocked = false;
+    await rmdir(file);
+    if (had) await rename(aside, file);
+  };
+}
 
 /** Stands in for the real conversion: writes a small file, or fails like an unreadable model. */
 const fakeConverter = (fail = false): LinkedConverter => ({ fragPath }) => ({
@@ -217,18 +252,19 @@ describe('local linked models', () => {
 
   it("answers in words when the file can't be written, keeps nothing half-made, and carries on", async () => {
     const s = await serve(dir, fakeConverter());
+    let unblock = async () => undefined as void;
     try {
       expect((await list(s.demo)).references).toEqual([]);
-      await chmod(path.join(dir, 'files'), 0o500);
+      unblock = await fileInPlaceOf(path.join(dir, 'files'));
       const failed = await link(s.demo, IFC);
       expect(failed.uploadError).toMatch(/couldn't be saved on this computer/);
-      await chmod(path.join(dir, 'files'), 0o700);
+      await unblock();
       expect((await list(s.demo)).references).toEqual([]);
       expect(await files(dir)).toEqual([]);
       await link(s.demo, IFC);
       await waitFor(() => list(s.demo), (l) => l.references[0]?.versions[0]?.status === 'ready');
     } finally {
-      await chmod(path.join(dir, 'files'), 0o700);
+      await unblock();
       await s.close();
     }
   });
@@ -268,22 +304,23 @@ describe('local linked models', () => {
 
   it('keeps a working link in place when moving or unlinking cannot be saved', async () => {
     const s = await serve(dir, fakeConverter());
+    let unblock = async () => undefined as void;
     try {
       const { started } = await link(s.demo, IFC);
       await s.store.idle();
       const referenceId = started.referenceId;
       const before = await s.demo.sessionReferences(projectId);
       expect(before).toHaveLength(1);
-      await chmod(dir, 0o500);
+      unblock = await folderInPlaceOf(path.join(dir, 'linked-models.json'));
       const move = await s.store.update({ projectId, referenceId, patch: { adjustment: { x: 9, y: 0, z: 0, rotationDeg: 90 } } });
       expect(move.status).toBe(500);
       expect(await s.demo.sessionReferences(projectId)).toEqual(before);
       expect((await s.store.unlink(projectId, referenceId)).status).toBe(500);
       expect(await s.demo.sessionReferences(projectId)).toEqual(before);
-      await chmod(dir, 0o700);
+      await unblock();
       expect((await s.store.unlink(projectId, referenceId)).status).toBe(200);
     } finally {
-      await chmod(dir, 0o700);
+      await unblock();
       await s.close();
     }
   });
@@ -362,6 +399,7 @@ describe('local linked models', () => {
 
   it('lets a person clear an upload whose file never came, and takes back a link it could not save', async () => {
     const s = await serve(dir, fakeConverter(), 0);
+    let unblock = async () => undefined as void;
     try {
       const started = await (await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'Never.ifc', bytes: IFC.length, label: 'Never', discipline: 'architecture' } })).json() as { referenceId: string; versionId: string };
       const waiting = await list(s.demo);
@@ -371,31 +409,30 @@ describe('local linked models', () => {
       expect((await s.demo.linkedModels.unlink({ projectId, referenceId: started.referenceId })).ok).toBe(true);
       expect((await list(s.demo)).references).toEqual([]);
 
-      await chmod(dir, 0o500);
+      unblock = await folderInPlaceOf(path.join(dir, 'linked-models.json'));
       const refused = await s.demo.linkedModels.startUpload!({ projectId, request: { fileName: 'House.ifc', bytes: IFC.length, label: 'House', discipline: 'architecture' } });
-      await chmod(dir, 0o700);
+      await unblock();
       expect(refused.status).toBe(500);
       expect(((await refused.json()) as { error: string }).error).toMatch(/couldn't be saved/);
       expect((await list(s.demo)).references).toEqual([]);
     } finally {
-      await chmod(dir, 0o700);
+      await unblock();
       await s.close();
     }
   });
 
   it("turns linking off, without stopping the server, when its folder can't be set up", async () => {
+    // A file where a folder on the way to it should be: it can't be made on any system.
     const locked = path.join(dir, 'locked');
-    await mkdir(locked);
-    await chmod(locked, 0o500);
+    await writeFile(locked, '');
+    await expect(mkdir(path.join(locked, 'links'), { recursive: true })).rejects.toThrow();
+    const s = await serve(path.join(locked, 'links'), fakeConverter());
     try {
-      const s = await serve(path.join(locked, 'links'), fakeConverter());
-      try {
-        expect(await s.store.available()).toBe(false);
-        const answer = await s.get('/api/local/linked-models/list?projectId=local-demo');
-        expect(answer.status).toBe(503);
-        expect(((await answer.json()) as { error: string }).error).toMatch(/off on this local server/);
-      } finally { await s.close(); }
-    } finally { await chmod(locked, 0o700); }
+      expect(await s.store.available()).toBe(false);
+      const answer = await s.get('/api/local/linked-models/list?projectId=local-demo');
+      expect(answer.status).toBe(503);
+      expect(((await answer.json()) as { error: string }).error).toMatch(/off on this local server/);
+    } finally { await s.close(); }
   });
 
   it('reads the header like an IFC file, with or without a byte-order mark', () => {
