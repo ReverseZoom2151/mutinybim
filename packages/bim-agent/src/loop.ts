@@ -32,6 +32,7 @@ import {
 } from "./history";
 import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 import { RunRecorder, sha384Of, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
+import { coreToolsChecker, qualityLine, QualityRounds, type AgentQuality, type AgentQualityOptions } from "./quality";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -59,7 +60,7 @@ ${READ_INSTRUCTION}`;
 
 export interface AgentEvent {
   /** prompt: the prompt sent on every call grew past the alert threshold (once a run). */
-  readonly type: "llm" | "tool" | "read" | "apply" | "text" | "verify" | "stopped" | "prompt";
+  readonly type: "llm" | "tool" | "read" | "apply" | "text" | "verify" | "stopped" | "prompt" | "quality";
   readonly step: number;
   /** One line a person reads. */
   readonly line: string;
@@ -108,6 +109,8 @@ export interface AgentResult {
   readonly promptWarnings: readonly string[];
   /** The run's record (run-record.ts), only when the options asked for one. */
   readonly record?: AgentRunRecord;
+  /** The model checks after the edits and the fix rounds (quality.ts), only when the options turned them on. */
+  readonly quality?: AgentQuality;
 }
 
 export interface AgentOptions {
@@ -154,6 +157,12 @@ export interface AgentOptions {
    * applies and the outcome, cleaned of keys, tokens and local paths. `onEntry` sees each entry as it is made. Off by default.
    */
   readonly record?: AgentRecordOptions | true;
+  /**
+   * Quality rounds (quality.ts): when the LLM would finish and an edit landed, run MutinyBIM's model checks read-only
+   * and give what they find back for at most `rounds` fix rounds, each checked, previewed and approved as usual. The
+   * result's `quality` has the counts after each round. Off by default (no rounds, no extra calls).
+   */
+  readonly quality?: AgentQualityOptions;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -411,6 +420,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
 type LoopResult = Omit<AgentResult, "outcome" | "record">;
 
+/** The quality line goes after the summary and any problem note, before the read-back line. */
+function withQuality(message: string, quality: AgentQuality | undefined): string {
+  const line = quality && qualityLine(quality);
+  return line ? `${message}\n\n${line}` : message;
+}
+
 async function runLoop(options: AgentOptions, offered: Set<string>, recorder: RunRecorder | null): Promise<LoopResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
@@ -449,6 +464,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
   const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
+  const quality = options.quality && options.quality.rounds !== 0
+    ? new QualityRounds(options.quality, options.quality.checker ?? coreToolsChecker(tools)) : null;
   let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
 
   const stopOutcome = () => library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
@@ -460,11 +477,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
       problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${count} times in a row with the same error (${error})`);
     }
     const note = problemNote(problems.items);
-    const message = note ? `${said}\n\n${note}` : said;
+    const checked = quality?.result();
+    const message = withQuality(note ? `${said}\n\n${note}` : said, checked);
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
     return {
       status, reason, message, problems: [...problems.items], steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans,
-      promptSizes: prompts?.sizes ?? [], promptWarnings: prompts?.warnings ?? [],
+      promptSizes: prompts?.sizes ?? [], promptWarnings: prompts?.warnings ?? [], ...(checked ? { quality: checked } : {}),
     };
   };
 
@@ -476,6 +494,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
     if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
     if (recorder?.invalid) return end("failed", "error", "record maxBytes must be a non-negative whole number.");
     if (!Number.isSafeInteger(historyBytes) || historyBytes < 0) return end("failed", "error", "historyBytes must be a non-negative whole number.");
+    const badQuality = options.quality ? QualityRounds.invalid(options.quality) : null;
+    if (badQuality) return end("failed", "error", badQuality);
     if (!Number.isSafeInteger(maxHistorySearches) || maxHistorySearches < 0) return end("failed", "error", "maxHistorySearches must be a non-negative whole number.");
     if (alert && (!(Number.isFinite(alert.ratio) && alert.ratio > 1) || (alert.chars !== undefined && !(Number.isSafeInteger(alert.chars) && alert.chars > 0)))) {
       return end("failed", "error", "promptGrowthAlert needs a ratio above 1 and, when given, a positive whole number of chars.");
@@ -682,6 +702,22 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
         continue;
       }
       if (reply.text && reply.finish !== "length") {
+        if (quality) {
+          // The checks, not the LLM's summary, say whether the edits are clean. A fix round is an ordinary turn.
+          const fix = await quality.afterWork({
+            step: steps, modelId, applies, canCall: steps < maxSteps, ...(options.signal ? { signal: options.signal } : {}),
+            onRound: (r) => {
+              recorder?.noteQuality(r);
+              const found = r.status === "failed" ? "the check failed" : `${r.total} finding${r.total === 1 ? "" : "s"} (${r.errors} error${r.errors === 1 ? "" : "s"})`;
+              emit({ type: "quality", step: steps, line: `model checks, round ${r.round}: ${found}${r.then === "fix" ? ", asking for a fix" : ""}` });
+            },
+          });
+          if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
+          if (fix) {
+            messages.push(user(fix));
+            continue;
+          }
+        }
         let message = reply.text;
         if (overstatesSaves(message, applies, library)) {
           const facts = savedOutcome(applies, library);

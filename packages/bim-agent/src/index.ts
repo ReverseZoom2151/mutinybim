@@ -38,6 +38,11 @@ export {
 export {
   formatReplayReport, replayAgentRecord, type ReplayDiff, type ReplayOptions, type ReplayReport,
 } from "./replay";
+export {
+  coreToolsChecker, countFindings, DEFAULT_QUALITY_MAX_FINDINGS, QUALITY_CHECK_CAP, QUALITY_MAX_IDS, QUALITY_VALIDATION_TOOL, qualityCheckScript,
+  qualityFeedback, qualityLine, QualityRounds, type AgentQuality, type AgentQualityOptions, type AgentQualityRound, type QualityChecker,
+  type QualityCheckInput, type QualityCheckResult, type QualityFinding, type QualityStop,
+} from "./quality";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";
 export { AGENT_TOOLS, inProcessCoreTools, mcpClientTools, type AgentTools, type ToolAnswer } from "./tools";

@@ -109,6 +109,20 @@ export type AgentRecordEntry =
     readonly approvedBy: string | null;
     readonly verdict: string | null;
   }
+  | {
+    /** One model check after the run's edits (quality rounds): its counts, and whether a fix round followed. */
+    readonly type: "quality";
+    readonly step: number;
+    readonly round: number;
+    readonly status: string;
+    readonly errors: number;
+    readonly warnings: number;
+    readonly total: number;
+    readonly byRule: Readonly<Record<string, number>>;
+    readonly truncated: boolean;
+    /** "fix", or why the rounds stopped. */
+    readonly then: string;
+  }
   | { readonly type: "end"; readonly step: number; readonly status: string; readonly reason: string };
 
 /** One run's record, at its end (or reconstructed from a partial stream). */
@@ -387,6 +401,19 @@ export class RunRecorder {
     });
   }
 
+  /** One model check after the run's edits. Rule ids come from the model's checks: cleaned like any other text. */
+  noteQuality(round: {
+    readonly step: number; readonly round: number; readonly status: string; readonly errors: number; readonly warnings: number;
+    readonly total: number; readonly byRule: Readonly<Record<string, number>>; readonly truncated: boolean; readonly then: string;
+  }): void {
+    const byRule: Record<string, number> = {};
+    for (const [rule, n] of Object.entries(round.byRule)) byRule[cleanForRecord(rule, 80)] = n;
+    this.add({
+      type: "quality", step: round.step, round: round.round, status: cleanForRecord(round.status, MAX_SHORT), errors: round.errors,
+      warnings: round.warnings, total: round.total, byRule, truncated: round.truncated, then: cleanForRecord(round.then, MAX_SHORT),
+    });
+  }
+
   /** The record at the run's end. */
   finish(end: {
     readonly steps: number; readonly status: string; readonly reason: string; readonly receipts: readonly Receipt[]; readonly agentRun: AgentRun;
@@ -482,6 +509,7 @@ function isRecordEntry(v: unknown): v is AgentRecordEntry {
     case "call": return typeof v.tool === "string" && typeof v.ok === "boolean";
     case "apply-sent": return (v.scriptDigest === null || typeof v.scriptDigest === "string");
     case "apply": return typeof v.status === "string" && typeof v.landed === "boolean";
+    case "quality": return typeof v.round === "number" && typeof v.total === "number" && typeof v.errors === "number" && isObject(v.byRule) && typeof v.then === "string";
     case "end": return typeof v.status === "string" && typeof v.reason === "string";
     default: return false;
   }
@@ -733,6 +761,9 @@ export function formatAgentRecord(input: ParsedAgentRecord | AgentRunRecord): st
         lines.push(`  - step ${e.step} · apply-sent${isOpen ? " [OPEN — NO ANSWER RECORDED]" : ""}: script ${shortDigest(e.scriptDigest)}${e.outputHash ? ` · output ${shortDigest(e.outputHash)}` : ""}${e.baseRevision !== null ? ` · base Rev ${e.baseRevision}` : ""}`);
       } else if (e.type === "apply") {
         lines.push(`  - step ${e.step} · apply: ${e.landed ? `saved${e.revision !== null ? ` at Rev ${e.revision}` : ""}` : e.status}${e.approvedBy ? ` (approved by ${e.approvedBy})` : ""}${e.verdict ? ` · verdict ${e.verdict}` : ""}`);
+      } else if (e.type === "quality") {
+        const rules = Object.entries(e.byRule).map(([rule, n]) => `${rule} ${n}`).join(", ");
+        lines.push(`  - step ${e.step} · model checks, round ${e.round}: ${e.status === "failed" ? "the check failed" : `${e.total} finding${e.total === 1 ? "" : "s"} (${e.errors} error${e.errors === 1 ? "" : "s"}, ${e.warnings} warning${e.warnings === 1 ? "" : "s"})${e.truncated ? " or more" : ""}`}${rules ? ` · ${rules}` : ""} · then ${e.then}`);
       } else if (e.type === "end") {
         lines.push(`  - step ${e.step} · end: ${e.status} (${e.reason})`);
       }

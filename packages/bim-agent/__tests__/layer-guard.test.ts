@@ -15,6 +15,8 @@ const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s+(?:[^;]*?\s+from\s+)?["']([^"'
 const ALLOWED = new Set([
   "@permitzip/bim-ai", "@permitzip/bim-mcp", "@permitzip/bim-mcp/local", "@permitzip/bim-mcp/examples",
   "@modelcontextprotocol/sdk/client/index.js", "@modelcontextprotocol/sdk/inMemory.js",
+  // Tool answers are checked with a schema where they come in (quality.ts).
+  "zod",
 ]);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -57,7 +59,7 @@ describe("bim-agent layer guard", () => {
   it("declares bim-ai and bim-mcp as peers and is Apache-2.0", () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, "packages/bim-agent/package.json"), "utf8")) as Record<string, Record<string, string>>;
     expect(pkg.dependencies ?? {}).toEqual({});
-    expect(Object.keys(pkg.peerDependencies ?? {}).sort()).toEqual(["@modelcontextprotocol/sdk", "@permitzip/bim-ai", "@permitzip/bim-mcp"]);
+    expect(Object.keys(pkg.peerDependencies ?? {}).sort()).toEqual(["@modelcontextprotocol/sdk", "@permitzip/bim-ai", "@permitzip/bim-mcp", "zod"]);
     expect(pkg.license).toBe("Apache-2.0");
   });
 });

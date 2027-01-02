@@ -170,6 +170,39 @@ to the summary when a problem stops the run. If the run ends before a tool
 succeeds after three identical failures, the summary keeps that diagnostic
 even if the AI ran out of steps or budget while revising its plan.
 
+## Quality rounds
+
+Pass `quality: { rounds: 2 }` and, when the LLM would finish after an edit
+landed, the loop runs MutinyBIM's model checks read-only and gives what they
+find back for at most `rounds` fix rounds. Off by default: with no option, or
+`rounds: 0`, no check runs and the result has no `quality` field.
+
+- **The check.** By default it uses two core tools the run already has, with no
+  LLM call: a `kind: "report"` kit script through `bim_run_script` that runs
+  `checks.clashes` (warnings and errors) on the elements the run's saves named,
+  and `bim_validation_issues`, kept to the same elements. With no named
+  elements it checks the whole model. A host can pass its own `checker`; it
+  must not change the model.
+- **A fix round.** The findings go back inside `<tool-data>` marks, errors
+  first, at most `maxFindings` (default 20) shown. The note asks for a new
+  script that changes only what the findings name. Each fix is checked,
+  previewed and applied like any other edit, and the host's approval decides.
+- **When it stops.** No findings (`clean`); no fewer findings than the round
+  before, or a fix round that saved nothing (`no_progress`); the rounds are
+  used up (`rounds`); no AI call is left (`steps`); or the check failed
+  (`check_failed`). A finding counts as fixed only when the next check no
+  longer finds it, never on the LLM's word.
+- **What is kept.** `result.quality` lists each check: round (0 after the
+  first edits, k after fix round k), errors, warnings, total, findings per
+  rule, and what came next. The summary ends with one line, such as
+  `Model checks after the edits, findings by round: 2 → 0 (1 fix round; stopped: no findings left).`. With
+  `record` on, each check is a `quality` entry in the run record, and
+  `formatAgentRecord` shows it.
+
+Fix rounds count toward `maxSteps` and the router's budgets like any other
+call. The checks see the ids a save lists, which a large save caps, so a
+problem on an element it did not list can go unseen.
+
 ## Approval
 
 The agent never approves its own edits. The host owns the gate; the loop's

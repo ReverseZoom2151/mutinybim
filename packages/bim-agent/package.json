@@ -27,6 +27,7 @@
   "peerDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@permitzip/bim-ai": "*",
-    "@permitzip/bim-mcp": "*"
+    "@permitzip/bim-mcp": "*",
+    "zod": "^4.0.0"
   }
 }
