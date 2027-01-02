@@ -141,11 +141,12 @@ describe("OCR helper environment (#3510)", () => {
     expect(fake.calls).toHaveLength(0);
   });
 
-  it("refuses a variable that is not MUTINY_OCR_*, or one holding a NUL, before anything starts", async () => {
+  it("refuses unknown variables even with the OCR prefix, or a value holding a NUL, before anything starts", async () => {
     const fake = fakeExecFile(recognized);
     const runner = createLocalProcessRunner({ execFile: fake.execFile, env: parentEnv, platform: "win32" });
 
     await expect(runner({ executable: "powershell.exe", args: [], env: { OPENAI_API_KEY: SECRET }, timeoutMs: 1000 })).rejects.toMatchObject({ ruleId: "ocr.env.name" });
+    await expect(runner({ executable: "powershell.exe", args: [], env: { MUTINY_OCR_TOKEN: SECRET }, timeoutMs: 1000 })).rejects.toMatchObject({ ruleId: "ocr.env.name" });
     await expect(runner({ executable: "powershell.exe", args: [], env: { PATH: "C:\\elsewhere" }, timeoutMs: 1000 })).rejects.toMatchObject({ ruleId: "ocr.env.name" });
     await expect(runner({ executable: "powershell.exe", args: [], env: { MUTINY_OCR_LANG: "en-US\0x" }, timeoutMs: 1000 })).rejects.toMatchObject({ ruleId: "ocr.env.value" });
     expect(fake.calls).toHaveLength(0);

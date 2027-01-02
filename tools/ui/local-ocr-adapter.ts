@@ -696,7 +696,17 @@ export interface LocalProcessRunOutput {
 export type LocalProcessRunner = (input: LocalProcessRunInput) => Promise<LocalProcessRunOutput>;
 
 /** The only variables the OCR helper is given on top of the allow-list. */
-const OCR_ENV_NAME = /^MUTINY_OCR_[A-Z0-9_]+$/;
+const OCR_ENV_NAMES: ReadonlySet<string> = new Set([
+  "MUTINY_OCR_MODE",
+  "MUTINY_OCR_LANG",
+  "MUTINY_OCR_IMAGE_PATH",
+  "MUTINY_OCR_CROP_X",
+  "MUTINY_OCR_CROP_Y",
+  "MUTINY_OCR_CROP_W",
+  "MUTINY_OCR_CROP_H",
+  "MUTINY_OCR_SCREEN_OFFSET_X",
+  "MUTINY_OCR_SCREEN_OFFSET_Y",
+]);
 
 /**
  * The OCR helper's whole environment: `buildHelperEnv`'s allow-list and telemetry-off variables, plus the
@@ -712,8 +722,8 @@ export function buildOcrHelperEnv(
   if (built.outcome === "refuse") return built;
   const env: Record<string, string> = { ...built.env };
   for (const [name, value] of Object.entries(ocrEnv)) {
-    if (!OCR_ENV_NAME.test(name)) {
-      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.name", detail: "The OCR helper takes only MUTINY_OCR_* variables." };
+    if (!OCR_ENV_NAMES.has(name)) {
+      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.name", detail: "The OCR helper accepts only its mode, language, image path, crop and offset variables." };
     }
     if (typeof value !== "string" || value.includes("\0")) {
       return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.value", detail: `The variable ${name} is not a string without NUL characters.` };
