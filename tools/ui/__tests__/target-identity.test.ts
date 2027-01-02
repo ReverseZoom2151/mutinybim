@@ -115,6 +115,26 @@ describe("refs at look time (#3505)", () => {
     expect(resolveRef(t, ref, rows)).toEqual({ decision: "allow", nodeId: "del-b" });
   });
 
+  it("treats a missing field as uncertain and a positively absent one as a non-match", () => {
+    const a = node({ id: "a", role: "button", name: "Go", developerId: "go" });
+    const b = node({ id: "b", role: "button", name: "Go" });
+    const both = look([a, { ...b, developerId: { state: "absent" } }]);
+    const t = table(both);
+    const ref = refOf(t, "a");
+    expect(resolveRef(t, ref, both)).toEqual({ decision: "allow", nodeId: "a" });
+    expect(resolveRef(t, ref, look([a, b]))).toMatchObject({ decision: "refuse", code: "identity_unproven" });
+  });
+
+  it("refuses cyclic and duplicate identifiers both at creation and on reread", () => {
+    const a = node({ id: "a", parent: "b", role: "button", name: "Go" });
+    const b = node({ id: "b", parent: "a", role: "button", name: "Go" });
+    const t = table(look([node({ id: "go", role: "button", name: "Go" })]));
+    for (const invalid of [look([a, b]), look([a, a]), look([a, { ...b, role: knownEvidence("group") }])]) {
+      expect(buildRefTable(invalid)).toMatchObject({ decision: "refuse", code: "identity_unproven" });
+      expect(resolveRef(t, 1, invalid)).toMatchObject({ decision: "refuse", code: "identity_unproven" });
+    }
+  });
+
   it("uses the developer id and description as stable fields", () => {
     const t = table(
       look([
@@ -217,6 +237,15 @@ function setPixel(f: ScreenFrame, x: number, y: number, value: number): ScreenFr
 }
 
 describe("pixels under the target (#3505)", () => {
+  it("accepts probe metadata without echoing it in a refusal", () => {
+    const seen = frame(60, 60);
+    const point = { x: 20, y: 20, controlType: "Button" };
+    expect(checkPixelsUnderTargets(seen, seen, [point])).toEqual({ decision: "allow" });
+    const refused = checkPixelsUnderTargets(seen, seen, [{ ...point, x: 60 }]);
+    expect(refused).toMatchObject({ decision: "refuse", code: "target_outside_frame" });
+    expect(refused).not.toHaveProperty("point.controlType");
+  });
+
   it("allows a batch when every square is unchanged, even if the screen changed elsewhere", () => {
     const seen = frame(200, 200);
     const fresh = setPixel(seen, 190, 190, 255);

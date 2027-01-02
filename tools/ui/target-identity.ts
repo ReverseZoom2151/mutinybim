@@ -157,6 +157,7 @@ function fieldEvidence(node: IdentityNode, field: StableField): Evidence<string>
 function matchOwnFields(node: IdentityNode, predicate: TargetPredicate): Match {
   let result: Match = "yes";
   const role = node.role;
+  if (role.state === "absent") return "no";
   if (role.state === "known") {
     if (role.value !== predicate.role) return "no";
   } else {
@@ -166,10 +167,11 @@ function matchOwnFields(node: IdentityNode, predicate: TargetPredicate): Match {
     const wanted = predicate[field];
     if (wanted === undefined) continue;
     const evidence = fieldEvidence(node, field);
+    if (evidence?.state === "absent") return "no";
     if (evidence?.state === "known") {
       if (evidence.value !== wanted) return "no";
     } else {
-      // Unread or absent: never a match, but it might be one.
+      // Unread or omitted: never a match, but it might be one.
       result = "maybe";
     }
   }
@@ -180,9 +182,25 @@ interface Index {
   readonly byId: ReadonlyMap<string, IdentityNode>;
 }
 
-function indexLook(look: IdentityLook): Index {
+function indexLook(look: IdentityLook): Index | TargetRefusal {
   const byId = new Map<string, IdentityNode>();
   for (const node of look.nodes) byId.set(node.id, node);
+  if (byId.size !== look.nodes.length) return refuse("identity_unproven", "Control IDs must be unique.");
+  // Walk each parent link at most once, even if children precede parents.
+  // Unknown links stay unknown. A cycle cannot establish a valid scope.
+  const done = new Set<string>();
+  for (const node of look.nodes) {
+    if (done.has(node.id)) continue;
+    const path = new Set<string>();
+    let here: IdentityNode | undefined = node;
+    while (here && !done.has(here.id)) {
+      if (path.has(here.id)) return refuse("identity_unproven", "The control hierarchy contains a cycle.");
+      path.add(here.id);
+      const link: Evidence<string | null> = here.parentId;
+      here = link.state === "known" && link.value !== null ? byId.get(link.value) : undefined;
+    }
+    for (const id of path) done.add(id);
+  }
   return { byId };
 }
 
@@ -191,6 +209,7 @@ function isUnder(index: Index, node: IdentityNode, ancestorId: string): Match {
   let current: IdentityNode | undefined = node;
   for (let depth = 0; depth < index.byId.size + 1; depth += 1) {
     const parent: Evidence<string | null> | undefined = current?.parentId;
+    if (parent?.state === "absent") return "no";
     if (parent === undefined || parent.state !== "known") return "maybe";
     if (parent.value === null) return "no";
     if (parent.value === ancestorId) return "yes";
@@ -282,11 +301,13 @@ function predicateFor(
   nodes: readonly IdentityNode[],
   node: IdentityNode,
   memo: Map<string, TargetPredicate | TargetRefusal>,
+  remaining = MAX_SCOPE_DEPTH,
 ): TargetPredicate | TargetRefusal {
-  const cached = memo.get(node.id);
+  const key = String(remaining) + ":" + node.id;
+  const cached = memo.get(key);
   if (cached !== undefined) return cached;
-  const result = computePredicate(index, nodes, node, memo);
-  memo.set(node.id, result);
+  const result = computePredicate(index, nodes, node, memo, remaining);
+  memo.set(key, result);
   return result;
 }
 
@@ -295,18 +316,19 @@ function computePredicate(
   nodes: readonly IdentityNode[],
   node: IdentityNode,
   memo: Map<string, TargetPredicate | TargetRefusal>,
+  remaining: number,
 ): TargetPredicate | TargetRefusal {
   const own = ownPredicate(node);
   if (own === undefined) return refuse("no_ref", `Node ${node.id} has no readable role.`);
   if (isUnique(index, nodes, own, node.id)) return own;
 
   let ancestor: IdentityNode | undefined = node;
-  for (let depth = 0; depth < MAX_SCOPE_DEPTH; depth += 1) {
+  for (let depth = 0; depth < remaining; depth += 1) {
     const parent: Evidence<string | null> | undefined = ancestor?.parentId;
     if (parent === undefined || parent.state !== "known" || parent.value === null) break;
     ancestor = index.byId.get(parent.value);
     if (ancestor === undefined) break;
-    const scope = predicateFor(index, nodes, ancestor, memo);
+    const scope = predicateFor(index, nodes, ancestor, memo, remaining - depth - 1);
     if ("decision" in scope) continue;
     const scoped: TargetPredicate = { ...own, within: scope };
     if (isUnique(index, nodes, scoped, node.id)) return scoped;
@@ -328,6 +350,7 @@ export function buildRefTable(look: IdentityLook): RefTableResult {
     return refuse("look_incomplete", "The look did not read the whole window or page, so it gives no refs.");
   }
   const index = indexLook(look);
+  if ("decision" in index) return index;
   const refs = new Map<number, TargetPredicate>();
   const nodeIds = new Map<number, string>();
   const withoutRef: { nodeId: string; code: TargetIdentityRefusalCode }[] = [];
@@ -359,7 +382,9 @@ export function resolveRef(table: RefTable, refIndex: number, live: IdentityLook
   if (!isLookTrulyComplete(live)) {
     return refuse("look_incomplete", "The live read did not cover the whole window or page, so uniqueness is unproven.");
   }
-  return resolveIn(indexLook(live), live.nodes, predicate);
+  const index = indexLook(live);
+  if ("decision" in index) return index;
+  return resolveIn(index, live.nodes, predicate);
 }
 
 // ---------------------------------------------------------------------------
@@ -387,9 +412,9 @@ export type PixelCheckResult =
   | { readonly decision: "allow" }
   | (TargetRefusal & { readonly point?: PixelPoint; readonly at?: PixelPoint });
 
-const pixelPointSchema: z.ZodType<PixelPoint> = z
-  .object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
-  .strict();
+const pixelPointSchema: z.ZodType<PixelPoint> = z.looseObject({
+  x: z.number().int().nonnegative(), y: z.number().int().nonnegative(),
+});
 
 function frameProblem(frame: ScreenFrame, label: string): string | undefined {
   if (!Number.isInteger(frame.width) || !Number.isInteger(frame.height) || frame.width <= 0 || frame.height <= 0) {
@@ -433,7 +458,7 @@ export function checkPixelsUnderTargets(
   for (const raw of points) {
     const parsed = pixelPointSchema.safeParse(raw);
     if (!parsed.success) return refuse("bad_frame", "A pixel target is not a whole, non-negative point.");
-    const point = parsed.data;
+    const point = { x: parsed.data.x, y: parsed.data.y };
     if (point.x >= seen.width || point.y >= seen.height) {
       return { ...refuse("target_outside_frame", `Point ${point.x},${point.y} is outside the frame.`), point };
     }
