@@ -43,7 +43,7 @@ export type WritePersonTraceResult =
       readonly ok: false;
       readonly errorCode: "trace_write_failed";
       readonly message: string;
-      readonly error: RedactedTraceError;
+      readonly error: Pick<RedactedTraceError, "type" | "code">;
     }
   | { readonly ok: false; readonly errorCode: "trace_stopped"; readonly message: string };
 
@@ -78,7 +78,13 @@ export function writePersonTraceLine(sink: PersonTraceSink, line: PersonTraceLin
   try {
     outcome = sink.recordStep(personTraceStepInput(line, step));
   } catch (error) {
-    const redacted = redactTraceError(error);
+    // The store can retain a local diagnostic. A caller of this adapter
+    // gets only identifiers, even for a sink that throws a plain record.
+    const { type, code } = redactTraceError(error);
+    const redacted = {
+      type: /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(type) ? type : "Error",
+      ...(code && /^[a-zA-Z0-9_-]{1,64}$/.test(code) ? { code } : {}),
+    };
     return {
       ok: false,
       errorCode: "trace_write_failed",

@@ -157,6 +157,20 @@ describe("writePersonTraceLine", () => {
     expect(JSON.stringify(result)).not.toContain("private-dir");
   });
 
+  it("keeps plain-record diagnostics and path-like identifiers out of failed writes", () => {
+    for (const failure of [
+      { type: "IOError", code: "EACCES", message: "open private-dir/trace.jsonl" },
+      { name: "private-dir/user", code: "private-dir/file", ownMessage: "read private-dir" },
+    ]) {
+      const result = writePersonTraceLine({ recordStep: () => { throw failure; } }, answeredLine("no"), 1);
+      expect(result).toMatchObject({ ok: false, errorCode: "trace_write_failed" });
+      expect(JSON.stringify(result)).not.toContain("private-dir");
+      if (!result.ok && result.errorCode === "trace_write_failed") {
+        expect(result.error).toEqual(failure.code === "EACCES" ? { type: "IOError", code: "EACCES" } : { type: "Error" });
+      }
+    }
+  });
+
   it("reports a line the store refused because it stopped at its budget", () => {
     const dir = traceDir();
     const writer = createTraceStoreWriter({ traceDir: dir, sessionId: "person-trace-budget", budget: { maxEvents: 1 } });
