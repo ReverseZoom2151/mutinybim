@@ -6,6 +6,9 @@ import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
 import { directWaterFlow, pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
 import type { UnitSystem, MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
 
+/** An open pipe or an interceptor alone doesn't establish the downstream destination. */
+export const NO_OUTFALL = "NO OUTFALL CONNECTED";
+
 /** Semantic device classification propagated from model part types / fitting families to diagram renderers. */
 export type PlumbingDeviceKind =
   | "water_meter"
@@ -967,15 +970,9 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
   } else {
     const entryEnd = rootEl.kind === "run_segment" ? rootEntry(elements, rootEl, kind === "vent") : null;
     const main = line(root, null, entryEnd);
-    // Counted from an open end: where the pipe leaves the building (or enters it). Otherwise the report had nowhere to start; say so.
+    // A gravity report may start at the lowest open pipe, even with no outfall modeled.
     const open = rootEl.kind === "run_segment" && entryEnd !== null && !adj.endLink(rootEl, entryEnd);
-    const word = !open
-      ? (drain ? "NO OUTFALL CONNECTED" : "NO SOURCE CONNECTED")
-      : drain
-        ? (kind === "storm" ? "TO STORM" : kind === "condensate" ? "TO RECEPTOR" : "TO SEWER")
-        : kind === "vent"
-          ? "THRU ROOF"
-          : "SERVICE";
+    const word = drain ? NO_OUTFALL : !open ? "NO SOURCE CONNECTED" : kind === "vent" ? "THRU ROOF" : "SERVICE";
     const at = rootEl.kind === "run_segment" && entryEnd ? abs3(elements, rootEl.levelId, rootEl[entryEnd]) : rootEl.kind === "run_fitting" ? abs3(elements, rootEl.levelId, rootEl.position) : undefined;
     const levelId = rootEl.kind === "run_segment" || rootEl.kind === "run_fitting" ? rootEl.levelId : null;
     head = node(uniqueId(`root:${system.id}`), rootEl.id, "source", word, [{ text: drawingCaps(system.name), bold: true }, { text: word }, ...gasTotalLine], levelId, at, undefined, main, gasSourceMeta ? { gasSource: gasSourceMeta } : undefined);

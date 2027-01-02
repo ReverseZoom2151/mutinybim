@@ -13,7 +13,7 @@ import {
   type RectBox,
 } from "./crossing-breaks";
 import { branchIntervals, drainCapacityDfu, type DrainRole } from "../calc/plumbing/drain-capacity";
-import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, type PlumbingDeviceKind, type PlumbingFixtureClass } from "./plumbing-topology";
+import { classifyPlumbingDevice, classifyPlumbingFixture, getPlumbingNodeMeta, NO_OUTFALL, type PlumbingDeviceKind, type PlumbingFixtureClass } from "./plumbing-topology";
 import { stackLines, stackNumbers } from "./riser-stacks";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -135,21 +135,20 @@ function drainMetaOf(service: string): {
   readonly weight: Pen;
   readonly dashed: boolean;
   readonly legendLabel: string;
-  readonly defaultOutfall: string;
 } {
   if (service === "grease_waste") {
-    return { code: "GW", weight: "heavy", dashed: false, legendLabel: "GREASE WASTE (GW)", defaultOutfall: "TO GREASE INTERCEPTOR" };
+    return { code: "GW", weight: "heavy", dashed: false, legendLabel: "GREASE WASTE (GW)" };
   }
   if (service === "storm") {
-    return { code: "ST", weight: "medium", dashed: false, legendLabel: "STORM DRAIN (ST)", defaultOutfall: "TO STORM" };
+    return { code: "ST", weight: "medium", dashed: false, legendLabel: "STORM DRAIN (ST)" };
   }
   if (service === "indirect_waste") {
-    return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)", defaultOutfall: "TO INDIRECT RECEPTOR" };
+    return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)" };
   }
   if (service === "condensate") {
-    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)", defaultOutfall: "TO APPROVED RECEPTOR" };
+    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)" };
   }
-  return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)", defaultOutfall: "TO SEWER" };
+  return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)" };
 }
 
 function fixtureSortRank(fc: PlumbingFixtureClass): number {
@@ -1144,9 +1143,9 @@ export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly R
           const tag = (outfallNode as DiagramNode).name.trim().toUpperCase();
           return !tag || tag === base ? base : `${base} (${tag})`;
         })()
-      : greaseInterceptorNode && drainRoot.service === "grease_waste"
-        ? `TO SEWER VIA ${(greaseInterceptorNode as DiagramNode).name.toUpperCase()}`
-        : (drainRoot.lines[1]?.text ?? dm.defaultOutfall);
+      : greaseInterceptorNode
+        ? NO_OUTFALL
+        : (drainRoot.lines[1]?.text ?? NO_OUTFALL);
     items.push({
       shape: "text",
       at: round({ x: outX + 3.5, y: outY + 3.2 }),
