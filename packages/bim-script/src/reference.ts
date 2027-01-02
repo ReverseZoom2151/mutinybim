@@ -7865,6 +7865,11 @@ export type CompareToBaseMetricsResult =
     };
 /** Options for branches.savedVersionGuard (#2353 / #3485). */
 export interface SavedVersionGuardSpec { readonly requireClean?: boolean }
+/** history.commandSequence (#5283): options, and your own saves as sessions of commands, oldest first. No one else's id, name or session. */
+export interface CommandSequenceSpec { readonly gapMinutes?: number }
+export interface CommandSequenceStep { readonly command: string; readonly label?: string; readonly count: number; readonly revisions: readonly number[]; readonly at: string; readonly lastAt: string; readonly gapSeconds: number | null }
+export interface CommandSequenceSession { readonly startedBy: "first" | "session" | "gap"; readonly startedAt: string; readonly endedAt: string; readonly saves: number; readonly steps: readonly CommandSequenceStep[] }
+export interface CommandSequence { readonly sessions: readonly CommandSequenceSession[]; readonly saves: number; readonly leftOut: { readonly undo: number; readonly undone: number; readonly unreadable: number }; readonly gapMinutes: number; readonly fromRevision: number | null }
 export type SliceSavedVersionGuardReason = "not_a_branch" | "unknown_version" | "ambiguous_version" | "other_model" | "not_saved" | "not_at_saved_head" | "backwards_versions" | "unavailable" | "invalid_range" | "missing_actor" | "boundary_actor_mismatch" | "history_incomplete" | "intervening_edits";
 export type SliceSavedVersionGuard =
   | { readonly status: "clean"; readonly branchId: string; readonly branchName: string; readonly revision: number; readonly versionId: string; readonly versionName: string; readonly fromRevision: number; readonly previousVersionId?: string; readonly previousVersionName?: string; readonly checkedRevisions: number }

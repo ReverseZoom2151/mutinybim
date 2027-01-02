@@ -12214,6 +12214,14 @@ export default defineScript({
     topics: ["history", "revision", "revisions", "my changes", "own changes", "saved result", "undo"],
   },
   {
+    name: "history.commandSequence",
+    summary: "Your own saves on this branch as sessions of commands, oldest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }`. Undo steps and the saves a standing undo took back are left out (undoing an undo brings the save back) and counted in `leftOut`. Saves in a row with the same command and label fold into one step with `count` and their `revisions`; each step has `gapSeconds` since the step before. A new session starts when the editor or agent session changes (`startedBy: \"session\"`) or after a gap longer than `gapMinutes` (default 30). Only your own saves are read: it takes no actor option, and the answer holds no one's id, name or session id. It runs on this run's read only: nothing is stored or sent. `fromRevision` is the oldest revision read, so older saves are not in it. Empty when the host read no history.",
+    signature: "commandSequence(ctx: ScriptContext, spec?: CommandSequenceSpec): CommandSequence",
+    example: kitExampleSource("command-sequence"),
+    searchPhrases: ["my command history", "what commands did I use", "my recent commands", "command sequence", "my sessions", "commands I repeat"],
+    topics: ["history", "command history", "command sequence", "sessions", "recent commands", "repeats", "time gaps", "my changes", "undo", "usage"],
+  },
+  {
     name: "branches.undo",
     summary: "Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step. Declare `reads: { undo: true }` (or `{ undo: <revision> }`) and make it the script's only edit. Refused, with the kernel's words, when the revision isn't yours or anyone changed the same elements since; undo several revisions newest first. Same as `ctx.edit({ type: \"undo\", revision })`. Returns the revision undone.",
     signature: "undo(ctx: ScriptContext, spec?: { readonly revision?: number }): number",

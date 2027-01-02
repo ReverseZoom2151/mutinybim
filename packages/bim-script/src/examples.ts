@@ -2730,6 +2730,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["undo", "undo my change", "revert", "roll back", "take back", "saved revision", "history", "restore", "original ids", "branch", "showcase"],
   },
   {
+    name: "command-sequence",
+    title: "Your own command history as sessions",
+    builds: "On Showcase E-001, rename the Undo exercise wall view twice and name it back, then read your own saves as sessions of commands: undo steps and the saves they took back left out, repeats in a row folded into one step with a count, the seconds between steps, and a new session on a session change or a long gap. Only your own saves; no one else's id comes out.",
+    fixture: "showcase",
+    topics: ["command history", "command sequence", "my commands", "what did I do", "sessions", "recent commands", "repeated commands", "usage history", "history", "showcase"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
