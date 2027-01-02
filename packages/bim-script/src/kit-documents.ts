@@ -3908,6 +3908,10 @@ const CHANGE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<ChangeSummarySheetSpec>({
 });
 const SPOT_ELEVATION_OPTIONS = knownOptionKeys<SpotElevationSpec>({ elementId: true, anchor: true, label: true });
 const SPOT_LABEL_OPTIONS = knownOptionKeys<NonNullable<SpotElevationSpec["label"]>>({ view: true, head: true, id: true });
+const CATEGORY_SCHEDULE_OPTIONS = knownOptionKeys<ScheduleSpec>({
+  name: true, category: true, columns: true, title: true, itemize: true,
+  showAutoCount: true, graphics: true, footerNotes: true, id: true,
+});
 const TEMPLATE_OPTIONS = knownOptionKeys<TemplateScheduleSpec>({ template: true, name: true, filters: true, id: true });
 const DIMENSION_TEXT_CHANGE_OPTIONS = knownOptionKeys<Parameters<typeof documents.updateDimensionText>[2]>({ textMove: true, mask: true });
 
@@ -7590,10 +7594,19 @@ export const documents = {
   /**
    * A schedule view; returns its id. Put it on a sheet with `documents.place`.
    * Give an enabled `template` id, `classes` for the full format, or
-   * `category` for a one-category list.
+   * `category` for a simple list. Use `classes` to filter, sort or group rows.
    */
   schedule(ctx: ScriptContext, spec: ScheduleSpec | ClassScheduleSpec | TemplateScheduleSpec): string {
-    if (!("classes" in spec) && !("template" in spec)) refuseScheduleCategory(spec.category);
+    if (!("classes" in spec) && !("template" in spec)) {
+      refuseScheduleCategory(spec.category);
+      const path = spec.category === "sheet_list" ? "number" : "mark";
+      const useClasses = `use classes: ["${SCHEDULE_CATEGORY_CLASSES[spec.category]}"] instead of category`;
+      assertKnownOptions(spec, CATEGORY_SCHEDULE_OPTIONS, "documents.schedule (category form)", {
+        filters: `${useClasses}, e.g. filters: [{ path: "${path}", op: "equals", value: "A1" }]`,
+        sort: `${useClasses}, e.g. sort: ["${path}"]`,
+        levels: useClasses, groups: useClasses, totals: useClasses, includeSubclasses: useClasses,
+      });
+    }
     const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "template" in spec || "classes" in spec

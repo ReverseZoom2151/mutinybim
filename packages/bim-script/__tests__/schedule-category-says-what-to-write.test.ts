@@ -8,7 +8,7 @@
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, documents, runScript, sliceModel, units, type ScheduleSpec, type ScriptContext } from "../src";
+import { building, defineScript, documents, equipment, runScript, sliceModel, units, type ScheduleSpec, type ScriptContext } from "../src";
 
 const FEATURES = [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE];
 const empty = (): ModelState => ({ modelId: "schedule-category", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
@@ -59,6 +59,7 @@ describe("documents.schedule says what to write for a category it doesn't have",
       const script = defineScript({
         kind: "layout", reads: { all: true }, parameters: {}, run(ctx) {
           if (rejectedFirst) expect(() => documents.schedule(ctx, asSpec({ name: "Doors", category: "door", columns: ["mark"] }))).toThrow('classes: ["arch.door"]');
+          if (rejectedFirst) expect(() => documents.schedule(ctx, asSpec({ name: "Devices", category: "pipe_accessory", columns: ["mark"], sort: ["mark"] }))).toThrow('classes: ["mep.pipe_accessory"]');
           documents.schedule(ctx, { name: "Door schedule", classes: ["arch.door"], columns: ["mark", "fire_rating"] });
           ctx.label("Door class schedule");
         },
@@ -69,6 +70,34 @@ describe("documents.schedule says what to write for a category it doesn't have",
     const afterRefusal = await run(true);
     expect(direct).toMatchObject({ kind: "edits", steps: 1 });
     expect(afterRefusal).toStrictEqual(direct);
+  });
+
+  it.each([
+    ["pipe_accessory", "mep.pipe_accessory", { filters: [{ path: "mark", op: "eq", value: "GI" }] }],
+    ["plumbing_fixture", "mep.plumbing_fixture", { sort: ["mark"] }],
+    ["sheet_list", "doc.sheet", { levels: ["Level 1"] }],
+  ] as const)("refuses ignored options for %s and names its registered class", async (category, cls, options) => {
+    const message = await stopped((ctx) => documents.schedule(ctx, asSpec({ name: "List", category, columns: ["mark"], ...options })));
+    expect(message).toContain("documents.schedule");
+    expect(message).toContain(JSON.stringify(Object.keys(options)[0]));
+    expect(message).toContain(`classes: ["${cls}"]`);
+    if ("filters" in options) expect(message).toContain('op: "equals"');
+  });
+
+  it("keeps the simple list and filters the matching class to just the requested accessory", async () => {
+    const message = await stopped((ctx) => {
+      const level = building.level(ctx, { name: "Test level", elevation: units.mm(0) });
+      equipment.place(ctx, { level, type: "builtin:plumbing-grease-interceptor@1", mark: "GI", at: { x: units.ft(1), y: units.ft(1) } });
+      equipment.place(ctx, { level, type: "builtin:plumbing-rpz@1", mark: "RPZ", at: { x: units.ft(10), y: units.ft(1) } });
+      const all = documents.schedule(ctx, asSpec({ name: "Accessories", category: "pipe_accessory", columns: ["mark"], filters: undefined }));
+      expect(documents.scheduleRows(ctx, all).totalRows).toBe(2);
+      const one = documents.schedule(ctx, {
+        name: "Interceptor", classes: ["mep.pipe_accessory"], columns: ["mark"],
+        filters: [{ path: "mark", op: "equals", value: "GI" }], sort: ["mark"],
+      });
+      expect(documents.scheduleRows(ctx, one).rows.map(row => row.cells.mark)).toEqual(["GI"]);
+    });
+    expect(message).toBe("");
   });
 
   it("asks for classes or a category when neither is given", async () => {
