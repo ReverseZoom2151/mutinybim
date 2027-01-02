@@ -18,7 +18,7 @@ class FakeChild extends EventEmitter implements HelperChild {
   readonly stderr = new EventEmitter();
   killed = false;
   private readonly input: Uint8Array[] = [];
-  readonly stdin = {
+  readonly stdin = Object.assign(new EventEmitter(), {
     write: (chunk: Uint8Array): boolean => {
       this.input.push(chunk);
       return true;
@@ -28,7 +28,7 @@ class FakeChild extends EventEmitter implements HelperChild {
       this.requestBytes = Buffer.concat(this.input.map((c) => Buffer.from(c)));
       queueMicrotask(() => this.script(request, this));
     },
-  };
+  });
   requestBytes: Buffer = Buffer.alloc(0);
   constructor(private readonly script: Script) {
     super();
@@ -92,6 +92,30 @@ describe("one operation per helper process (#3525)", () => {
     expect(fake.children[0]?.requestBytes.toString("utf8")).toBe('{"op":"read_tree"}\n');
     expect(fake.children[1]?.requestBytes.toString("utf8")).toBe('{"op":"read_tree"}\n');
     expect(fake.children[1]?.killed).toBe(false);
+    pool.close();
+  });
+
+  it.each(["stdin", "stdout", "stderr"] as const)("turns asynchronous %s errors into refusals", async (pipe) => {
+    const fake = fakeSpawn((_request, child) => child[pipe].emit("error", new Error("EPIPE")));
+    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, keepSpare: false });
+    await expect(pool.run({ op: "x" })).resolves.toMatchObject({ ok: false, code: "helper_failed" });
+    expect(fake.children[0]?.killed).toBe(true);
+    // A delayed stream error from an already closed operation must be consumed too.
+    fake.children[0]?.stdin.emit("error", new Error("EPIPE"));
+  });
+
+  it("limits an idle spare before any input and recovers on its replacement", async () => {
+    const fake = fakeSpawn(echo);
+    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, maxReplyBytes: 1024 });
+    const spare = fake.children[0];
+    spare?.stdout.emit("data", Buffer.alloc(1024));
+    expect(spare?.killed).toBe(false);
+    spare?.stdout.emit("data", Buffer.alloc(1));
+    expect(spare?.killed).toBe(true);
+    spare?.stdout.emit("data", Buffer.alloc(8192));
+    await expect(pool.run({})).resolves.toMatchObject({ ok: false, code: "output_too_large" });
+    expect(spare?.requestBytes).toHaveLength(0);
+    await expect(pool.run({})).resolves.toMatchObject({ ok: true });
     pool.close();
   });
 

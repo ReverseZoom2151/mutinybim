@@ -51,13 +51,13 @@ export interface HelperSpawnOptions {
 
 /** The parts of a child process the wrapper uses, so tests can pass a fake. */
 export interface HelperChild {
-  readonly stdin: { write(chunk: Uint8Array): unknown; end(): unknown } | null;
+  readonly stdin: (Pick<EventEmitter, "on"> & { write(chunk: Uint8Array): unknown; end(): unknown }) | null;
   readonly stdout: EventEmitter | null;
   readonly stderr: EventEmitter | null;
   /** After the process ended and its pipes closed, so all of stdout has arrived. */
   on(event: "close", listener: (code: number | null, signal: string | null) => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
-  kill(): boolean;
+  kill(signal?: NodeJS.Signals): boolean;
 }
 
 export type SpawnHelper = (command: string, args: readonly string[], options: HelperSpawnOptions) => HelperChild;
@@ -190,8 +190,16 @@ interface Started {
   stderrBytes: number;
   exited: boolean;
   exitCode: number | null;
-  error?: Error;
+  refused?: Extract<HelperResult, { ok: false }>;
+  stopped?: boolean;
   readonly events: EventEmitter;
+}
+
+function stop(started: Started): void {
+  if (started.stopped || started.exited) return;
+  started.stopped = true;
+  started.chunks.length = 0;
+  started.child.kill("SIGKILL");
 }
 
 function toBytes(chunk: unknown): Uint8Array {
@@ -217,7 +225,9 @@ export class HelperPool {
     this.args = [...(options.args ?? [])];
     this.options = helperSpawnOptions(options.env, options.cwd);
     this.timeoutMs = Math.min(MAX_HELPER_TIMEOUT_MS, Math.max(1, Math.floor(options.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS)));
-    this.maxReplyBytes = Math.max(1, Math.floor(options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES));
+    const max = options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES;
+    if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError("Expected a positive helper byte limit.");
+    this.maxReplyBytes = max;
     this.keepSpare = options.keepSpare ?? true;
     this.spawnHelper = options.spawn ?? defaultSpawn;
     if (this.keepSpare) this.spare = this.start();
@@ -232,8 +242,25 @@ export class HelperPool {
     }
     this.started += 1;
     const started: Started = { child, chunks: [], bytes: 0, stderrBytes: 0, exited: false, exitCode: null, events: new EventEmitter() };
+    // Install these before a spare can emit anything, even between requests.
+    const refuse = (code: HelperRefusalCode, detail: string): void => {
+      if (started.stopped || started.exited) return;
+      started.refused = { ok: false, code, detail, stderrBytes: started.stderrBytes };
+      stop(started);
+      started.events.emit("exit");
+    };
+    const streamFailed = (): void => refuse("helper_failed", "A helper pipe failed.");
+    child.stdin?.on("error", streamFailed);
+    child.stdout?.on("error", streamFailed);
+    child.stderr?.on("error", streamFailed);
     child.stdout?.on("data", (chunk: unknown) => {
+      if (started.stopped || started.exited) return;
       const bytes = toBytes(chunk);
+      if (bytes.length === 0) return;
+      if (bytes.length > this.maxReplyBytes - started.bytes) {
+        refuse("output_too_large", `The reply is over ${this.maxReplyBytes} bytes.`);
+        return;
+      }
       started.chunks.push(bytes);
       started.bytes += bytes.length;
       started.events.emit("data");
@@ -246,11 +273,7 @@ export class HelperPool {
       started.exitCode = code;
       started.events.emit("exit");
     });
-    child.on("error", (error) => {
-      started.error = error;
-      started.exited = true;
-      started.events.emit("exit");
-    });
+    child.on("error", () => refuse("helper_failed", "The helper process failed."));
     return started;
   }
 
@@ -266,9 +289,10 @@ export class HelperPool {
     const current = this.spare ?? this.start();
     this.spare = this.keepSpare ? this.start() : undefined;
     if (current === undefined || current.child.stdin === null || current.child.stdout === null) {
-      current?.child.kill();
+      if (current) stop(current);
       return Promise.resolve({ ok: false, code: "start_failed", detail: "The helper process could not be started.", stderrBytes: 0 });
     }
+    if (current.refused) return Promise.resolve(current.refused);
     if (current.exited) {
       return Promise.resolve({
         ok: false,
@@ -285,7 +309,7 @@ export class HelperPool {
         settled = true;
         clearTimeout(timer);
         current.events.removeAllListeners();
-        if (!current.exited) current.child.kill();
+        stop(current);
         resolve(result);
       };
       const refuse = (code: HelperRefusalCode, detail: string): void =>
@@ -294,15 +318,8 @@ export class HelperPool {
       const timer = setTimeout(() => refuse("timeout", `No reply within ${this.timeoutMs} ms.`), this.timeoutMs);
 
       const check = (): void => {
-        if (current.bytes > this.maxReplyBytes) {
-          refuse("output_too_large", `The reply is over ${this.maxReplyBytes} bytes.`);
-          return;
-        }
+        if (current.refused) return finish(current.refused);
         if (!current.exited) return;
-        if (current.error !== undefined) {
-          refuse("helper_failed", "The helper process failed.");
-          return;
-        }
         const decoded = decodeHelperReply(concat(current.chunks, current.bytes));
         if (!decoded.ok) {
           refuse(decoded.code, decoded.detail);
@@ -331,7 +348,7 @@ export class HelperPool {
   /** Ends the spare process. Later calls are refused. */
   close(): void {
     this.closed = true;
-    if (this.spare !== undefined && !this.spare.exited) this.spare.child.kill();
+    if (this.spare) stop(this.spare);
     this.spare = undefined;
   }
 }
