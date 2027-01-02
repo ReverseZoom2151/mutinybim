@@ -83894,6 +83894,44 @@ export default defineScript({
 });
 ```
 
+## Read a PLY point cloud
+
+Reads the Showcase room's synthetic scan from its binary little-endian PLY copy and from the LAS file, cuts each at 1.2 m and fits walls to both: six two-face candidates from each, as listed on G-928. Leaves the model unchanged.
+
+Run it: `npm run example -- scan-ply`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/scan-ply.ts`](../../packages/bim-script/examples/scan-ply.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** PLY point cloud: fit walls to the Showcase room's binary PLY copy and compare it with the LAS link, as on G-928. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // The host checks each linked file against its digest and sends a bounded sample with the run: the script opens no file.
+  reads: { pointClouds: ["showcase-scan-ply", "showcase-scan"] },
+  parameters: {},
+  run(ctx) {
+    const scans = building.scanLinks(ctx);
+    const ply = scans.find((s) => s.format === "ply");
+    if (!ply) {
+      ctx.report("PLY point cloud", "This host links no PLY point cloud named showcase-scan-ply to the model.");
+      return;
+    }
+    // Each file is read the same way: the stated unit and placement, the same voxel sample, the same cut and fit.
+    // The cut is 1.2 m above the model's zero, where the room's floor sits.
+    ctx.report("Linked scans by format", scans.map((s) => {
+      const cut = building.scanSlice(ctx, { link: s.link, at: units.m(1.2), thickness: units.mm(100) });
+      const walls = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
+      return {
+        link: s.link, format: `${s.format.toUpperCase()} ${s.version}`, synthetic: s.synthetic, units: s.units,
+        points: s.pointCount, sample: s.samplePoints, spacingMm: Math.round(units.in_(s.sampleSpacing, "mm")),
+        wallCandidates: walls.length, twoFaceWalls: walls.filter((w) => w.thickness !== null).length,
+      };
+    }));
+  },
+});
+```
+
 ## Scan to walls
 
 Six walls fitted to the Showcase's synthetic room scan, a linked point cloud cut at 1.2 m: the four outer walls and the two halves of a partition split by its door, each with its deviation from the scan against a 10 mm tolerance.

@@ -67,7 +67,9 @@ export interface ScanLinkRead {
   readonly label: string;
   /** The file's content digest (`sha384:<hex>`), checked by the host before it read the file. */
   readonly digest: string;
-  readonly format: "las";
+  /** `las` or `ply`, as the person linking it stated it. */
+  readonly format: "las" | "ply";
+  /** The format version: 1.2 to 1.4 for LAS, 1.0 for PLY. */
   readonly version: string;
   /** The unit and placement the person stated when linking it. Never read from the file. */
   readonly units: ScanUnit;

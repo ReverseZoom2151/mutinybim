@@ -8,8 +8,9 @@
  * model (`ScanBasis`). Any coordinate system the file carries is cited (which records, and the WKT text if there is
  * one), never read for a unit, datum or transformation. A link without a stated unit is refused.
  *
- * Read here: uncompressed LAS 1.2–1.4, point formats 0–10, at most 10 million points and 250 MB. LAZ and E57 are not
- * read; a host converts them outside and links the uncompressed copy.
+ * Read here: uncompressed LAS 1.2–1.4, point formats 0–10, and PLY 1.0 point clouds (ASCII or binary little-endian,
+ * vertex x, y, z and optional red, green, blue; #5279), at most 10 million points and 250 MB. LAZ and E57 are not
+ * read; a host converts them outside and links the uncompressed copy. A PLY mesh (one that lists faces) is refused.
  */
 
 export const SCAN_LIMITS = {
@@ -38,6 +39,10 @@ export type ScanBasis =
   | { readonly kind: "file_origin" }
   | { readonly kind: "stated"; readonly translationMm: { readonly x: number; readonly y: number; readonly z: number }; readonly rotationDeg: number };
 
+/** The point cloud file formats read here. */
+export type ScanFormat = "las" | "ply";
+export const SCAN_FORMATS: readonly ScanFormat[] = ["las", "ply"];
+
 /** A point cloud a host links to a model: the file by digest, and what the person stated about it. */
 export interface ScanLink {
   /** The link's id, as a script names it (`reads.pointClouds`). */
@@ -45,7 +50,8 @@ export interface ScanLink {
   readonly label: string;
   /** The file's content digest (`sha384:<hex>`). A host checks the bytes against it before reading. */
   readonly digest: string;
-  readonly format: "las";
+  /** The file's format, as the person linking it states it: `las` (uncompressed) or `ply` (a point cloud, not a mesh). */
+  readonly format: ScanFormat;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;
   /** Says the cloud is made up (a demo), so nothing reads it as a survey of a real building. */
@@ -66,16 +72,20 @@ export interface ScanCloud {
   readonly linkId: string;
   readonly label: string;
   readonly digest: string;
-  readonly format: "las";
+  readonly format: ScanFormat;
+  /** The file's format version: `1.2` to `1.4` for LAS, `1.0` for PLY. */
   readonly version: string;
-  readonly pointFormat: number;
+  /** The LAS point format (0 to 10); null for a PLY file. */
+  readonly pointFormat: number | null;
+  /** How a PLY file's body is written; absent for LAS. */
+  readonly encoding?: PlyEncoding;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;
   readonly synthetic: boolean;
   readonly crs: ScanCrsCitation;
   /** Points in the file. */
   readonly pointCount: number;
-  /** The file header's box, in the file's own unit and frame. */
+  /** The file header's box, in the file's own unit and frame. A PLY header has none: this is the box of its points. */
   readonly headerBounds: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] };
   /** Sample spacing: one point kept per cube of this size, mm. */
   readonly voxelMm: number;
@@ -100,7 +110,7 @@ export class ScanReadError extends Error {
 export function scanLinkProblem(link: ScanLink): string | null {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(link.id)) return "A point cloud link id is 1 to 64 lowercase letters, digits, dots, dashes or underscores.";
   if (!/^sha384:[0-9a-f]{96}$/.test(link.digest)) return `Point cloud ${link.id}: give the file's digest as sha384:<96 hex digits>.`;
-  if (link.format !== "las") return `Point cloud ${link.id}: only uncompressed LAS is read. Convert LAZ or E57 outside MutinyBIM and link the LAS copy.`;
+  if (!SCAN_FORMATS.includes(link.format)) return `Point cloud ${link.id}: only uncompressed LAS and PLY are read. Convert LAZ or E57 outside MutinyBIM and link the LAS copy.`;
   if (!SCAN_UNITS.includes(link.units)) return `Point cloud ${link.id}: state the unit its coordinates are in (m, mm, ft or us_ft). It is never guessed from the file.`;
   const b = link.basis;
   if (!b || (b.kind !== "file_origin" && b.kind !== "stated")) return `Point cloud ${link.id}: state how it sits in the model: file_origin, or a translation and rotation.`;
@@ -121,6 +131,7 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
   const problem = scanLinkProblem(link);
   if (problem) throw new ScanReadError(problem);
   if (bytes.byteLength > SCAN_LIMITS.bytes) throw new ScanReadError(`Point cloud ${link.id} is over 250 MB. Thin it outside MutinyBIM and link the smaller copy.`);
+  if (link.format === "ply") return readPlyCloud(bytes, link, limits);
   if (bytes.byteLength < 227 || String.fromCharCode((bytes[0] ?? 0), (bytes[1] ?? 0), (bytes[2] ?? 0), (bytes[3] ?? 0)) !== "LASF") throw new ScanReadError(`Point cloud ${link.id} is not a LAS file.`);
   const h = view(bytes);
   const minor = h.getUint8(25);
@@ -188,70 +199,298 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     }
   }
 
-  // The sample: one point per voxel, the first the file lists; the voxel doubles until the sample fits.
-  const unit = MM_PER_UNIT[link.units];
-  const basis = link.basis;
-  const turn = basis.kind === "stated" ? (basis.rotationDeg * Math.PI) / 180 : 0;
-  const cos = Math.cos(turn);
-  const sin = Math.sin(turn);
-  const tx = basis.kind === "stated" ? basis.translationMm.x : 0;
-  const ty = basis.kind === "stated" ? basis.translationMm.y : 0;
-  const tz = basis.kind === "stated" ? basis.translationMm.z : 0;
-  const cap = Math.max(100, Math.min(SCAN_LIMITS.samplePoints, Math.floor(limits.samplePoints ?? SCAN_LIMITS.samplePoints)));
-  let voxel = Math.max(SCAN_LIMITS.minVoxelMm, limits.voxelMm ?? 20);
-  // Retain the record offset through every grid change. Only the final representatives need colour decoding.
-  type Sample = [x: number, y: number, z: number, record: number];
-  let kept = new Map<string, Sample>();
-  const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / voxel)},${Math.floor(y / voxel)},${Math.floor(z / voxel)}`;
-  const rebucket = () => {
-    voxel *= 2;
-    const next = new Map<string, Sample>();
-    for (const p of kept.values()) {
-      const k = keyOf(p[0], p[1], p[2]);
-      if (!next.has(k)) next.set(k, p);
-    }
-    kept = next;
-  };
+  const sampler = new VoxelSampler(link, limits);
   for (let i = 0, at = dataAt; i < pointCount; i++, at += length) {
-    const fx = (h.getInt32(at, true) * (scale[0] ?? 0) + (offset[0] ?? 0)) * unit;
-    const fy = (h.getInt32(at + 4, true) * (scale[1] ?? 0) + (offset[1] ?? 0)) * unit;
-    const fz = (h.getInt32(at + 8, true) * (scale[2] ?? 0) + (offset[2] ?? 0)) * unit;
-    const x = fx * cos - fy * sin + tx;
-    const y = fx * sin + fy * cos + ty;
-    const z = fz + tz;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > SCAN_LIMITS.extentMm || Math.abs(y) > SCAN_LIMITS.extentMm || Math.abs(z) > SCAN_LIMITS.extentMm) {
-      throw new ScanReadError(`Point cloud ${link.id} lands more than 100 km from the model origin under the stated unit and basis. State a translation that brings it to the model.`);
-    }
-    const k = keyOf(x, y, z);
-    if (!kept.has(k)) {
-      kept.set(k, [x, y, z, at]);
-      while (kept.size > cap) rebucket();
-    }
+    sampler.add(
+      h.getInt32(at, true) * (scale[0] ?? 0) + (offset[0] ?? 0),
+      h.getInt32(at + 4, true) * (scale[1] ?? 0) + (offset[1] ?? 0),
+      h.getInt32(at + 8, true) * (scale[2] ?? 0) + (offset[2] ?? 0),
+      at,
+    );
   }
   const rgbAt = RGB_OFFSET[rawFormat];
-  const colorsRgb: number[] = [];
-  const points: number[] = [];
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const p of kept.values()) {
-    if (rgbAt !== undefined) {
-      // Use the high byte of each 16-bit channel. Leave near infrared and extra bytes alone.
-      const at = p[3] + rgbAt;
-      colorsRgb.push(h.getUint8(at + 1), h.getUint8(at + 3), h.getUint8(at + 5));
-    }
-    for (let axis = 0; axis < 3; axis++) {
-      const v = Math.round((p[axis] ?? 0) * 10) / 10;
-      points.push(v);
-      if (v < (min[axis] ?? 0)) min[axis] = v;
-      if (v > (max[axis] ?? 0)) max[axis] = v;
-    }
-  }
+  // Use the high byte of each 16-bit channel. Leave near infrared and extra bytes alone.
+  const sample = sampler.finish(rgbAt === undefined ? null : (record) => [h.getUint8(record + rgbAt + 1), h.getUint8(record + rgbAt + 3), h.getUint8(record + rgbAt + 5)]);
   return {
     linkId: link.id, label: link.label, digest: link.digest, format: "las", version: `1.${minor}`, pointFormat: rawFormat,
     units: link.units, basis: link.basis, synthetic: link.synthetic === true,
     crs: { records, wkt, interpreted: false },
-    pointCount, headerBounds: { min: headerMin, max: headerMax }, voxelMm: voxel, boundsMm: { min, max }, points,
-    ...(rgbAt !== undefined ? { colorsRgb } : {}),
+    pointCount, headerBounds: { min: headerMin, max: headerMax }, ...sample,
+  };
+}
+
+type Triple = [number, number, number];
+
+/**
+ * The sample every format shares: one point per voxel, the first the file lists; the voxel doubles until the sample
+ * fits. Each point is taken from the file's unit and frame into the model by the stated unit and basis. A record
+ * number (a byte offset) is kept with each point, so only the final representatives have their colour decoded.
+ */
+class VoxelSampler {
+  private readonly unit: number;
+  private readonly cos: number;
+  private readonly sin: number;
+  private readonly t: Triple;
+  private readonly cap: number;
+  private voxel: number;
+  private kept = new Map<string, [x: number, y: number, z: number, record: number]>();
+
+  constructor(private readonly link: ScanLink, limits: { readonly samplePoints?: number; readonly voxelMm?: number }) {
+    this.unit = MM_PER_UNIT[link.units];
+    const basis = link.basis;
+    const turn = basis.kind === "stated" ? (basis.rotationDeg * Math.PI) / 180 : 0;
+    this.cos = Math.cos(turn);
+    this.sin = Math.sin(turn);
+    this.t = basis.kind === "stated" ? [basis.translationMm.x, basis.translationMm.y, basis.translationMm.z] : [0, 0, 0];
+    this.cap = Math.max(100, Math.min(SCAN_LIMITS.samplePoints, Math.floor(limits.samplePoints ?? SCAN_LIMITS.samplePoints)));
+    this.voxel = Math.max(SCAN_LIMITS.minVoxelMm, limits.voxelMm ?? 20);
+  }
+
+  private keyOf(x: number, y: number, z: number): string {
+    return `${Math.floor(x / this.voxel)},${Math.floor(y / this.voxel)},${Math.floor(z / this.voxel)}`;
+  }
+
+  /** Adds one point in the file's own unit and frame. */
+  add(fileX: number, fileY: number, fileZ: number, record: number): void {
+    const fx = fileX * this.unit;
+    const fy = fileY * this.unit;
+    const fz = fileZ * this.unit;
+    const x = fx * this.cos - fy * this.sin + this.t[0];
+    const y = fx * this.sin + fy * this.cos + this.t[1];
+    const z = fz + this.t[2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || Math.abs(x) > SCAN_LIMITS.extentMm || Math.abs(y) > SCAN_LIMITS.extentMm || Math.abs(z) > SCAN_LIMITS.extentMm) {
+      throw new ScanReadError(`Point cloud ${this.link.id} lands more than 100 km from the model origin under the stated unit and basis. State a translation that brings it to the model.`);
+    }
+    const k = this.keyOf(x, y, z);
+    if (!this.kept.has(k)) {
+      this.kept.set(k, [x, y, z, record]);
+      while (this.kept.size > this.cap) this.rebucket();
+    }
+  }
+
+  private rebucket(): void {
+    this.voxel *= 2;
+    const next = new Map<string, [number, number, number, number]>();
+    for (const p of this.kept.values()) {
+      const k = this.keyOf(p[0], p[1], p[2]);
+      if (!next.has(k)) next.set(k, p);
+    }
+    this.kept = next;
+  }
+
+  /** The sample in model mm (to 0.1 mm), its box and spacing, and its colours when `colorOf` reads them. */
+  finish(colorOf: ((record: number) => readonly [number, number, number]) | null): Pick<ScanCloud, "voxelMm" | "boundsMm" | "points" | "colorsRgb"> {
+    const colorsRgb: number[] = [];
+    const points: number[] = [];
+    const min: Triple = [Infinity, Infinity, Infinity];
+    const max: Triple = [-Infinity, -Infinity, -Infinity];
+    for (const p of this.kept.values()) {
+      if (colorOf) colorsRgb.push(...colorOf(p[3]));
+      for (let axis = 0; axis < 3; axis++) {
+        const v = Math.round((p[axis] ?? 0) * 10) / 10;
+        points.push(v);
+        if (v < (min[axis] ?? 0)) min[axis] = v;
+        if (v > (max[axis] ?? 0)) max[axis] = v;
+      }
+    }
+    return { voxelMm: this.voxel, boundsMm: { min, max }, points, ...(colorOf ? { colorsRgb } : {}) };
+  }
+}
+
+/** How a PLY file's body is written. Big-endian binary is refused. */
+export type PlyEncoding = "ascii" | "binary_little_endian";
+
+interface PlyType {
+  readonly size: number;
+  readonly read: (v: DataView, at: number) => number;
+  /** For colour: 8 or 16 for an unsigned byte or short, 0 for a float in 0 to 1, null when it can't be a colour. */
+  readonly colorBits: 8 | 16 | 0 | null;
+}
+const PLY_TYPE_LIST: readonly (readonly [readonly string[], PlyType])[] = [
+  [["char", "int8"], { size: 1, read: (v, at) => v.getInt8(at), colorBits: null }],
+  [["uchar", "uint8"], { size: 1, read: (v, at) => v.getUint8(at), colorBits: 8 }],
+  [["short", "int16"], { size: 2, read: (v, at) => v.getInt16(at, true), colorBits: null }],
+  [["ushort", "uint16"], { size: 2, read: (v, at) => v.getUint16(at, true), colorBits: 16 }],
+  [["int", "int32"], { size: 4, read: (v, at) => v.getInt32(at, true), colorBits: null }],
+  [["uint", "uint32"], { size: 4, read: (v, at) => v.getUint32(at, true), colorBits: null }],
+  [["float", "float32"], { size: 4, read: (v, at) => v.getFloat32(at, true), colorBits: 0 }],
+  [["double", "float64"], { size: 8, read: (v, at) => v.getFloat64(at, true), colorBits: 0 }],
+];
+const PLY_TYPES: ReadonlyMap<string, PlyType> = new Map(PLY_TYPE_LIST.flatMap(([names, type]) => names.map((n) => [n, type] as const)));
+/** The integer types a list property's count may have. */
+const PLY_COUNT_TYPES: ReadonlySet<string> = new Set(["char", "int8", "uchar", "uint8", "short", "int16", "ushort", "uint16", "int", "int32", "uint", "uint32"]);
+const PLY_HEADER_BYTES = 65_536;
+const PLY_LINE_BYTES = 1024;
+const PLY_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+interface PlyProperty { readonly name: string; readonly type: PlyType; readonly list: boolean }
+interface PlyElement { readonly name: string; readonly count: number; readonly props: PlyProperty[] }
+
+/**
+ * Reads a PLY 1.0 point cloud (#5279, slice 2), written from the public PLY format: the `vertex` element's x, y and
+ * z, and red, green and blue when all three are there (unsigned bytes as they are, unsigned shorts by their high
+ * byte, floats from 0 to 1). ASCII and binary little-endian bodies are read. Refused, with the reason: big-endian
+ * binary, a malformed or over-long header, a mesh (any faces listed, with or without vertices), a file with no
+ * vertices, over the point limit, or one that ends early. The unit is never read from the file: a PLY file doesn't
+ * say it, and its comments are not read. Elements after the vertices are skipped; elements before them must have a
+ * fixed size.
+ */
+function readPlyCloud(bytes: Uint8Array, link: ScanLink, limits: { readonly samplePoints?: number; readonly voxelMm?: number }): ScanCloud {
+  const bad = (why: string) => new ScanReadError(`Point cloud ${link.id}: ${why}`);
+  const magic = String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0);
+  if (magic !== "ply\n" && (magic !== "ply\r" || bytes[4] !== 10)) throw new ScanReadError(`Point cloud ${link.id} is not a PLY file.`);
+
+  // The header: plain text lines up to end_header, in its first 64 KiB.
+  const lines: string[] = [];
+  const limit = Math.min(bytes.byteLength, PLY_HEADER_BYTES);
+  let dataAt = -1;
+  for (let at = 0; at < limit;) {
+    const nl = bytes.indexOf(10, at);
+    if (nl < 0 || nl >= limit) break;
+    let line = "";
+    for (let i = at; i < nl; i++) {
+      const c = bytes[i] ?? 0;
+      if (c > 126 || (c < 32 && c !== 9 && c !== 13)) throw bad("the PLY header is not plain text.");
+      line += String.fromCharCode(c);
+    }
+    at = nl + 1;
+    line = line.trim();
+    if (line === "end_header") { dataAt = at; break; }
+    lines.push(line);
+  }
+  if (dataAt < 0) throw bad("the PLY header has no end_header line in its first 64 KiB.");
+  let format: string | null = null;
+  let version = "";
+  const elements: PlyElement[] = [];
+  for (const line of lines.slice(1)) {
+    const w = line.split(/\s+/);
+    const keyword = w[0] ?? "";
+    if (keyword === "" || keyword === "comment" || keyword === "obj_info") continue;
+    if (keyword === "format") {
+      if (format !== null || elements.length || w.length !== 3) throw bad("the PLY header's format line is missing, repeated or malformed.");
+      format = w[1] ?? "";
+      version = w[2] ?? "";
+    } else if (keyword === "element") {
+      const count = Number(w[2]);
+      if (format === null) throw bad("the PLY header's format line is missing or not first.");
+      if (w.length !== 3 || !/^\d{1,15}$/.test(w[2] ?? "") || !Number.isSafeInteger(count)) throw bad("a PLY element line is malformed.");
+      if (elements.some((e) => e.name === w[1])) throw bad(`the PLY header lists element ${(w[1] ?? "").slice(0, 40)} twice.`);
+      elements.push({ name: w[1] ?? "", count, props: [] });
+    } else if (keyword === "property") {
+      const element = elements[elements.length - 1];
+      const list = w[1] === "list";
+      const typeName = list ? w[3] ?? "" : w[1] ?? "";
+      const type = PLY_TYPES.get(typeName);
+      const name = w[list ? 4 : 2] ?? "";
+      if (!element || w.length !== (list ? 5 : 3) || !type || (list && !PLY_COUNT_TYPES.has(w[2] ?? ""))) {
+        throw bad("a PLY property line is malformed.");
+      }
+      if (element.props.some((p) => p.name === name)) throw bad(`the PLY element ${element.name.slice(0, 40)} lists property ${name.slice(0, 40)} twice.`);
+      element.props.push({ name, type, list });
+    } else {
+      throw bad(`the PLY header has a line it can't read: ${keyword.slice(0, 40)}.`);
+    }
+  }
+  if (format === "binary_big_endian") throw new ScanReadError(`Point cloud ${link.id} is big-endian binary PLY. Only ASCII and binary little-endian PLY are read: convert it outside MutinyBIM and link that copy.`);
+  if ((format !== "ascii" && format !== "binary_little_endian") || version !== "1.0") throw bad("only PLY 1.0, ASCII or binary little-endian, is read.");
+  const encoding: PlyEncoding = format;
+  const faces = elements.filter((e) => (e.name === "face" || e.name === "tristrips") && e.count > 0).reduce((n, e) => n + e.count, 0);
+  if (faces > 0) throw new ScanReadError(`Point cloud ${link.id} is a PLY mesh: it lists ${faces} faces. A mesh is not read as a survey. Link the scan's points as a PLY or LAS point cloud.`);
+  const vertexAt = elements.findIndex((e) => e.name === "vertex");
+  const vertex = elements[vertexAt];
+  if (!vertex || vertex.count === 0) throw bad("the PLY file holds no vertex points.");
+  if (vertex.count > SCAN_LIMITS.points) throw bad("link a file with 1 to 10,000,000 points.");
+  if (vertex.props.some((p) => p.list)) throw bad("the PLY vertex element has a list property. Only single values are read.");
+  // Each vertex property, where it sits in a binary record, and which value it is on an ASCII line.
+  const fields = vertex.props.map((p, index) => ({ name: p.name, type: p.type, index, offset: vertex.props.slice(0, index).reduce((n, q) => n + q.type.size, 0) }));
+  type Field = (typeof fields)[number];
+  const field = (name: string): Field | undefined => fields.find((p) => p.name === name);
+  const fx = field("x");
+  const fy = field("y");
+  const fz = field("z");
+  if (!fx || !fy || !fz) throw bad("the PLY vertex element needs x, y and z properties.");
+  const red = field("red");
+  const green = field("green");
+  const blue = field("blue");
+  const rgb: readonly [Field, Field, Field] | null = red && green && blue ? [red, green, blue] : null;
+  if (rgb?.some((p) => p.type.colorBits === null)) throw bad("the PLY red, green and blue properties must be uchar, ushort, float or double.");
+  const before = elements.slice(0, vertexAt);
+  const colorByte = (type: PlyType, v: number): number => {
+    if (type.colorBits === 8) return v;
+    if (type.colorBits === 16) return v >> 8;
+    return Math.round(Math.min(1, Math.max(0, v)) * 255);
+  };
+  const headerMin: Triple = [Infinity, Infinity, Infinity];
+  const headerMax: Triple = [-Infinity, -Infinity, -Infinity];
+  const sampler = new VoxelSampler(link, limits);
+  const add = (x: number, y: number, z: number, record: number, index: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw bad(`PLY vertex ${index + 1} has a coordinate that isn't a finite number.`);
+    if (x < headerMin[0]) headerMin[0] = x;
+    if (y < headerMin[1]) headerMin[1] = y;
+    if (z < headerMin[2]) headerMin[2] = z;
+    if (x > headerMax[0]) headerMax[0] = x;
+    if (y > headerMax[1]) headerMax[1] = y;
+    if (z > headerMax[2]) headerMax[2] = z;
+    sampler.add(x, y, z, record);
+  };
+  let sample: ReturnType<VoxelSampler["finish"]>;
+  if (encoding === "binary_little_endian") {
+    const h = view(bytes);
+    const sizeOf = (e: PlyElement) => e.props.reduce((n, p) => n + p.type.size, 0);
+    let at = dataAt;
+    for (const e of before) {
+      if (e.props.some((p) => p.list)) throw bad(`the PLY element ${e.name.slice(0, 40)} before the vertices has a list property, so the vertices can't be found.`);
+      at += e.count * sizeOf(e);
+    }
+    const size = sizeOf(vertex);
+    if (size === 0 || at + vertex.count * size > bytes.byteLength) throw new ScanReadError(`Point cloud ${link.id} ends before its last point.`);
+    const value = (p: Field, record: number) => p.type.read(h, record + p.offset);
+    for (let i = 0, record = at; i < vertex.count; i++, record += size) add(value(fx, record), value(fy, record), value(fz, record), record, i);
+    sample = sampler.finish(rgb ? (record) => [colorByte(rgb[0].type, value(rgb[0], record)), colorByte(rgb[1].type, value(rgb[1], record)), colorByte(rgb[2].type, value(rgb[2], record))] : null);
+  } else {
+    let at = dataAt;
+    // The next line that isn't blank, as [start, end) byte offsets, or null at the end of the file.
+    const nextLine = (): readonly [number, number] | null => {
+      while (at < bytes.byteLength) {
+        const nl = bytes.indexOf(10, at);
+        const end = nl < 0 ? bytes.byteLength : nl;
+        const start = at;
+        at = end + 1;
+        for (let i = start; i < end; i++) {
+          const c = bytes[i] ?? 0;
+          if (c !== 32 && c !== 9 && c !== 13) return [start, end];
+        }
+      }
+      return null;
+    };
+    const values = (start: number, end: number, index: number): number[] => {
+      if (end - start > PLY_LINE_BYTES) throw bad(`PLY vertex ${index + 1} is on a line over ${PLY_LINE_BYTES} bytes.`);
+      const tokens = String.fromCharCode(...bytes.subarray(start, end)).trim().split(/\s+/);
+      if (tokens.length !== fields.length) throw bad(`PLY vertex ${index + 1} has ${tokens.length} values; the header lists ${fields.length}.`);
+      if (!tokens.every((t) => PLY_NUMBER.test(t))) throw bad(`PLY vertex ${index + 1} has a value that isn't a number.`);
+      return tokens.map(Number);
+    };
+    const of = (v: readonly number[], p: Field) => v[p.index] ?? Number.NaN;
+    const colorOk = (p: Field, v: number) => p.type.colorBits === 0 ? Number.isFinite(v) : Number.isInteger(v) && v >= 0 && v < 2 ** (p.type.colorBits ?? 0);
+    for (const e of before) for (let i = 0; i < e.count; i++) if (!nextLine()) throw new ScanReadError(`Point cloud ${link.id} ends before its last point.`);
+    for (let i = 0; i < vertex.count; i++) {
+      const line = nextLine();
+      if (!line) throw new ScanReadError(`Point cloud ${link.id} ends before its last point.`);
+      const v = values(line[0], line[1], i);
+      if (rgb && !rgb.every((p) => colorOk(p, of(v, p)))) throw bad(`PLY vertex ${i + 1} has a colour out of its type's range.`);
+      add(of(v, fx), of(v, fy), of(v, fz), line[0], i);
+    }
+    sample = sampler.finish(rgb ? (record) => {
+      const nl = bytes.indexOf(10, record);
+      const v = values(record, nl < 0 ? bytes.byteLength : nl, 0);
+      return [colorByte(rgb[0].type, of(v, rgb[0])), colorByte(rgb[1].type, of(v, rgb[1])), colorByte(rgb[2].type, of(v, rgb[2]))];
+    } : null);
+  }
+  return {
+    linkId: link.id, label: link.label, digest: link.digest, format: "ply", version, pointFormat: null, encoding,
+    units: link.units, basis: link.basis, synthetic: link.synthetic === true,
+    crs: { records: [], wkt: null, interpreted: false },
+    pointCount: vertex.count, headerBounds: { min: headerMin, max: headerMax }, ...sample,
   };
 }
 
@@ -298,6 +537,49 @@ export function writeLas12(pointsM: readonly (readonly [number, number, number])
     if (colorsRgb) {
       for (let c = 0; c < 3; c++) v.setUint16(at + 20 + 2 * c, (colorsRgb[i * 3 + c] ?? 0) * 257, true);
     }
+  });
+  return out;
+}
+
+/**
+ * Writes a PLY 1.0 point cloud from points in metres: for tests and the Showcase's synthetic scan. The vertices are
+ * `float` x, y, z (or `double`), with `uchar` red, green, blue when colours are given. No faces are written.
+ */
+export function writePly(
+  pointsM: readonly (readonly [number, number, number])[],
+  options: { readonly encoding?: PlyEncoding; readonly type?: "float" | "double"; readonly colorsRgb?: readonly number[]; readonly comment?: string } = {},
+): Uint8Array {
+  const { colorsRgb } = options;
+  if (colorsRgb && (colorsRgb.length !== pointsM.length * 3 || colorsRgb.some(c => !Number.isInteger(c) || c < 0 || c > 255))) {
+    throw new RangeError("Supply one RGB triple of bytes per point.");
+  }
+  const encoding = options.encoding ?? "binary_little_endian";
+  const type = options.type ?? "float";
+  const header = [
+    "ply",
+    `format ${encoding} 1.0`,
+    ...(options.comment ? [`comment ${options.comment.replace(/[^\x20-\x7e]/g, " ")}`] : []),
+    `element vertex ${pointsM.length}`,
+    ...["x", "y", "z"].map((a) => `property ${type} ${a}`),
+    ...(colorsRgb ? ["red", "green", "blue"].map((c) => `property uchar ${c}`) : []),
+    "end_header",
+    "",
+  ].join("\n");
+  if (encoding === "ascii") {
+    const body = pointsM.map((p, i) => [...p, ...(colorsRgb ? colorsRgb.slice(i * 3, i * 3 + 3) : [])].join(" ")).join("\n");
+    return new TextEncoder().encode(`${header}${body}\n`);
+  }
+  const head = new TextEncoder().encode(header);
+  const size = (type === "float" ? 12 : 24) + (colorsRgb ? 3 : 0);
+  const out = new Uint8Array(head.byteLength + pointsM.length * size);
+  out.set(head, 0);
+  const v = new DataView(out.buffer);
+  pointsM.forEach((p, i) => {
+    let at = head.byteLength + i * size;
+    for (let a = 0; a < 3; a++) {
+      if (type === "float") { v.setFloat32(at, p[a] ?? 0, true); at += 4; } else { v.setFloat64(at, p[a] ?? 0, true); at += 8; }
+    }
+    if (colorsRgb) for (let c = 0; c < 3; c++) v.setUint8(at + c, colorsRgb[i * 3 + c] ?? 0);
   });
   return out;
 }

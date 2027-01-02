@@ -67,7 +67,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.structuralWall`](#buildingstructuralwall): A structural concrete wall (class `struct.wall`; `kind: "stem"` makes it a stem wall) not tied to a footing.
 - [`building.alignWall`](#buildingalignwall): Moves an existing structural wall across its footing: `align` center, left or right (that face flush with the footing's edge), or `offset`, any distance from the footing's centerline (positive to the left of the footing's direction, negative to the right) that keeps the whole wall over the footing.
 - [`building.setWallSupport`](#buildingsetwallsupport): Stands an existing wall on a footing, or frees it. `footing` is the footing's id, or `null` to free the wall: it stays exactly where it is and records no footing. `associative` (default true) sets the base to the footing's top and keeps following it; `false` keeps the wall's elevation and only records the footing.
-- [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
+- [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest, its `format` (`las` or `ply`) and version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
 - [`building.scanOverlay`](#buildingscanoverlay): Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
@@ -3052,26 +3052,46 @@ export default defineScript({
 
 ## building.scanLinks
 
-The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. The local demo links the Showcase's synthetic scan as `showcase-scan`.
+The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest, its `format` (`las` or `ply`) and version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. Uncompressed LAS 1.2 to 1.4 and PLY point clouds (ASCII or binary little-endian, vertex x, y, z and optional red, green, blue) are read; a PLY mesh, one that lists faces, is refused. The local demo links the Showcase's synthetic scan as `showcase-scan` (LAS) and `showcase-scan-ply` (PLY).
 
 ```ts
 scanLinks(ctx: ScriptContext): readonly ScanLinkRead[]
 ```
 
-Topics: point cloud, scan, scan to model, LAS, linked reference, survey, existing conditions, units, coordinate system
+Topics: point cloud, scan, scan to model, LAS, PLY, linked reference, survey, existing conditions, units, coordinate system
 
-Search phrases: link a point cloud, read a laser scan, what scans are linked, point cloud units
+Search phrases: link a point cloud, read a laser scan, what scans are linked, point cloud units, link a PLY file, read a PLY point cloud
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+// SPDX-License-Identifier: Apache-2.0
+/** PLY point cloud: fit walls to the Showcase room's binary PLY copy and compare it with the LAS link, as on G-928. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, pointClouds: true },
+  // The host checks each linked file against its digest and sends a bounded sample with the run: the script opens no file.
+  reads: { pointClouds: ["showcase-scan-ply", "showcase-scan"] },
   parameters: {},
   run(ctx) {
-    ctx.report("Linked scans", building.scanLinks(ctx).map((s) => ({ link: s.link, units: s.units, basis: s.basis.kind, crs: s.crs.wkt ?? "none cited", points: s.pointCount, sample: s.samplePoints })));
+    const scans = building.scanLinks(ctx);
+    const ply = scans.find((s) => s.format === "ply");
+    if (!ply) {
+      ctx.report("PLY point cloud", "This host links no PLY point cloud named showcase-scan-ply to the model.");
+      return;
+    }
+    // Each file is read the same way: the stated unit and placement, the same voxel sample, the same cut and fit.
+    // The cut is 1.2 m above the model's zero, where the room's floor sits.
+    ctx.report("Linked scans by format", scans.map((s) => {
+      const cut = building.scanSlice(ctx, { link: s.link, at: units.m(1.2), thickness: units.mm(100) });
+      const walls = building.fitWalls(ctx, cut, { minLength: units.m(0.6), maxThickness: units.mm(400) });
+      return {
+        link: s.link, format: `${s.format.toUpperCase()} ${s.version}`, synthetic: s.synthetic, units: s.units,
+        points: s.pointCount, sample: s.samplePoints, spacingMm: Math.round(units.in_(s.sampleSpacing, "mm")),
+        wallCandidates: walls.length, twoFaceWalls: walls.filter((w) => w.thickness !== null).length,
+      };
+    }));
   },
 });
 ```
@@ -3080,7 +3100,7 @@ export default defineScript({
 
 ## building.scanOverlay
 
-Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres. For LAS scans with color, `colorsRgb` holds sRGB bytes in matching triples (0–255). The host has already applied the stated units and placement. Use `boundsMm` to check its position. Includes the same metadata as `building.scanLinks` and the same bounded sample (up to 60,000 points) used by `building.scanSlice`. Declare `reads: { pointClouds: true }` or the link ids. Read only. The script gets no file path and creates no model elements.
+Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres. For LAS or PLY scans with color, `colorsRgb` holds sRGB bytes in matching triples (0–255). The host has already applied the stated units and placement. Use `boundsMm` to check its position. Includes the same metadata as `building.scanLinks` and the same bounded sample (up to 60,000 points) used by `building.scanSlice`. Declare `reads: { pointClouds: true }` or the link ids. Read only. The script gets no file path and creates no model elements.
 
 ```ts
 scanOverlay(ctx: ScriptContext, spec: { readonly link: string }): ScanOverlay

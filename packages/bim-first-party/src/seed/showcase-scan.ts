@@ -73,9 +73,12 @@ export function syntheticScanPoints(): [number, number, number][] {
 /** The synthetic room written as a LAS 1.2 file: the fixture's bytes. */
 export function syntheticScanLas(): Uint8Array {
   const points = syntheticScanPoints();
-  // Make the wall, floor and ceiling samples easy to distinguish in the live overlay.
-  const colorsRgb = points.flatMap(([, , z]) => z < 0.1 ? [46, 163, 101] : z > 2.6 ? [238, 152, 33] : [51, 117, 211]);
-  return writeLas12(points, { generator: "MutinyBIM synthetic scan", colorsRgb });
+  return writeLas12(points, { generator: "MutinyBIM synthetic scan", colorsRgb: syntheticScanColors(points) });
+}
+
+/** The synthetic room's colours: blue walls, a green floor and an orange ceiling, easy to tell apart in the live overlay. */
+export function syntheticScanColors(points: readonly (readonly [number, number, number])[]): number[] {
+  return points.flatMap(([, , z]) => z < 0.1 ? [46, 163, 101] : z > 2.6 ? [238, 152, 33] : [51, 117, 211]);
 }
 
 /**
@@ -171,7 +174,8 @@ const DEVIATION_COLUMNS = [
   { key: "status", label: "RESULT" },
 ];
 
-function table(viewId: string, name: string, columns: readonly { key: string; label: string }[], rows: Record<string, string>[], footerNotes: string[]): Command {
+/** A static schedule view of a scan table's rows. */
+export function scanTable(viewId: string, name: string, columns: readonly { key: string; label: string }[], rows: Record<string, string>[], footerNotes: string[]): Command {
   return {
     type: "create_view", viewId, name, viewType: "schedule",
     props: {
@@ -194,11 +198,11 @@ export function showcaseScanToWallsSheet(): Command[] {
   const cloud = showcaseScanCloud();
   const candidates = showcaseScanCandidates(cloud);
   return [
-    table(CANDIDATES, "Wall candidates fitted to the scan at 1.2 m", CANDIDATE_COLUMNS, showcaseScanCandidateRows(candidates), [
+    scanTable(CANDIDATES, "Wall candidates fitted to the scan at 1.2 m", CANDIDATE_COLUMNS, showcaseScanCandidateRows(candidates), [
       `A 100 mm cut at 1.2 m above Level 1 through a ${cloud.points.length / 3}-point sample of the ${cloud.pointCount}-point file. Coordinates are in the model, after the stated placement.`,
       "Two faces a wall's thickness apart make one candidate on the line between them. CONFIDENCE scores the geometric fit from 0 to 1. Review both faces before placement.",
     ]),
-    table(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, [...showcaseScanDeviationRows(cloud, candidates), ...showcaseScanOverrunRow(cloud, candidates)], [
+    scanTable(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, [...showcaseScanDeviationRows(cloud, candidates), ...showcaseScanOverrunRow(cloud, candidates)], [
       "Each candidate as if placed from the floor to 2.7 m. A scan point counts for the wall whose face it is nearest, floor and ceiling left out.",
       "RESULT compares the largest distance with the tolerance. The east wall bows 12 mm at its middle in the scan, so the straight wall fitted to it is beyond 10 mm; a stray point near a corner can tip another.",
       "NOT MEASURED lists lengths over 250 mm with no scan point, from the wall's start. RESULT doesn't cover them. The last row draws one wall too long to show it.",

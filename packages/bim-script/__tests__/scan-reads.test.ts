@@ -5,7 +5,7 @@
  * script declares `reads.pointClouds`; the slice keeps it through its schema; without the read, the kit refuses.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { showcaseScanCloud } from "@permitzip/bim-first-party/seed";
+import { showcaseScanCloud, showcaseScanPlyCloud } from "@permitzip/bim-first-party/seed";
 import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
@@ -144,4 +144,18 @@ it("does not treat points on the chord as coverage of an arched wall", async () 
   // extends three metres outside the scanned room, so its middle is unseen.
   expect(report.walls[0]?.measuredMm).toBeLessThan(1000);
   expect(report.walls[0]?.unmeasured.some((u) => u.toMm - u.fromMm > 8000)).toBe(true);
+});
+
+it("keeps a PLY cloud through the runner schema and lists its format (#5279)", async () => {
+  const ply = showcaseScanPlyCloud();
+  const slice = modelSliceSchema.parse(sliceModel(model(), { levels: true, pointClouds: true }, [], SERVER_FEATURES, {}, { pointClouds: [cloud, ply] }));
+  expect(slice.pointClouds?.map((c) => [c.format, c.version, c.pointFormat, c.encoding])).toEqual([["las", "1.2", 2, undefined], ["ply", "1.0", null, "binary_little_endian"]]);
+  expect(modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...ply, format: "e57" }] }).success).toBe(false);
+  const script = defineScript({ kind: "layout", reads: { levels: true, pointClouds: true }, parameters: {}, run(ctx) {
+    const scan = building.scanLinks(ctx).find((s) => s.link === "showcase-scan-ply");
+    const cut = building.scanSlice(ctx, { link: "showcase-scan-ply", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
+    ctx.report("ply", { format: scan?.format, version: scan?.version, fits: building.fitWalls(ctx, cut).length });
+  } });
+  const output = (await withFeatures(() => runScript(script, { slice, values: {}, scriptHash: "sha256:scan-ply" }))) as ScriptOutput;
+  expect((output as { report?: { value: unknown }[] }).report?.[0]?.value).toEqual({ format: "ply", version: "1.0", fits: 6 });
 });

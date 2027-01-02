@@ -12,10 +12,10 @@ import { demoPointCloudLinks, localPointClouds } from "../src/local";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 
-it("sends the Showcase's synthetic scan, saying it is made up", async () => {
+it("sends the Showcase's synthetic scan as LAS and as PLY, saying it is made up", async () => {
   const provider = localPointClouds(demoPointCloudLinks(REPO_ROOT));
   const got = await provider({}, "p", "m", true);
-  expect(got.clouds.map((c) => [c.linkId, c.pointCount, c.synthetic])).toEqual([["showcase-scan", 16915, true]]);
+  expect(got.clouds.map((c) => [c.linkId, c.format, c.pointCount, c.synthetic])).toEqual([["showcase-scan", "las", 16915, true], ["showcase-scan-ply", "ply", 16915, true]]);
   expect(got.note).toMatch(/synthetic/);
 });
 

@@ -438,6 +438,7 @@ import { showcaseCadRevisionPairSheet } from "./showcase-cad-revision-pair";
 import { showcaseQuantityAllowanceSheet } from "./showcase-quantity-allowance";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
 import { showcaseScanToWallsSheet } from "./showcase-scan";
+import { showcaseScanFormatsOnSheet } from "./showcase-scan-ply";
 import { showcaseIfcRooms, showcaseIfcRoomsSheet } from "./showcase-ifc-rooms";
 import { showcaseIfcClassificationSheet } from "./showcase-ifc-classification";
 import { showcaseIfcClassificationImport, showcaseIfcClassificationImportSheet } from "./showcase-ifc-classification-import";
@@ -11274,6 +11275,8 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet G-928: a synthetic RGB point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the
   // cut and how far each would sit from the scan. Nothing is placed.
   m = runCmds(m, showcaseScanToWallsSheet());
+  // The same scan as a binary PLY link (#5279), listed beside the LAS on G-928 with the wall candidates each gives.
+  m = runCmds(m, showcaseScanFormatsOnSheet());
   // Sheet G-924 (#1933): a linked stair's code check at each stage: linked, brought in, and the link updated after that.
   m = runCmds(m, showcaseLinkedStairsSheet(m));
   // Sheet G-926: IFC files of chosen pieces (slabs, walls, rooms, ceilings, parts, run segments, fittings), written by the campus-ifc example.

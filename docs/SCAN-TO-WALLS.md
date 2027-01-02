@@ -11,6 +11,7 @@ A link is kept by the host, like a linked IFC model. The model stores no
 points. A link names:
 
 - the file, by its `sha384:` digest;
+- the file format the person states: `las` or `ply`;
 - the unit the person states: `m`, `mm`, `ft` or `us_ft`;
 - how the cloud sits in the model: the file's own origin, or a stated
   translation (mm) and rotation (degrees about z);
@@ -24,10 +25,39 @@ model's origin is refused: state a translation.
 
 ## The file
 
-This slice reads uncompressed LAS 1.2 to 1.4, point formats 0 to 10, up to
-250 MB and 10 million points. LAZ (compressed) is refused. No new dependency
-is added. A run gets a bounded sample: at most 60,000 points, thinned on a
-voxel grid that starts at 20 mm and doubles until the sample fits.
+This slice reads uncompressed LAS 1.2 to 1.4, point formats 0 to 10, and PLY
+point clouds, up to 250 MB and 10 million points. LAZ (compressed) is refused.
+No new dependency is added. A run gets a bounded sample: at most 60,000 points,
+thinned on a voxel grid that starts at 20 mm and doubles until the sample fits.
+Both formats share the same limits and sample.
+
+### PLY
+
+A PLY file is read when it is PLY 1.0, written as ASCII or binary
+little-endian. The reader takes the `vertex` element's `x`, `y` and `z`, in
+any numeric type. When `red`, `green` and `blue` are all there, they become
+the sample's colours: `uchar` as written, `ushort` by its high byte, and
+`float` or `double` from 0 to 1. Elements after the vertices are skipped.
+Elements before them must have a fixed size in a binary file.
+
+These are refused, with the reason:
+
+- big-endian binary PLY. Convert it to little-endian or ASCII outside MutinyBIM;
+- a mesh: a file that lists any faces, with or without its vertices. A mesh is
+  not a survey here (see the table below);
+- a file with no vertices, or over 10 million of them;
+- a malformed header: no `format` line first, an unknown line or type, a
+  repeated element or property, no `end_header` in the first 64 KiB, or a
+  vertex with no `x`, `y` or `z` or with a list property;
+- a body that ends early, a value that isn't a number, or a colour out of its
+  type's range.
+
+A PLY header has no unit, box or coordinate system. Its comments are not read:
+the person states the unit and placement as for LAS. `headerBounds` is the box
+of the file's points. The Showcase links the same synthetic room as a binary
+PLY copy (`packages/bim-script/examples/fixtures/scan-room-synthetic.ply`,
+link `showcase-scan-ply`). G-928 lists both files and the wall candidates each
+gives. Run `npm run example -- scan-ply`.
 
 ## Compare a local LAS file in 3D
 
@@ -101,8 +131,9 @@ Walls are placed through the normal check, preview and approval.
 ## On this computer
 
 The local tool server links the Showcase's synthetic room scan
-(`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) to every
-model it serves. A host passes its own links with `createLocalHost({
+(`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) and its PLY
+copy (`scan-room-synthetic.ply`, link `showcase-scan-ply`) to every model it
+serves. A host passes its own links with `createLocalHost({
 pointClouds })`. Set `target: { projectId, modelId }` on each custom file
 link. Other models, including working copies with different IDs, cannot
 read the file through this provider. An empty list links none.
@@ -112,9 +143,10 @@ read the file through this provider. An empty list links none.
 | Source | Today | What is kept |
 | --- | --- | --- |
 | Uncompressed LAS 1.2 to 1.4 | Linked, read by scripts | Digest, stated unit and placement, cited coordinate records, sample spacing |
+| PLY point cloud, ASCII or binary little-endian | Linked, read by scripts. Big-endian and meshes are refused | Digest, stated unit and placement, sample spacing, RGB when the file has it |
 | Vector plan (PDF, DWG or DXF) | Linked behind the model with `documents.linkCad`. `documents.checkUnderlayAlignment` compares placed walls with it | Its lines, layers and stated scale. A person or a script still places each wall |
 | A captured or photogrammetry mesh | Not linked and not measured | An imported mesh can be a part's shape. It is not a survey |
-| Gaussian splats, photos | Not read | Process them outside and link the points as LAS |
+| Gaussian splats, photos | Not read | Process them outside and link the points as LAS or PLY |
 
 A replaced file no longer matches its digest and is refused until it is linked
 again. The file's own accuracy is never known here: `residualMm`, the sample
@@ -127,6 +159,7 @@ one and names a source with rights to use it.
 
 - Showing the points in plan, section or on a printed sheet.
 - A stored deviation record on each placed wall.
-- LAZ, E57, PLY and CSV files.
+- LAZ, E57 and CSV files, and big-endian PLY.
+- Loading a PLY file in the live 3D preview (**Display → Point cloud**). It reads LAS only.
 - Saving or sharing the local preview as a persistent host link.
 - Curved walls, slabs, columns and openings.
