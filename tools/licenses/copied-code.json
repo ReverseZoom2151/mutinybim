@@ -462,7 +462,8 @@
       "source": "cloud2bim",
       "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
       "upstream": [
-        "aux_functions.py"
+        "aux_functions.py#create_hull_from_histogram",
+        "aux_functions.py#smooth_contour"
       ],
       "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
       "sha384": "658e2a555a45adbd0dfb13f19b4e81473027206839bbd1a300904e16809c9f8f93c1be6218d8c6ca9dde78a6f8dcdc1f",
