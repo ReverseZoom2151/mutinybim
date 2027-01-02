@@ -1632,7 +1632,10 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
       const seen = new Set<string>([canonicalJson([f.family ?? null, f.params ?? {}])]);
       const before: RunIssue[] = [];
       routingIssues(elements, f, settings, before);
+      // A shorter elbow must preserve whether the turn provides a water seal.
+      const trapped = f.family !== undefined && fittingFamily(f.family)?.pipe?.form === "trap";
       for (const { family: fam, params, lastResort } of tries) {
+        if ((fam.pipe?.form === "trap") !== trapped) continue;
         // An override can be longer than the same family's default. Deduplicate
         // by the resolved choice below so that default stays available.
         let made: RunFitting;

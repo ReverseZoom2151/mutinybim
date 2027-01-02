@@ -1,5 +1,8 @@
 import {
+  matchingPipeJoint,
+  pipeTrapDimensions,
   serviceOf,
+  specOfSize,
   transitionReason,
   type DirectionRule,
   type FittingChoice,
@@ -17,6 +20,7 @@ import {
   type PipeServiceOf,
   type RunSize,
 } from "@permitzip/bim-kernel";
+import { convert } from "@permitzip/bim-units";
 
 /**
  * Pipe fitting families as data: domestic water, drainage / waste / vent and
@@ -51,6 +55,15 @@ const GAS_STEEL: readonly PipeMaterial[] = ["black_steel", "steel"];
 const ALL_MATERIALS: readonly PipeMaterial[] = ["copper", "pex", "cpvc", "pp_r", "pvc", "abs", "cast_iron", "steel", "black_steel", "galvanized", "csst", "pe"];
 const ALL_JOINTS: readonly string[] = ["sweat", "press", "threaded", "no_hub", "hub_gasket", "solvent_weld", "pex_crimp", "pex_expansion", "fusion", "csst_mechanical"];
 
+function trapDimensions(nominalIn: number, reachIn: number, dipIn: number, inletAboveDipIn?: number) {
+  return {
+    nominalMm: convert(nominalIn, "in", "mm"),
+    reachMm: convert(reachIn, "in", "mm"),
+    dipMm: convert(dipIn, "in", "mm"),
+    ...(inletAboveDipIn !== undefined ? { inletAboveDipMm: convert(inletAboveDipIn, "in", "mm") } : {}),
+  };
+}
+
 const ANY: DirectionRule = { hv: true, vh: true, hh: true };
 
 function jointParam(joints: readonly string[]): FittingParamSpec {
@@ -81,7 +94,10 @@ function family(s: Spec): FittingFamily {
   if (s.info.form === "bend" && s.info.rOverD !== undefined) params.push(rOverDParam(s.info.rOverD, continuous ? 100 : 6));
   params.push(...(s.extra ?? []));
   if (s.info.form === "trap" && s.types.includes("elbow")) {
-    params.push({ ...takeoutParam, label: "Inlet take-out above arm (0: one outside diameter)" });
+    const label = s.info.trapDimensions?.some(d => d.inletAboveDipMm !== undefined)
+      ? "Inlet take-out above arm (0: catalog seat)"
+      : s.info.trapDimensions ? "Inlet take-out above arm" : "Inlet take-out above arm (0: one outside diameter)";
+    params.push({ ...takeoutParam, label });
   } else if (!continuous) params.push(takeoutParam);
   const isBranch = s.types.some((t) => t === "tee" || t === "wye");
   return {
@@ -431,6 +447,44 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
     },
     description: "Two branches leaving opposite sides of a pressure line at one point, where the line's tee is the generic one (fire protection, buried water). Generic proportions; check the product before ordering.",
   }),
+  // Charlotte Pipe, Cast Iron Dimensional Catalog (Nov 2026), p. 21, NH 42 standard P-trap, columns D and J (in).
+  // https://www.charlottepipe.com/uploads/documents/technical/DC-CI.pdf
+  family({
+    id: "dwv.no_hub_p_trap",
+    name: "No-hub cast iron P-trap",
+    trade: "No-hub cast iron P-trap",
+    types: ["elbow"],
+    angles: "90",
+    loss: "not_calculated",
+    info: dwv("trap", {
+      services: ["drainage"], materials: ["cast_iron"], joints: ["no_hub"],
+      direction: { vh: true, hv: false, hh: false },
+      requiresMatchingJoint: true,
+      trapDimensions: [trapDimensions(2, 7.5, 4), trapDimensions(3, 9, 5.5), trapDimensions(4, 10.5, 6.5)],
+    }),
+    description: "Replaces the turn below a vertical tailpiece on a 2, 3 or 4 inch no-hub drain. The inlet face starts at arm height. Verify its take-out, couplings and water seal with the selected product.",
+  }),
+  // Charlotte Pipe, PVC and ABS DWV Dimensional Catalog (Apr 2026), p. 57, 706 X hub x hub, A/B/C (in).
+  // https://www.charlottepipe.com/uploads/documents/technical/Plastic_Pipe_Fittings_DC-DWV609.pdf
+  family({
+    id: "dwv.pvc_p_trap",
+    name: "PVC DWV P-trap",
+    trade: "PVC DWV P-trap, hub × hub",
+    types: ["elbow"],
+    angles: "90",
+    loss: "not_calculated",
+    info: dwv("trap", {
+      services: ["drainage"], materials: ["pvc"], joints: ["solvent_weld"],
+      direction: { vh: true, hv: false, hh: false },
+      requiresMatchingJoint: true,
+      trapDimensions: [
+        trapDimensions(2, 6 + 19 / 32, 4.75, 2.25),
+        trapDimensions(3, 8 + 15 / 16, 6 + 27 / 32, 3 + 1 / 16),
+        trapDimensions(4, 11 + 13 / 64, 8 + 3 / 16, 3 + 11 / 16),
+      ],
+    }),
+    description: "Replaces the turn below a vertical tailpiece on a 2, 3 or 4 inch PVC DWV drain. Both sockets take solvent welds. Verify the water seal and insertion depths with the selected product.",
+  }),
 ];
 
 // ------------------------------------------------------------------ slot defaults
@@ -523,7 +577,7 @@ function slotDefaults(): ReadonlyMap<string, FittingSlotDefault[]> {
 
 // ------------------------------------------------------------------ fit rules and labels
 
-function inchesOf(size: Extract<RunSize, { shape: "pipe" }>): number {
+function inchesOf(size: { readonly nominalMm: number }): number {
   return Math.round((size.nominalMm / 25.4) * 1000) / 1000;
 }
 
@@ -558,6 +612,15 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
     if (s.shape !== "pipe") continue;
     if (!info.materials.includes(s.material)) return `${family.name} isn't made for ${s.material.replace(/_/g, " ")} pipe`;
     const inches = inchesOf(s);
+    if (info.trapDimensions && !pipeTrapDimensions(info, s.nominalMm)) {
+      return `${family.name} has no dimensions for this size. Choose ${info.trapDimensions.map(row => inchesOf(row) + '"').join(", ")}.`;
+    }
+    if (info.requiresMatchingJoint) {
+      const product = specOfSize(s);
+      if (!product || !matchingPipeJoint(info.joints, product)) {
+        return `${family.name} requires a matching ${info.joints.map(j => j.replace(/_/g, "-")).join(" or ")} joint at every port.`;
+      }
+    }
     if (info.sizesIn?.min !== undefined && inches < info.sizesIn.min - 1e-6) return `${family.name} is made ${info.sizesIn.min}" and larger; this is ${inches}"`;
     if (info.sizesIn?.max !== undefined && inches > info.sizesIn.max + 1e-6) return `${family.name} is made up to ${info.sizesIn.max}"; this is ${inches}"`;
   }
