@@ -1,3 +1,6 @@
+/** @jest-environment node */
+import { readFileSync } from "node:fs";
+import { computeSha384Digest } from "../app-adapter";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "@jest/globals";
 import {
@@ -43,13 +46,22 @@ class FakeChild extends EventEmitter implements HelperChild {
   }
 }
 
-function fakeSpawn(script: Script): { spawn: SpawnHelper; calls: { command: string; args: readonly string[]; options: HelperSpawnOptions }[]; children: FakeChild[] } {
+const handshake = { protocol: 1, rules: ["read_tree"] };
+const hello = JSON.stringify(handshake) + "\n";
+const helper = {
+  name: "Fixture", version: "1", executable: __filename, cwd: __dirname,
+  binary: { kind: "pinned" as const, sha384: computeSha384Digest(readFileSync(__filename)) },
+  args: [], handshake,
+};
+
+function fakeSpawn(script: Script, greeting = hello): { spawn: SpawnHelper; calls: { command: string; args: readonly string[]; options: HelperSpawnOptions }[]; children: FakeChild[] } {
   const calls: { command: string; args: readonly string[]; options: HelperSpawnOptions }[] = [];
   const children: FakeChild[] = [];
   const spawn: SpawnHelper = (command, args, options) => {
     calls.push({ command, args, options });
     const child = new FakeChild(script);
     children.push(child);
+    if (greeting) queueMicrotask(() => child.stdout.emit("data", Buffer.from(greeting)));
     return child;
   };
   return { spawn, calls, children };
@@ -61,7 +73,7 @@ const env = { SystemRoot: "C:\\Windows" };
 describe("one operation per helper process (#3525)", () => {
   it("runs each request on its own process, with one spare started ahead", async () => {
     const fake = fakeSpawn(echo);
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn });
     expect(fake.children).toHaveLength(1);
     await expect(pool.run({ op: "list_windows" })).resolves.toEqual({
       ok: true,
@@ -84,7 +96,7 @@ describe("one operation per helper process (#3525)", () => {
       if (calls === 1) return; // the first helper hangs
       echo(request, child);
     });
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, timeoutMs: 20 });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, timeoutMs: 20 });
     await expect(pool.run({ op: "read_tree" })).resolves.toMatchObject({ ok: false, code: "timeout" });
     expect(fake.children[0]?.killed).toBe(true);
     await expect(pool.run({ op: "read_tree" })).resolves.toMatchObject({ ok: true });
@@ -97,7 +109,7 @@ describe("one operation per helper process (#3525)", () => {
 
   it.each(["stdin", "stdout", "stderr"] as const)("turns asynchronous %s errors into refusals", async (pipe) => {
     const fake = fakeSpawn((_request, child) => child[pipe].emit("error", new Error("EPIPE")));
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, keepSpare: false });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, keepSpare: false });
     await expect(pool.run({ op: "x" })).resolves.toMatchObject({ ok: false, code: "helper_failed" });
     expect(fake.children[0]?.killed).toBe(true);
     // A delayed stream error from an already closed operation must be consumed too.
@@ -106,8 +118,9 @@ describe("one operation per helper process (#3525)", () => {
 
   it("limits an idle spare before any input and recovers on its replacement", async () => {
     const fake = fakeSpawn(echo);
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, maxReplyBytes: 1024 });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, maxReplyBytes: 1024 });
     const spare = fake.children[0];
+    await Promise.resolve();
     spare?.stdout.emit("data", Buffer.alloc(1024));
     expect(spare?.killed).toBe(false);
     spare?.stdout.emit("data", Buffer.alloc(1));
@@ -121,17 +134,47 @@ describe("one operation per helper process (#3525)", () => {
 
   it("refuses a helper that answers but does not exit, at the timeout", async () => {
     const fake = fakeSpawn((_request, child) => child.stdout.emit("data", Buffer.from('{"ok":true}\n')));
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, timeoutMs: 20, keepSpare: false });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, timeoutMs: 20, keepSpare: false });
     await expect(pool.run({ op: "x" })).resolves.toMatchObject({ ok: false, code: "timeout" });
     expect(fake.children[0]?.killed).toBe(true);
   });
 
+  it("sends nothing before the full matching handshake, even across chunks", async () => {
+    const fake = fakeSpawn(echo, "");
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, keepSpare: false });
+    const result = pool.run({ op: "x" });
+    const child = fake.children[0];
+    child?.stdout.emit("data", Buffer.from(hello.trim()));
+    expect(child?.requestBytes).toHaveLength(0);
+    child?.stdout.emit("data", Buffer.from("\n"));
+    await expect(result).resolves.toMatchObject({ ok: true });
+  });
+
+  it.each(['{"protocol":2,"rules":["read_tree"]}\n', '{"protocol":1,"rules":[]}\n', hello + "{}\n", "x".repeat(65537)])(
+    "refuses a mismatched, additional or oversized handshake before sending anything",
+    async (greeting) => {
+      const fake = fakeSpawn(echo, greeting);
+      const pool = new HelperPool({ helper, env, spawn: fake.spawn, keepSpare: false });
+      await expect(pool.run({})).resolves.toMatchObject({ code: "helper_protocol_mismatch" });
+      expect(fake.children[0]?.requestBytes).toHaveLength(0);
+      expect(fake.children[0]?.killed).toBe(true);
+    },
+  );
+
+  it("never starts a helper whose digest changed", async () => {
+    const fake = fakeSpawn(echo);
+    const changed = { ...helper, binary: { ...helper.binary, sha384: computeSha384Digest(Buffer.of(0)) } };
+    const pool = new HelperPool({ helper: changed, env, spawn: fake.spawn });
+    await expect(pool.run({})).resolves.toMatchObject({ code: "start_failed" });
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("refuses after close, and reports a failed start", async () => {
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fakeSpawn(echo).spawn });
+    const pool = new HelperPool({ helper, env, spawn: fakeSpawn(echo).spawn });
     pool.close();
     await expect(pool.run({})).resolves.toMatchObject({ ok: false, code: "pool_closed" });
     const broken = new HelperPool({
-      command: "helper.exe",
+      helper,
       env,
       keepSpare: false,
       spawn: () => {
@@ -143,16 +186,19 @@ describe("one operation per helper process (#3525)", () => {
 });
 
 describe("no console window, no shell, no inherited environment (#3525)", () => {
-  it("starts every helper hidden, without a shell, with exactly the given environment", async () => {
+  it("starts every helper hidden, without a shell, with only approved variables from the given environment", async () => {
     const before = process.env["MUTINY_TEST_SECRET"];
     process.env["MUTINY_TEST_SECRET"] = "must-not-leak";
     try {
       const fake = fakeSpawn(echo);
-      const pool = new HelperPool({ command: "helper.exe", args: ["-NoProfile"], env, spawn: fake.spawn });
+      const pool = new HelperPool({ helper: { ...helper, args: ["-NoProfile"] }, env: { ...env, SECRET: "hidden" }, spawn: fake.spawn });
       await pool.run({ op: "list_windows" });
       pool.close();
       for (const call of fake.calls) {
-        expect(call.options).toEqual({ windowsHide: true, shell: false, stdio: ["pipe", "pipe", "pipe"], env });
+        expect(call.options).toEqual({
+          windowsHide: true, shell: false, stdio: ["pipe", "pipe", "pipe"], cwd: __dirname,
+          env: { ...(process.platform === "win32" ? env : {}), DO_NOT_TRACK: "1" },
+        });
         expect(call.args).toEqual(["-NoProfile"]);
       }
       expect(JSON.stringify(fake.calls)).not.toContain("must-not-leak");
@@ -173,7 +219,7 @@ describe("no console window, no shell, no inherited environment (#3525)", () => 
 describe("UTF-8 JSON lines (#3525)", () => {
   it("keeps non-ASCII names intact both ways", async () => {
     const fake = fakeSpawn(echo);
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, keepSpare: false });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, keepSpare: false });
     const result = await pool.run({ title: "Détail – Façade 東" });
     expect(result).toMatchObject({ ok: true, reply: { echoed: { title: "Détail – Façade 東" } } });
     expect(fake.children[0]?.requestBytes[0]).not.toBe(0xef);
@@ -195,7 +241,7 @@ describe("UTF-8 JSON lines (#3525)", () => {
 
   it("refuses a reply over the size cap and ends the process", async () => {
     const fake = fakeSpawn((_r, child) => child.stdout.emit("data", Buffer.alloc(2048, 0x61)));
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, maxReplyBytes: 1024, keepSpare: false });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, maxReplyBytes: 1024, keepSpare: false });
     await expect(pool.run({})).resolves.toMatchObject({ ok: false, code: "output_too_large" });
     expect(fake.children[0]?.killed).toBe(true);
   });
@@ -205,7 +251,7 @@ describe("UTF-8 JSON lines (#3525)", () => {
       child.stderr.emit("data", Buffer.from("Access denied reading window 'Payroll 2027'"));
       child.reply('{"ok":true}\n', 1);
     });
-    const pool = new HelperPool({ command: "helper.exe", env, spawn: fake.spawn, keepSpare: false });
+    const pool = new HelperPool({ helper, env, spawn: fake.spawn, keepSpare: false });
     const result = await pool.run({});
     expect(result).toMatchObject({ ok: false, code: "helper_failed", stderrBytes: 43 });
     expect(JSON.stringify(result)).not.toContain("Payroll");

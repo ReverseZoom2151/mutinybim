@@ -16,10 +16,10 @@
 //    spare process is started ahead of time, so a call waits only for its own
 //    work, and a new spare is started as soon as one is taken.
 // 2. **No console window and no shell.** Every start uses `windowsHide: true`
-//    and `shell: false`. The environment is exactly what the caller passes:
-//    nothing is inherited from this process.
+//    and `shell: false`. Only allow-listed variables from the supplied
+//    environment reach the child. Each launch checks the binary pin.
 // 3. **UTF-8 JSON lines.** The request is one JSON line in UTF-8 on stdin,
-//    with no byte order mark, and stdin is closed. The reply is exactly one
+//    after the helper identifies its protocol and rules. Stdin is closed. The reply is exactly one
 //    JSON line on stdout. A byte order mark, bytes that are not UTF-8, a
 //    second line, a reply cut short, output over the size cap, or no reply
 //    before the timeout all refuse with a named code, and the process is
@@ -29,10 +29,13 @@
 // caller checks it with its own schema. Stderr is counted, never returned,
 // since a helper's error text can hold window titles. The wrapper reads
 // nothing from the screen itself; the helper script, its probes and a live
-// run are later slices. The environment and the pinned program come from the
-// caller, so the allow-listed launch plan from the helper process rules
-// (#3510) can supply them.
+// run are later slices. The caller supplies the program and environment.
+// The shared launch plan and handshake checks enforce #3510.
 
+import {
+  HELPER_HANDSHAKE_MAX_BYTES, checkHelperHandshake, planHelperLaunch,
+  type HelperSpec, type HelperHandshake, type HelperBinary,
+} from "./helper-launch";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn } from "node:child_process";
 
@@ -65,6 +68,7 @@ export type SpawnHelper = (command: string, args: readonly string[], options: He
 export const HELPER_REFUSAL_CODES = [
   "pool_closed",
   "bad_request",
+  "helper_protocol_mismatch",
   "start_failed",
   "timeout",
   "output_too_large",
@@ -82,11 +86,10 @@ export type HelperResult =
   | { readonly ok: false; readonly code: HelperRefusalCode; readonly detail: string; readonly stderrBytes: number };
 
 export interface HelperPoolOptions {
-  readonly command: string;
-  readonly args?: readonly string[];
-  /** The helper's whole environment. Nothing else is passed. */
+  /** The desktop helper must be pinned and identify itself before receiving any request. */
+  readonly helper: HelperSpec & { readonly binary: Extract<HelperBinary, { kind: "pinned" }>; readonly handshake: HelperHandshake };
+  /** Only allow-listed keys are forwarded. Never inherit the parent by default. */
   readonly env: Readonly<Record<string, string>>;
-  readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly maxReplyBytes?: number;
   /** Start a spare process ahead of the first call. On by default. */
@@ -192,12 +195,16 @@ interface Started {
   exitCode: number | null;
   refused?: Extract<HelperResult, { ok: false }>;
   stopped?: boolean;
+  ready?: boolean;
+  sent?: boolean;
+  startupTimer?: NodeJS.Timeout;
   readonly events: EventEmitter;
 }
 
 function stop(started: Started): void {
   if (started.stopped || started.exited) return;
   started.stopped = true;
+  clearTimeout(started.startupTimer);
   started.chunks.length = 0;
   started.child.kill("SIGKILL");
 }
@@ -208,9 +215,8 @@ function toBytes(chunk: unknown): Uint8Array {
 }
 
 export class HelperPool {
-  private readonly command: string;
-  private readonly args: readonly string[];
-  private readonly options: HelperSpawnOptions;
+  private readonly helper: HelperPoolOptions["helper"];
+  private readonly env: HelperPoolOptions["env"];
   private readonly timeoutMs: number;
   private readonly maxReplyBytes: number;
   private readonly keepSpare: boolean;
@@ -221,9 +227,8 @@ export class HelperPool {
   started = 0;
 
   constructor(options: HelperPoolOptions) {
-    this.command = options.command;
-    this.args = [...(options.args ?? [])];
-    this.options = helperSpawnOptions(options.env, options.cwd);
+    this.helper = structuredClone(options.helper);
+    this.env = { ...options.env };
     this.timeoutMs = Math.min(MAX_HELPER_TIMEOUT_MS, Math.max(1, Math.floor(options.timeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS)));
     const max = options.maxReplyBytes ?? DEFAULT_MAX_REPLY_BYTES;
     if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError("Expected a positive helper byte limit.");
@@ -234,9 +239,15 @@ export class HelperPool {
   }
 
   private start(): Started | undefined {
+    // Recheck the executable on every start, including a replacement spare.
+    if (this.helper?.binary?.kind !== "pinned") return undefined;
+    const plan = planHelperLaunch(this.helper, { env: this.env });
+    if (plan.outcome === "refuse" || plan.handshake === null) return undefined;
+    const handshake = plan.handshake;
     let child: HelperChild;
     try {
-      child = this.spawnHelper(this.command, this.args, this.options);
+      // Keep stderr piped to count bytes without ever recording its contents.
+      child = this.spawnHelper(plan.command, plan.args, helperSpawnOptions(plan.options.env, plan.options.cwd));
     } catch {
       return undefined;
     }
@@ -249,6 +260,7 @@ export class HelperPool {
       stop(started);
       started.events.emit("exit");
     };
+    started.startupTimer = setTimeout(() => refuse("timeout", "The helper did not identify itself in time."), this.timeoutMs);
     const streamFailed = (): void => refuse("helper_failed", "A helper pipe failed.");
     child.stdin?.on("error", streamFailed);
     child.stdout?.on("error", streamFailed);
@@ -257,6 +269,28 @@ export class HelperPool {
       if (started.stopped || started.exited) return;
       const bytes = toBytes(chunk);
       if (bytes.length === 0) return;
+      if (!started.ready) {
+        if (bytes.length > HELPER_HANDSHAKE_MAX_BYTES - started.bytes) {
+          return refuse("helper_protocol_mismatch", "The helper handshake was too long.");
+        }
+        started.chunks.push(bytes);
+        started.bytes += bytes.length;
+        if (!bytes.includes(10)) return;
+        let line: string;
+        try {
+          line = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(concat(started.chunks, started.bytes));
+        } catch {
+          return refuse("helper_protocol_mismatch", "The handshake is not valid UTF-8.");
+        }
+        const result = checkHelperHandshake(line, handshake);
+        if (result.outcome === "refuse") return refuse("helper_protocol_mismatch", result.detail);
+        clearTimeout(started.startupTimer);
+        started.bytes = 0;
+        started.chunks.length = 0;
+        started.ready = true;
+        started.events.emit("ready");
+        return;
+      }
       if (bytes.length > this.maxReplyBytes - started.bytes) {
         refuse("output_too_large", `The reply is over ${this.maxReplyBytes} bytes.`);
         return;
@@ -269,6 +303,7 @@ export class HelperPool {
       started.stderrBytes += toBytes(chunk).length;
     });
     child.on("close", (code) => {
+      clearTimeout(started.startupTimer);
       started.exited = true;
       started.exitCode = code;
       started.events.emit("exit");
@@ -320,6 +355,7 @@ export class HelperPool {
       const check = (): void => {
         if (current.refused) return finish(current.refused);
         if (!current.exited) return;
+        if (!current.sent) return refuse("helper_protocol_mismatch", "The helper closed before receiving the request.");
         const decoded = decodeHelperReply(concat(current.chunks, current.bytes));
         if (!decoded.ok) {
           refuse(decoded.code, decoded.detail);
@@ -334,14 +370,19 @@ export class HelperPool {
       current.events.on("data", check);
       current.events.on("exit", check);
 
-      try {
-        current.child.stdin?.write(encoded.bytes);
-        current.child.stdin?.end();
-      } catch {
-        refuse("helper_failed", "The request could not be written to the helper.");
-        return;
-      }
-      check();
+      const submit = (): void => {
+        if (settled || current.sent) return;
+        if (current.bytes !== 0) return refuse("extra_output", "The helper wrote output before the request.");
+        current.sent = true;
+        try {
+          current.child.stdin?.write(encoded.bytes);
+          current.child.stdin?.end();
+        } catch {
+          refuse("helper_failed", "The request could not be written to the helper.");
+        }
+      };
+      if (current.ready) submit();
+      else current.events.once("ready", submit);
     });
   }
 
