@@ -26,6 +26,10 @@ export { problemNote, redactSecrets, SAME_ERROR_LIMIT, type AgentProblem } from 
 export {
   DEFAULT_HISTORY_BYTES, DEFAULT_MAX_HISTORY_SEARCHES, HISTORY_INSTRUCTION, HISTORY_SEARCHES_USED_UP, historySearchesIn, mayBeHistorySearch, TrimmedHistory,
 } from "./history";
+export {
+  REFERENCE_HITS_DEFAULT, REFERENCE_HITS_LABEL, REFERENCE_HITS_MAX, REFERENCE_HITS_TOKENS_DEFAULT, REFERENCE_HITS_TOKENS_MAX, REFERENCE_SEARCH_MAX_CHARS,
+  referenceHitLines, referenceHitsBlock, referenceHitsSettings, referenceSearchFor, type AgentReferenceHits, type ReferenceHitsOption,
+} from "./reference-hits";
 export { CHARS_PER_TOKEN, DEFAULT_PROMPT_GROWTH_RATIO, messagesChars, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export {

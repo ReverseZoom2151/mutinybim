@@ -30,8 +30,9 @@ import { problemNote, ProblemList, redactSecrets, SAME_ERROR_LIMIT, type AgentPr
 import {
   DEFAULT_HISTORY_BYTES, DEFAULT_MAX_HISTORY_SEARCHES, HISTORY_INSTRUCTION, HISTORY_SEARCHES_USED_UP, historySearchesIn, mayBeHistorySearch, TrimmedHistory,
 } from "./history";
-import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
+import { CHARS_PER_TOKEN, DEFAULT_PROMPT_GROWTH_RATIO, messagesChars, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 import { RunRecorder, sha384Of, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
+import { referenceHitsBlock, referenceHitsSettings, referenceSearchFor, type AgentReferenceHits, type ReferenceHitsOption } from "./reference-hits";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -108,6 +109,8 @@ export interface AgentResult {
   readonly promptWarnings: readonly string[];
   /** The run's record (run-record.ts), only when the options asked for one. */
   readonly record?: AgentRunRecord;
+  /** The reference hits the plan call was sent, only when the options asked for them (referenceHits). */
+  readonly referenceHits?: AgentReferenceHits;
 }
 
 export interface AgentOptions {
@@ -121,6 +124,13 @@ export interface AgentOptions {
   readonly maxSteps?: number;
   /** false: no plan call. */
   readonly plan?: boolean;
+  /**
+   * Send the best bim_script_reference search hits for the task with the plan call (reference-hits.ts): a kind, a name
+   * and one line each, labelled as reference data, at most `hits` (default 5) within `maxTokens` estimated tokens
+   * (default 300; characters / 4, as #1213 counts tool guidance) and the room left under promptGrowthAlert.chars.
+   * Lower-ranked hits are dropped first; when none fits, none is sent. Off by default; no plan call, no hits.
+   */
+  readonly referenceHits?: boolean | ReferenceHitsOption;
   /** Output tokens per LLM call at most (default 16,000; the profile may clamp it lower). Budgets count it in advance. */
   readonly maxOutputTokens?: number;
   /** Longest tool answer passed to the LLM, in characters (default 12,000). */
@@ -450,6 +460,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
   let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
+  const hitSettings = referenceHitsSettings(options.referenceHits);
+  let referenceHits: AgentReferenceHits | undefined;
 
   const stopOutcome = () => library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
     ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
@@ -464,7 +476,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
     return {
       status, reason, message, problems: [...problems.items], steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans,
-      promptSizes: prompts?.sizes ?? [], promptWarnings: prompts?.warnings ?? [],
+      promptSizes: prompts?.sizes ?? [], promptWarnings: prompts?.warnings ?? [], ...(referenceHits ? { referenceHits } : {}),
     };
   };
 
@@ -480,6 +492,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
     if (alert && (!(Number.isFinite(alert.ratio) && alert.ratio > 1) || (alert.chars !== undefined && !(Number.isSafeInteger(alert.chars) && alert.chars > 0)))) {
       return end("failed", "error", "promptGrowthAlert needs a ratio above 1 and, when given, a positive whole number of chars.");
     }
+    if (typeof hitSettings === "string") return end("failed", "error", hitSettings);
     specs = await tools.list();
   } catch (err) {
     problems.add("tool", `the core tools could not be listed (${err instanceof Error ? err.message : String(err)})`);
@@ -590,8 +603,42 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
     }
   }
 
+  /**
+   * The reference hits for the plan call, or nothing. The loop asks the reference tool itself, once, before any LLM
+   * call; a failed or empty search only means the plan call goes without hits.
+   */
+  async function planHits(planMessages: readonly LlmMessage[]): Promise<LlmMessage | null> {
+    if (!hitSettings || typeof hitSettings === "string") return null;
+    const skip = (why: string) => {
+      referenceHits = { sent: [], dropped: 0, estimatedTokens: 0, skipped: why };
+      emit({ type: "tool", step: steps, tool: AGENT_TOOLS.reference, line: `reference hits: none sent with the plan, ${why}` });
+      return null;
+    };
+    if (!offered.has(AGENT_TOOLS.reference)) return skip(`${AGENT_TOOLS.reference} is not offered`);
+    const search = referenceSearchFor(options.task);
+    if (!search) return skip("the task has no words to search for");
+    // The run's prompt size limit, when it has one, comes first: the hits take only the room the plan call leaves.
+    const room = alert?.chars === undefined ? Infinity
+      : alert.chars - 1 - (prompts as PromptWatch).fixed - messagesChars(planMessages);
+    const maxChars = Math.min(hitSettings.maxTokens * CHARS_PER_TOKEN, room);
+    let answer: ToolAnswer;
+    try {
+      answer = await tools.call(AGENT_TOOLS.reference, { search }, undefined, options.signal);
+    } catch (err) {
+      return skip(`the search failed (${redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 200)})`);
+    }
+    if (answer.isError) return skip("the search answered with an error");
+    const block = referenceHitsBlock(answer.body, hitSettings.hits, maxChars);
+    referenceHits = block.result;
+    emit({ type: "tool", step: steps, tool: AGENT_TOOLS.reference, line: block.text
+      ? `reference hits: ${block.result.sent.length} sent with the plan (about ${block.result.estimatedTokens} tokens)${block.result.dropped ? `, ${block.result.dropped} left out` : ""}`
+      : `reference hits: none sent with the plan, ${block.result.skipped}` });
+    return block.text ? user(block.text) : null;
+  }
+
   if (options.plan !== false && maxSteps > 1) {
-    const reply = await call(AGENT_TASK_CLASSES.plan, { toolChoice: "none", messages: [...messages, user(PLAN_INSTRUCTION)] });
+    const hits = await planHits([...messages, user(PLAN_INSTRUCTION)]);
+    const reply = await call(AGENT_TASK_CLASSES.plan, { toolChoice: "none", messages: [...messages, ...(hits ? [hits] : []), user(PLAN_INSTRUCTION)] });
     if ("status" in reply) return reply;
     const plan = forLoop(reply.text) ? "" : reply.text;
     if (plan) emit({ type: "text", step: steps, line: plan });

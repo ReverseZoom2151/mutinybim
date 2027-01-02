@@ -60,7 +60,8 @@ const tokensOf = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
 export class PromptWatch {
   readonly sizes: AgentPromptSize[] = [];
   readonly warnings: string[] = [];
-  private readonly fixed: number;
+  /** Characters every call sends besides its messages: the system prompt and the tool definitions. */
+  readonly fixed: number;
 
   constructor(system: string, specs: readonly ToolSpec[], private readonly alert: Required<Pick<PromptGrowthAlert, "ratio">> & PromptGrowthAlert | null) {
     this.fixed = system.length + JSON.stringify(specs).length;

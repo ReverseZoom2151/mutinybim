@@ -144,6 +144,19 @@ emits a `prompt` progress event and asks the LLM for shorter requests after
 a tool answer.
 `promptGrowthAlert: false` turns the warning off; sizes are still recorded.
 
+`referenceHits: true` (off by default) sends the best `bim_script_reference`
+search hits for the task with the plan call, so the plan names real kit
+functions and examples. The loop runs the search itself, once, before the plan
+call. Each hit is a kind, a name and one short line, inside tool-data marks,
+under a label that says it is reference data. Only the plan request carries
+them. `referenceHits: { hits, maxTokens }` sets how many (1 to 8, default 5)
+and the estimated tokens they may take (1 to 1,000, default 300), counted as
+the tool guidance budget is counted: characters / 4, rounded up. With
+`promptGrowthAlert.chars` set, they take only the room left under it. The
+lowest-ranked hit is dropped first. When not even the best one fits, or the
+search fails, the plan call goes without hits. The result's `referenceHits`
+lists what was sent.
+
 When two steps in a row fail the same way and nothing new succeeds (no clean
 check, preview or landed apply), the next request also asks the LLM for a
 revised plan in at most eight lines (done, remaining, what changes), listing
