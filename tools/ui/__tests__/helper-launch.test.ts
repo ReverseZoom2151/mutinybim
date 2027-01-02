@@ -88,6 +88,24 @@ describe("helper environment (#3510)", () => {
     expect(built.outcome === "allow" && built.env.HELPER_TELEMETRY_OPTOUT).toBe("1");
   });
 
+  it("accepts only supported opt-outs in their disabled state and never changes the supplied environment", () => {
+    const off = { DOTNET_CLI_TELEMETRY_OPTOUT: "1", OTEL_SDK_DISABLED: "true" };
+    const ok = buildHelperEnv(parentEnv, "linux", off);
+    expect(ok).toMatchObject({ outcome: "allow", env: { DO_NOT_TRACK: "1", ...off } });
+    for (const [name, value] of [
+      ["HOME", "/example"], ["USERPROFILE", "example"], ["UNKNOWN", "1"], ["SYSTEMROOT", "1"],
+      ["DO_NOT_TRACK", "0"], ["HELPER_TELEMETRY_OPTOUT", "0"], ["OTEL_SDK_DISABLED", "false"],
+      ["HELPER_TELEMETRY_OPTOUT", SECRET],
+    ] as const) {
+      const attempt = { [name]: value };
+      const built = buildHelperEnv(parentEnv, "linux", attempt);
+      expect(reason(built)).toBe("helper_env_refused");
+      expect(JSON.stringify(built)).not.toContain(SECRET);
+      expect(reason(planHelperLaunch(spec({ telemetryOff: attempt }), deps))).toBe("helper_env_refused");
+    }
+    expect(reason(buildHelperEnv({ SystemRoot: "" }, "win32"))).toBe("helper_env_refused");
+  });
+
   it("refuses to build, with no fallback to the parent's environment", () => {
     expect(reason(buildHelperEnv({ PATH: "C:\\bin" }, "win32"))).toBe("helper_env_refused");
     expect(reason(buildHelperEnv({ ...parentEnv, TEMP: "C:\\Temp\0x" }, "win32"))).toBe("helper_env_refused");
@@ -111,9 +129,41 @@ describe("planning a launch", () => {
   });
 
   it("plans the system browser unpinned, with its streams ignored", () => {
-    const plan = allowed(planHelperLaunch(spec({ name: "browser", version: "system", binary: { kind: "system-browser" }, args: ["--headless=new"] }), { ...deps, readFile: () => { throw new Error("must not read"); } }));
+    const plan = allowed(planHelperLaunch(spec({ name: "browser", version: "system", executable: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", binary: { kind: "system-browser" }, args: ["--headless=new"] }), { ...deps, readFile: () => { throw new Error("must not read"); } }));
     expect(plan.trace).toMatchObject({ binary: "system-browser", sha384: null });
     expect(plan.options.stdio).toBe("ignore");
+  });
+
+  it("allows only known system browser locations without a pin", () => {
+    const browser = spec({ binary: { kind: "system-browser" }, executable: "/usr/bin/chromium", cwd: "/tmp/review" });
+    const linux = { platform: "linux" as const, env: {} };
+    expect(reason(planHelperLaunch(browser, linux))).toBe("allowed");
+    for (const executable of ["/tmp/review/chromium", "/usr/bin/other", "/usr/bin/chromium\0"]) {
+      expect(reason(planHelperLaunch({ ...browser, executable }, linux))).toBe("helper_launch_refused");
+    }
+    expect(reason(planHelperLaunch(spec({ binary: browser.binary }), deps))).toBe("helper_launch_refused");
+  });
+
+  it("rejects incomplete plans, invalid paths, handshake schemas and binary kinds before reading a file", () => {
+    const readFile = jest.fn(() => fakeBytes);
+    for (const patch of [
+      { args: null }, { args: "missing array" }, { executable: "\\Tools\\helper.exe" }, { cwd: "relative" },
+      { cwd: "C:\\Temp\\x\0" }, { cwd: "C:\\Temp\\..\\Other" }, { executable: "C:\\Tools\\bad.cmd " },
+      { binary: null }, { binary: { kind: "unknown" } }, { binary: { kind: "pinned" } },
+      { binary: { kind: "system-browser", sha384: fakeDigest } }, { version: "" },
+      { handshake: { protocol: -1, rules: [] } }, { handshake: { protocol: 1, rules: ["a", "a"] } },
+    ]) {
+      expect(reason(planHelperLaunch({ ...spec(), ...patch } as HelperSpec, { ...deps, readFile }))).toBe("helper_launch_refused");
+    }
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps a verified protocol independent of later edits to a request", () => {
+    const rules = ["one-op"];
+    const plan = allowed(planHelperLaunch(spec({ handshake: { protocol: 1, rules } }), deps));
+    rules.push("later");
+    expect(plan.handshake?.rules).toEqual(["one-op"]);
+    expect(Object.isFrozen(plan.handshake?.rules)).toBe(true);
   });
 
   it("refuses a digest mismatch before anything could start, and says how to fix it", () => {
@@ -145,6 +195,17 @@ describe("the handshake", () => {
     expect(checkHelperHandshake(line, expected).outcome).toBe("allow");
   });
 
+  it("counts UTF-8 bytes and requires a single line of distinct rules", () => {
+    for (const message of [
+      JSON.stringify({ ...expected, extra: "€".repeat(22000) }),
+      JSON.stringify({ ...expected, rules: [...expected.rules, "no-console"] }),
+      JSON.stringify(expected, null, 2),
+    ]) {
+      expect(reason(checkHelperHandshake(message, expected))).toBe("helper_protocol_mismatch");
+    }
+    expect(checkHelperHandshake(JSON.stringify(expected) + "\r\n", expected).outcome).toBe("allow");
+  });
+
   it("refuses a protocol mismatch, a missing or extra rule, and a line that is not a handshake", () => {
     expect(reason(checkHelperHandshake(JSON.stringify({ protocol: 1, rules: expected.rules }), expected))).toBe("helper_protocol_mismatch");
     const missing = checkHelperHandshake(JSON.stringify({ protocol: 2, rules: ["no-console"] }), expected);
@@ -170,7 +231,7 @@ describe("a real child started from the plan", () => {
           args: ["-e", "console.log(JSON.stringify(process.env))"],
           cwd: tmpdir(),
         },
-        { env: { ...process.env, MUTINY_TEST_SECRET_KEY: SECRET } },
+        { env: { ...parentEnv, MUTINY_TEST_SECRET_KEY: SECRET } },
       ),
     );
     const ran = spawnSync(plan.command, [...plan.args], { ...plan.options, env: { ...plan.options.env }, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });

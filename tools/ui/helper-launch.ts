@@ -17,8 +17,8 @@
 //   Nothing else passes through. Windows names match without regard to case
 //   and appear once. `HOME` and `USERPROFILE` are left out on purpose.
 // - Fail closed: if the environment cannot be built (a required system
-//   variable is missing, a value holds a NUL, a telemetry variable has a
-//   secret-looking name or would replace an allow-listed one, or reading our
+//   variable is missing, a value holds a NUL, a telemetry setting is not
+//   a recognized opt-out, or reading our
 //   own environment throws), nothing starts. There is no fallback to the
 //   parent's environment.
 // - A pinned helper is described as an app adapter's executable
@@ -43,8 +43,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { systemChromiumPaths } from "./chromium-paths";
 import {
   AdapterExecutableSchema,
+  Sha384DigestSchema,
   computeSha384Digest,
   timingSafeEqualSha384,
   type Sha384Digest,
@@ -71,10 +73,14 @@ export const HELPER_ENV_REQUIRED: Readonly<Record<HelperPlatformKey, readonly st
 /** Set for every helper, whatever its own telemetry variables are. */
 export const TELEMETRY_OFF: Readonly<Record<string, string>> = Object.freeze({ DO_NOT_TRACK: "1" });
 
-/** A name that looks like it holds a secret. A helper's own telemetry-off variables may never use one. */
-const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i;
-const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
-const MAX_TELEMETRY_VALUE_LENGTH = 64;
+// An opt-out is a specific name and value. Extend this list only for a documented
+// switch, never for a caller-selected environment key or an arbitrary string.
+const optOuts = z.strictObject({
+  DO_NOT_TRACK: z.literal("1").optional(),
+  HELPER_TELEMETRY_OPTOUT: z.literal("1").optional(),
+  DOTNET_CLI_TELEMETRY_OPTOUT: z.literal("1").optional(),
+  OTEL_SDK_DISABLED: z.literal("true").optional(),
+});
 
 export const HELPER_REFUSAL_REASONS = ["helper_env_refused", "helper_launch_refused", "digest_mismatch", "helper_protocol_mismatch"] as const;
 export type HelperRefusalReason = (typeof HELPER_REFUSAL_REASONS)[number];
@@ -108,6 +114,7 @@ export function buildHelperEnv(
     const fold = key === "win32" ? (name: string) => name.toUpperCase() : (name: string) => name;
     const allow = new Map(HELPER_ENV_ALLOW[key].map((name) => [fold(name), name]));
     const env: Record<string, string> = {};
+    Object.setPrototypeOf(env, null);
     for (const [name, value] of Object.entries(parent)) {
       const canonical = allow.get(fold(name));
       if (canonical === undefined || typeof value !== "string" || canonical in env) continue;
@@ -115,25 +122,19 @@ export function buildHelperEnv(
       env[canonical] = value;
     }
     for (const name of HELPER_ENV_REQUIRED[key]) {
-      if (!(name in env)) {
+      if (!env[name]?.trim()) {
         return refuse("helper_env_refused", "helper.env.required", `The variable ${name} is not set, so the helper's environment cannot be built.`);
       }
     }
-    for (const [name, value] of Object.entries({ ...telemetryOff, ...TELEMETRY_OFF })) {
-      if (!VARIABLE_NAME.test(name)) {
-        return refuse("helper_env_refused", "helper.env.telemetry_name", `The telemetry variable name ${JSON.stringify(name)} is not an upper-case name.`);
-      }
-      if (SECRET_NAME.test(name)) {
-        return refuse("helper_env_refused", "helper.env.telemetry_secret", `The telemetry variable ${name} looks like it holds a secret.`);
-      }
-      if (allow.has(fold(name))) {
-        return refuse("helper_env_refused", "helper.env.telemetry_replaces", `The telemetry variable ${name} would replace an allow-listed variable.`);
-      }
-      if (typeof value !== "string" || value.length > MAX_TELEMETRY_VALUE_LENGTH || value.includes("\0")) {
-        return refuse("helper_env_refused", "helper.env.telemetry_value", `The telemetry variable ${name} has a value that is not a short string.`);
-      }
+    const optOut = optOuts.safeParse(telemetryOff);
+    if (!optOut.success) {
+      return refuse("helper_env_refused", "helper.env.telemetry", "Use only supported telemetry opt-outs with their exact disabled values.");
+    }
+    for (const [name, value] of Object.entries(optOut.data)) {
+      if (value === undefined) return refuse("helper_env_refused", "helper.env.telemetry", "An opt-out requires a value.");
       env[name] = value;
     }
+    Object.assign(env, TELEMETRY_OFF);
     return { outcome: "allow", env: Object.freeze(env), passed: Object.freeze(Object.keys(env).sort()) };
   } catch {
     return refuse("helper_env_refused", "helper.env.unreadable", "Our own environment could not be read, so the helper does not start.");
@@ -151,11 +152,15 @@ export interface HelperHandshake {
   readonly rules: readonly string[];
 }
 
-/** The helper's first stdout line. Loose, so a newer helper can add fields; the two checked fields must be there. */
-export const helperHandshakeLineSchema = z.looseObject({
+const handshakeShape = {
   protocol: z.number().int().nonnegative(),
-  rules: z.array(z.string().min(1).max(128)).max(256),
-});
+  rules: z.array(z.string().min(1).max(128).refine(rule => rule === rule.trim() && !/\p{Cc}/u.test(rule)))
+    .max(256).refine(rules => new Set(rules).size === rules.length),
+};
+
+/** The helper's first stdout line. A newer helper can add fields, but the two required fields stay exact. */
+export const helperHandshakeLineSchema = z.looseObject(handshakeShape);
+const expectedHandshakeSchema = z.strictObject(handshakeShape);
 
 /** The most a helper may write before its handshake line ends. */
 export const HELPER_HANDSHAKE_MAX_BYTES = 64 * 1024;
@@ -165,7 +170,9 @@ export type HelperHandshakeDecision = { readonly outcome: "allow"; readonly reas
 /** Checks a helper's first stdout line against what the driver expects. A driver stops the helper on a refusal. */
 export function checkHelperHandshake(line: unknown, expected: HelperHandshake): HelperHandshakeDecision {
   if (typeof line !== "string") return refuse("helper_protocol_mismatch", "helper.handshake.missing", "The helper gave no handshake line.");
-  if (line.length > HELPER_HANDSHAKE_MAX_BYTES) return refuse("helper_protocol_mismatch", "helper.handshake.too_long", "The helper's first line is too long.");
+  if (Buffer.byteLength(line, "utf8") > HELPER_HANDSHAKE_MAX_BYTES) return refuse("helper_protocol_mismatch", "helper.handshake.too_long", "The helper's first line is too long.");
+  if (/[\r\n]/.test(line.replace(/\r?\n$/, ""))) return refuse("helper_protocol_mismatch", "helper.handshake.lines", "Expected one JSON line.");
+  if (!expectedHandshakeSchema.safeParse(expected).success) return refuse("helper_protocol_mismatch", "helper.handshake.expected", "Invalid expected protocol or rules.");
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -212,6 +219,38 @@ export interface HelperSpec {
   readonly telemetryOff?: Readonly<Record<string, string>> | undefined;
   /** Present for a helper that speaks JSON lines on stdin and stdout. Its streams are piped; otherwise ignored. */
   readonly handshake?: HelperHandshake | undefined;
+}
+
+// Validate and snapshot before checking paths or reading a pinned executable.
+// An unknown kind must never select the system browser exception.
+const launchText = z.string().min(1).refine(text => text === text.trim() && !/\p{Cc}/u.test(text));
+const helperSpecSchema = z.strictObject({
+  name: launchText,
+  version: launchText,
+  executable: launchText,
+  cwd: launchText,
+  binary: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("pinned"), sha384: Sha384DigestSchema }),
+    z.strictObject({ kind: z.literal("system-browser") }),
+  ]),
+  args: z.array(z.string().refine(arg => !arg.includes("\0"))),
+  telemetryOff: z.record(z.string(), z.string()).optional(),
+  handshake: expectedHandshakeSchema.optional(),
+});
+
+function localAbsolutePath(value: string, windows: boolean): boolean {
+  if (windows) {
+    // A leading slash alone is relative to the current drive on Windows.
+    return /^[a-z]:[\\/]/i.test(value) && !value.slice(2).includes(":") && !value.split(/[\\/]/).includes("..");
+  }
+  return path.posix.isAbsolute(value) && !value.split("/").includes("..");
+}
+
+function isSystemBrowser(file: string, platform: NodeJS.Platform): boolean {
+  const installed = systemChromiumPaths(platform);
+  if (platform !== "win32") return installed.includes(file);
+  const windowsPath = file.replaceAll("/", "\\").toLowerCase();
+  return installed.some(candidate => candidate.toLowerCase() === windowsPath);
 }
 
 /** What the trace records about a helper. Variable names only, never values. */
@@ -274,20 +313,26 @@ export function checkHelperDigest(
  * options as they are, and for a helper with a handshake reads its first stdout line (at most
  * `HELPER_HANDSHAKE_MAX_BYTES`) into `checkHelperHandshake` before sending it anything.
  */
-export function planHelperLaunch(spec: HelperSpec, deps: HelperLaunchDeps = {}): HelperLaunchPlan | HelperRefusal {
+export function planHelperLaunch(input: HelperSpec, deps: HelperLaunchDeps = {}): HelperLaunchPlan | HelperRefusal {
+  const parsed = helperSpecSchema.safeParse(input);
+  if (!parsed.success) return refuse("helper_launch_refused", "helper.launch.spec", "Invalid helper specification.");
+  const spec = parsed.data;
   const platform = deps.platform ?? process.platform;
-  const paths = platform === "win32" ? path.win32 : path.posix;
-  if (typeof spec.executable !== "string" || !paths.isAbsolute(spec.executable)) {
-    return refuse("helper_launch_refused", "helper.launch.absolute", "The helper's program is not an absolute path.");
+  const windows = platform === "win32";
+  if (!localAbsolutePath(spec.executable, windows) || !localAbsolutePath(spec.cwd, windows)) {
+    return refuse("helper_launch_refused", "helper.launch.absolute", "Use absolute local paths for the helper and its working folder.");
   }
-  if (platform === "win32" && /\.(bat|cmd)$/i.test(spec.executable)) {
+  if (windows && /\.(bat|cmd)$/i.test(spec.executable)) {
     return refuse("helper_launch_refused", "helper.launch.batch", "A batch file runs through a shell, so it cannot be a helper.");
   }
-  if (spec.args.some((arg) => typeof arg !== "string" || arg.includes("\0"))) {
-    return refuse("helper_launch_refused", "helper.launch.args", "A helper argument is not a string or holds a NUL character.");
-  }
+  const built = buildHelperEnv(deps.env ?? process.env, platform, spec.telemetryOff);
+  if (built.outcome === "refuse") return built;
   let digest: Sha384Digest | null = null;
-  if (spec.binary.kind === "pinned") {
+  if (spec.binary.kind === "system-browser") {
+    if (!isSystemBrowser(spec.executable, platform)) {
+      return refuse("helper_launch_refused", "helper.launch.browser", "Only a known system browser location can run unpinned. Pin a custom installation.");
+    }
+  } else {
     const described = AdapterExecutableSchema.safeParse({ pathPattern: spec.executable, sha384: spec.binary.sha384, argsTemplate: [...spec.args] });
     if (!described.success) {
       return refuse(
@@ -296,12 +341,10 @@ export function planHelperLaunch(spec: HelperSpec, deps: HelperLaunchDeps = {}):
         `The pinned helper is not a valid app adapter executable: ${described.error.issues.map((issue) => issue.message).join("; ")}`,
       );
     }
-    const checked = checkHelperDigest(spec.executable, spec.binary.sha384, deps.readFile);
+    const checked = checkHelperDigest(spec.executable, spec.binary.sha384 as Sha384Digest, deps.readFile);
     if (checked.outcome === "refuse") return checked;
     digest = checked.sha384;
   }
-  const built = buildHelperEnv(deps.env ?? process.env, platform, spec.telemetryOff);
-  if (built.outcome === "refuse") return built;
   return {
     outcome: "allow",
     command: spec.executable,
@@ -314,7 +357,7 @@ export function planHelperLaunch(spec: HelperSpec, deps: HelperLaunchDeps = {}):
       windowsVerbatimArguments: false,
       stdio: spec.handshake ? (Object.freeze(["pipe", "pipe", "ignore"]) as readonly ["pipe", "pipe", "ignore"]) : "ignore",
     }),
-    handshake: spec.handshake ?? null,
+    handshake: spec.handshake ? Object.freeze({ protocol: spec.handshake.protocol, rules: Object.freeze(spec.handshake.rules) }) : null,
     trace: Object.freeze({ name: spec.name, version: spec.version, binary: spec.binary.kind, sha384: digest, passed: built.passed }),
   };
 }
