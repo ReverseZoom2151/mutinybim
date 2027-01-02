@@ -172,3 +172,52 @@ describe("feeder wire along its drawn conduit (#4839)", () => {
     expect(after?.assumed?.["qto.length"]).toBe("Estimated as the right-angle distance from MSB to H2. The assigned conduit isn't one unbroken path.");
   });
 });
+
+// Review on #5165: an end joined to the right part but the wrong one of its connections isn't the route, at either end.
+describe("a route joined to the right part at the wrong connection", () => {
+  const power = TYPES.panel480.connectors[0]!;
+  const TWO_INPUTS: PartTypeDefinition = {
+    ...TYPES.panel480,
+    connectors: [
+      { ...power, id: "normal", label: "Normal", position: [-150, 0, 300], direction: [0, 1, 0] },
+      { ...power, id: "emergency", label: "Emergency", position: [150, 0, 300], direction: [0, 1, 0] },
+    ],
+  };
+
+  function joinedAtBothEnds(): { readonly elements: Readonly<Record<string, BimElement>>; readonly link: ServiceLink } {
+    const b = new Building();
+    b.ok({ type: "place_part", partId: "src", typeId: "type-two", partType: TWO_INPUTS, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "SRC", values: { panel_name: "SRC" } });
+    b.ok({ type: "place_part", partId: "dst", typeId: "type-two", partType: TWO_INPUTS, levelId: "lvl-1", position: { x: 10 * M, y: 0 }, mark: "DST", values: { panel_name: "DST" } });
+    b.ok({
+      type: "create_service_link", linkId: "f-dst", sourceId: "src", positions: [1, 3, 5], members: [{ elementId: "dst", connector: "emergency" }],
+      electrical: { ratingA: 225, conductors: { sets: 1, phaseSize: "4/0", neutralSize: "4/0", groundSize: "4", material: "cu" } },
+    });
+    b.ok({
+      type: "route_run", idPrefix: "two", levelId: "lvl-1", domain: "conduit", system: POWER, size: EMT, elevationMm: 300,
+      from: { kind: "part", partId: "src", connectorId: "emergency" }, to: { kind: "part", partId: "dst", connectorId: "emergency" },
+      points: [{ x: 150, y: 20 * M }, { x: 10 * M + 150, y: 20 * M }],
+    });
+    const segments = Object.keys(b.head.elements).filter((id) => id.startsWith("two-s")).sort();
+    b.ok({ type: "edit_service_link", linkId: "f-dst", realizedBy: segments });
+    const link = b.el("f-dst");
+    if (link.kind !== "service_link") throw new Error("f-dst is not a link");
+    return { elements: b.head.elements, link: { ...link, source: { ...link.source, port: "emergency" } } };
+  }
+
+  it("is complete when both ends are joined at the connections the link serves", () => {
+    const { elements, link } = joinedAtBothEnds();
+    expect(assignedRoute(elements, link).status).toBe("complete");
+  });
+
+  it("refuses the same part's other connection at the member end", () => {
+    const { elements, link } = joinedAtBothEnds();
+    const wrong: ServiceLink = { ...link, members: link.members.map((m) => ({ ...m, connector: "normal" })) };
+    expect(assignedRoute(elements, wrong)).toEqual({ status: "incomplete", reason: "The assigned run is joined to DST's Emergency connection, not its Normal connection." });
+  });
+
+  it("refuses the same part's other connection at the source end", () => {
+    const { elements, link } = joinedAtBothEnds();
+    const wrong: ServiceLink = { ...link, source: { ...link.source, port: "normal" } };
+    expect(assignedRoute(elements, wrong)).toEqual({ status: "incomplete", reason: "The assigned run is joined to SRC's Emergency connection, not its Normal connection." });
+  });
+});

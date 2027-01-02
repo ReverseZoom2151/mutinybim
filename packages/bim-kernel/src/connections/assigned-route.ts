@@ -127,7 +127,17 @@ function joinConnector(elements: Elements, part: PartInstance, connectorId: stri
 function reachFailure(elements: Elements, seg: RunSegment, side: Side, part: PartInstance, connectorId: string, runs: string): string | null {
   const name = partLabelOf(elements, part);
   const link = seg.links[side];
-  if (link) return link.elementId === part.id ? null : `The ${runs} doesn't reach ${name}.`;
+  if (link) {
+    if (link.elementId !== part.id) return `The ${runs} doesn't reach ${name}.`;
+    // Joined to the right part: when the part has the connection this link serves, it must be joined there.
+    if (link.port === connectorId) return null;
+    const connector = joinConnector(elements, part, connectorId);
+    if (connector === "unreadable") return `The ${runs} can't be checked against ${name}: its connections can't be read.`;
+    if (!connector) return null;
+    const other = joinConnector(elements, part, link.port);
+    const at = other && other !== "unreadable" ? other.label : link.port;
+    return `The ${runs} is joined to ${name}'s ${at} connection, not its ${connector.label} connection.`;
+  }
   const p = seg[side];
   const inside = inCase(elements, part, p.x, p.y, p.z + levelElevationOf(elements, seg.levelId));
   if (inside === null) return `The ${runs} can't be checked against ${name}: its type can't be read.`;
@@ -137,11 +147,12 @@ function reachFailure(elements: Elements, seg: RunSegment, side: Side, part: Par
   return connector ? `The ${runs} ends at ${name} but isn't joined to its ${connector.label} connection.` : null;
 }
 
-/** Whether `link`'s assigned runs make up its whole route from its source to its one member, and the route's length. */
 /** How the reasons name the assigned runs. A trade's add-on passes its own words; absent: "assigned run". */
 export interface AssignedRouteWords {
   readonly runs?: string;
 }
+
+/** Whether `link`'s assigned runs make up its whole route from its source to its one member, and the route's length. */
 
 export function assignedRoute(elements: Elements, link: ServiceLink, words: AssignedRouteWords = {}): AssignedRoute {
   const runs = words.runs ?? "assigned run";
