@@ -84,7 +84,7 @@ describe("cdpClickSend: the browser click as a send with an honest result (#3515
   it("clicks once after the checks, and reports the click as sent but unverified", async () => {
     const { driver, calls } = fakeDriver();
     const result = await cdpClickSend(driver, point)(clickSave);
-    expect(calls).toEqual(["state", "fresh:view-1", "origin", "fresh:view-1", "click:80,40"]);
+    expect(calls).toEqual(["state", "fresh:view-1", "origin", "fresh:view-1", "state", "click:80,40"]);
     expect(result).toMatchObject({ action: clickSave, outcome: "unverifiable", disposition: makeDisposition("delivered_unverified") });
     expect(verdictFor(result).verdict).toBe("look_again");
   });
@@ -102,6 +102,31 @@ describe("cdpClickSend: the browser click as a send with an honest result (#3515
       expect(result).toMatchObject({ outcome: "stale_target", disposition: makeDisposition("not_delivered") });
       expect(verdictFor(result).verdict).toBe("look_again");
     }
+  });
+
+  it("binds the click to the coordinates and token of the original look", async () => {
+    const input = { ...point };
+    const { driver, calls } = fakeDriver({ origin: async () => {
+      input.x = 900;
+      input.viewToken = "view-2";
+      return trusted;
+    } });
+    const send = cdpClickSend(driver, input);
+    input.y = 500;
+    await send(clickSave);
+    expect(calls.at(-1)).toBe("click:80,40");
+    expect(calls).not.toContain("fresh:view-2");
+  });
+
+  it("sends nothing when the browser closes during the origin read", async () => {
+    const session = { closed: false };
+    const { driver, clicks } = fakeDriver({ state: session, origin: async () => {
+      session.closed = true;
+      return trusted;
+    } });
+    const result = await cdpClickSend(driver, point)(clickSave);
+    expect(clicks()).toBe(0);
+    expect(result).toMatchObject({ outcome: "driver_refused", disposition: makeDisposition("not_delivered") });
   });
 
   it("refuses an origin that does not verify as a policy refusal, with nothing sent", async () => {

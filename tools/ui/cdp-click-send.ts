@@ -72,7 +72,13 @@ const validPoint = (point: CdpClickPoint): boolean =>
  * each result. The action's `deliveryMethod`, when set, must be `pointer`: a step chosen as an accessibility click is
  * never sent as a pointer click.
  */
-export function cdpClickSend(driver: CdpClickDriver, point: CdpClickPoint): (action: ComputerUseAction) => Promise<ActionResult> {
+export function cdpClickSend(driver: CdpClickDriver, input: CdpClickPoint): (action: ComputerUseAction) => Promise<ActionResult> {
+  // The caller may reuse its input object while the origin check is pending.
+  const point = { x: input.x, y: input.y, viewToken: input.viewToken };
+  const sessionOver = () => {
+    const state = driver.getState();
+    return state.closed || state.sessionEnded;
+  };
   return async (action) => {
     if (action.verb !== "click") {
       return result(action, "not_delivered", "unsupported", `This send only clicks; "${action.verb}" was not sent.`);
@@ -83,8 +89,7 @@ export function cdpClickSend(driver: CdpClickDriver, point: CdpClickPoint): (act
     if (!validPoint(point)) {
       return result(action, "not_delivered", "driver_refused", "The click point is not a finite, non-negative point on a look. Nothing was sent.");
     }
-    const state = driver.getState();
-    if (state.closed || state.sessionEnded) {
+    if (sessionOver()) {
       return result(action, "not_delivered", "driver_refused", "The browser session has ended. Nothing was sent.");
     }
     if (!driver.isViewTokenFresh(point.viewToken)) {
@@ -106,6 +111,9 @@ export function cdpClickSend(driver: CdpClickDriver, point: CdpClickPoint): (act
       return result(action, "not_delivered", "stale_target", "The look went stale while the origin was read. Nothing was sent.");
     }
 
+    if (sessionOver()) {
+      return result(action, "not_delivered", "driver_refused", "The browser session ended during the origin check. Nothing was sent.");
+    }
     try {
       await driver.clickAt(point.x, point.y);
     } catch {
