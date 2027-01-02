@@ -723,7 +723,7 @@ export function buildOcrHelperEnv(
   const env: Record<string, string> = { ...built.env };
   for (const [name, value] of Object.entries(ocrEnv)) {
     if (!OCR_ENV_NAMES.has(name)) {
-      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.name", detail: "The OCR helper accepts only its mode, language, image path, crop and offset variables." };
+      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.name", detail: "The OCR helper uses only its mode, language, image path, crop and offset variables." };
     }
     if (typeof value !== "string" || value.includes("\0")) {
       return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.value", detail: `The variable ${name} is not a string without NUL characters.` };
