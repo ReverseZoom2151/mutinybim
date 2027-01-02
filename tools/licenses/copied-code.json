@@ -462,12 +462,15 @@
       "source": "cloud2bim",
       "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
       "upstream": [
-        "aux_functions.py",
-        "space_generator.py"
+        "aux_functions.py#merge_collinear_segments",
+        "aux_functions.py#segments_collinearity_check",
+        "aux_functions.py#adjust_intersections",
+        "space_generator.py#extend_to_centerline",
+        "space_generator.py#extend_point_on_centerline"
       ],
       "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
       "sha384": "8d0237c03a0276662c0ac68618a77f4e00368f8ed457d771b6572b2e0b42740758374c5fb663f0fb9204538ffe2da1c0",
-      "changed": "Adapted, not copied: the Python merge, snap and extend steps rewritten in TypeScript, with the changes listed in the file header."
+      "changed": "Adapted, not copied: merge_collinear_segments and segments_collinearity_check (merge), adjust_intersections (snap) and extend_to_centerline and extend_point_on_centerline (extend) rewritten in TypeScript for fitted walls. The merge keeps the longer piece direction with a length-weighted offset and needs both ends of the shorter piece near the line and matching faces and thickness; the snap takes only the nearest crossing on or near the other wall, applies all moves together and never turns a wall round; the extension runs forward only and is put back if its corner is not met. process_disconnected_walls (splitting at T junctions) is not ported."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",
