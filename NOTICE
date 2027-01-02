@@ -85,12 +85,13 @@ DetailCraft (steel shop drawings, NC1 files and lists)
   Licensed under the Apache License, Version 2.0. The full license and the
   project's own NOTICE are beside the files. Some files are changed.
 
-Cloud2BIM (exterior walls from a slab outline, in scan to model)
-  Files: packages/bim-kernel/src/survey/cloud2bim/
+Cloud2BIM (exterior walls from a slab outline)
+  File: packages/bim-kernel/src/survey/third-party/exterior-walls.ts (adapted)
   Copyright (c) 2025 Václav Nežerka
   Licensed under the MIT License. The full license is in
-  packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt. The code is
-  adapted, not copied line for line; COPIED_CODE.md says what changed.
+  packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt.
+  Method: Zbirovský and Nežerka, Automation in Construction 177 (2025) 106303,
+  doi:10.1016/j.autcon.2025.106303.
 
 IFC 4.3 schema facts
   File: packages/bim-ifc/src/schema-ifc4x3.ts

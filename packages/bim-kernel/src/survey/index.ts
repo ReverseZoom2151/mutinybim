@@ -4,4 +4,4 @@ export * from "./scan-compare";
 export * from "./control-list";
 export * from "./benchmark-terrain";
 export * from "./underlay-control-review";
-export * from "./cloud2bim/exterior-walls";
+export * from "./third-party/exterior-walls";

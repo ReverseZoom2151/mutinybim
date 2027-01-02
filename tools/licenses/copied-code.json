@@ -458,15 +458,18 @@
       "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
     },
     {
-      "path": "packages/bim-kernel/src/survey/cloud2bim/exterior-walls.ts",
+      "path": "packages/bim-kernel/src/survey/third-party/exterior-walls.ts",
       "source": "cloud2bim",
       "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
       "upstream": [
-        "aux_functions.py"
+        "aux_functions.py#swell_polygon",
+        "aux_functions.py#group_segments",
+        "aux_functions.py#identify_walls",
+        "cloud2entities.py"
       ],
-      "notice": "packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt",
-      "sha384": "7ba613b1163328d112f7315564d2263242cf94b7b7fd2b46eb123f23c1b6f04331caa523d77a3dec8b9f0e6f75f0d1f1",
-      "changed": "Rewritten in TypeScript from swell_polygon and the exterior group_segments call in identify_walls (aux_functions.py). The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states, with no default (upstream passes a hard-coded 0.45 m from cloud2entities.py, ignoring its config), and the seen face length."
+      "notice": "packages/bim-kernel/src/survey/third-party/LICENSE-Cloud2BIM.txt",
+      "sha384": "6998bf7ef17941eef3e24e48a20ecbf38aea2dfd3b6ac9caabe0eb5df7e95d10dbaae34bf5e9e2e16621cebe89fa60bb",
+      "changed": "Adapted, not copied: swell_polygon and the exterior group_segments call in identify_walls rewritten in TypeScript. The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states, with no default (the cloud2entities.py driver passes a hard-coded 0.45 m, ignoring its config), and the seen face length."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",

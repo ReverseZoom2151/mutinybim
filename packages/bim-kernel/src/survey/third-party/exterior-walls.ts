@@ -136,9 +136,9 @@ export function exteriorWallsProblem(options: ExteriorWallOptions): string | nul
   }
   if (Math.abs(signedArea(pts)) < 1) return "The exterior outline encloses no area.";
   const t = options.thicknessMm;
-  if (!Number.isFinite(t) || !(t > 0) || t > MAX_THICKNESS_MM) return `The stated exterior wall thickness is more than 0 and at most ${MAX_THICKNESS_MM} mm.`;
+  if (!Number.isFinite(t) || !(t > 0) || t > MAX_THICKNESS_MM) return "The stated exterior wall thickness is more than 0 and at most 1.5 m.";
   const tol = options.toleranceMm ?? DEFAULT_TOLERANCE_MM;
-  if (!Number.isFinite(tol) || !(tol > 0) || tol > 1000) return "The exterior outline tolerance is more than 0 and at most 1000 mm.";
+  if (!Number.isFinite(tol) || !(tol > 0) || tol > 1000) return "The exterior outline tolerance is more than 0 and at most 1 m.";
   return null;
 }
 
