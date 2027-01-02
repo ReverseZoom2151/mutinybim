@@ -3150,7 +3150,7 @@ export default defineScript({
 
 ## building.fitWalls
 
-Straight wall candidates fitted to a `building.scanSlice` cut, longest first. It finds wall faces (straight runs of points within `faceTolerance`, default 15 mm, split where a gap is longer than `gap`, default 250 mm, such as a door) and pairs parallel faces between `minThickness` and `maxThickness` (40 and 400 mm) apart into one candidate on the line between them. Each candidate has `from`, `to` and `thickness` ready for `building.wall`, its length, `faces` (2, or 1 when the scan saw one side: `thickness` is then null and `from`/`to` lie on that face, so the thickness and side are the person's), `residualMm`, a 0 to 1 `confidence` and its point count. Deterministic. A cut with no straight runs gives none. It proposes only: place the candidates the person accepts with `building.wall`, through the normal preview and approval.
+Straight wall candidates fitted to a `building.scanSlice` cut, longest first. It finds wall faces (straight runs of points within `faceTolerance`, default 15 mm, split where a gap is longer than `gap`, default 250 mm, such as a door) and pairs parallel faces between `minThickness` and `maxThickness` (40 and 400 mm) apart into one candidate on the line between them. Each candidate has `from`, `to` and `thickness` ready for `building.wall`, its length, `faces` (2, or 1 when the scan saw one side: `thickness` is then null and `from`/`to` lie on that face, so the thickness and side are the person's), `residualMm`, a 0 to 1 `confidence` and its point count. A scan from inside sees each facade's inner face only: give `exterior: { outline, thickness, tolerance? }`, the slab's outline in plan (either winding, such as a floor's `outline` from `building.fitHorizontalPlanes`) and the wall thickness the person states, and each one-face candidate parallel to an outline edge (within 5 degrees), within `tolerance` (default 100 mm) of it and along it for half its length becomes a two-face wall on the outer side of the seen face, `thickness` thick, with `exterior: true`, `thicknessSource: "stated"`, the `outlineEdge` it paired with and `outlineOffsetMm`, how far the face sits outside that edge. Its confidence stays the seen face's. Other candidates are unchanged, and without `exterior` the result is too (method adapted from Cloud2BIM, MIT). Deterministic. A cut with no straight runs gives none. It proposes only: place the candidates the person accepts with `building.wall`, through the normal preview and approval.
 
 ```ts
 fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[]
@@ -3158,7 +3158,7 @@ fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly Wa
 
 Topics: point cloud, scan to model, fit walls, wall candidates, existing walls, as-built, renovation, trace walls
 
-Search phrases: walls from a point cloud, trace walls over a scan, model existing walls from a scan, scan to BIM
+Search phrases: walls from a point cloud, trace walls over a scan, model existing walls from a scan, scan to BIM, exterior walls from an interior scan, facade seen from inside, wall thickness from the slab outline
 
 <details><summary>Example script</summary>
 

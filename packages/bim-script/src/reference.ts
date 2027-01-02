@@ -8420,6 +8420,18 @@ export interface WallCandidate {
   readonly residualMm: number;
   readonly confidence: number;
   readonly pointCount: number;
+  /** Only on a one-face facade paired with the offset slab outline (spec.exterior): faces is then 2, from and to on the centre line. */
+  readonly exterior?: true;
+  /** "stated": thickness is the person's exterior.thickness, not measured. */
+  readonly thicknessSource?: "stated";
+  readonly outlineEdge?: number;
+  readonly outlineOffsetMm?: number;
+}
+/** The slab outline (either winding) and the exterior wall thickness the person states. */
+export interface FitWallsExteriorSpec {
+  readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly thickness: Measure;
+  readonly tolerance?: Measure;
 }
 export interface FitWallsSpec {
   readonly minLength?: Measure;
@@ -8427,6 +8439,7 @@ export interface FitWallsSpec {
   readonly maxThickness?: Measure;
   readonly faceTolerance?: Measure;
   readonly gap?: Measure;
+  readonly exterior?: FitWallsExteriorSpec;
 }
 export type HorizontalPlaneRole = "floor" | "ceiling" | "horizontal";
 export interface FitHorizontalPlanesSpec {

@@ -505,6 +505,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(deviation.map((d) => d.status).sort()).toEqual(["beyond", "beyond", "within", "within", "within", "within"]);
   }, 120_000);
 
+  // #5279: the same scan as a scanner inside the room sees it; the slab outline and a stated 200 mm give the facades' outer faces.
+  it("scan-exterior-walls places four 200 mm exterior walls on the inner faces, outside them, and checks them against the outer faces", async () => {
+    const result = await run("scan-exterior-walls");
+    const walls = ofKind(result.model, "wall");
+    expect(walls).toHaveLength(4);
+    const candidates = result.report?.find((r) => r.label.startsWith("Wall candidates"))?.value as { faces: number; thicknessMm: string; wall: string }[];
+    expect(candidates.filter((c) => c.wall === "exterior").map((c) => c.thicknessMm)).toEqual(Array(4).fill("200 (stated)"));
+    expect(candidates.filter((c) => c.wall === "interior")).toHaveLength(2);
+    // Both faces have scan points, and the stated outer face lands on the scan's outer points: a few mm on average.
+    const deviation = result.report?.find((r) => r.label.startsWith("Exterior walls against"))?.value as { meanMm: number; facesSeen: number }[];
+    expect(deviation).toHaveLength(4);
+    expect(deviation.every((d) => d.facesSeen === 2 && d.meanMm < 5)).toBe(true);
+  }, 120_000);
+
   // #2657: a Showcase sheet note that names an example ("Example: control-points", "Fetch the
   // action-receipt-review script") sends a reader to run it there. Each one previews on a fresh Showcase,
   // preview only, with nothing refused as already there. An example on this list is left out, with its reason.

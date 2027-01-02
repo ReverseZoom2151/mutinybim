@@ -7,6 +7,14 @@ Ideas and prior art taken from other projects need no entry: only copied or adap
 Each file's sha384 digest (with LF line endings) was taken when it was recorded. "Matches" says whether the file is still the same.
 A file that no longer matches must say what changed. A revision of "unrecorded" means the file was copied before this record began.
 
+## Cloud2BIM
+
+Source: https://github.com/VaclavNezerka/Cloud2BIM. License: MIT.
+
+| File | Upstream | Revision | Notice | Matches | Changed since it was copied |
+| --- | --- | --- | --- | --- | --- |
+| packages/bim-kernel/src/survey/cloud2bim/exterior-walls.ts | aux_functions.py | cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e | packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt | yes | Rewritten in TypeScript from swell_polygon and the exterior group_segments step of identify_walls. The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states and the seen face length. |
+
 ## DetailCraft
 
 Source: https://github.com/getcadcraft/detailcraft. License: Apache-2.0.

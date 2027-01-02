@@ -9,6 +9,11 @@
       "project": "DetailCraft",
       "repository": "https://github.com/getcadcraft/detailcraft",
       "license": "Apache-2.0"
+    },
+    "cloud2bim": {
+      "project": "Cloud2BIM",
+      "repository": "https://github.com/VaclavNezerka/Cloud2BIM",
+      "license": "MIT"
     }
   },
   "files": [
@@ -451,6 +456,17 @@
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "c50bead5695e36c5a0780ada036f04339d502a33399b420181b50160909d12b8095c8e90d97740c86e70de810e7104dc",
       "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-kernel/src/survey/cloud2bim/exterior-walls.ts",
+      "source": "cloud2bim",
+      "revision": "cfb10b09ee7a53ac348c65b7e8f0ce8728f9852e",
+      "upstream": [
+        "aux_functions.py"
+      ],
+      "notice": "packages/bim-kernel/src/survey/cloud2bim/LICENSE-Cloud2BIM.txt",
+      "sha384": "82f54648053aa7bbaed483792ee067a6ce02d2685c862f9277563add2a6ab94bc8d7ce2463e5301cd8059d44ecadbdc0",
+      "changed": "Rewritten in TypeScript from swell_polygon and the exterior group_segments step of identify_walls. The outward side comes from the outline winding, not the vertex centroid, so non-convex outlines work. Only faces the fit saw alone are paired, by angle (5 degrees, as upstream), distance from the edge and half-length overlap. The wall takes the thickness the person states and the seen face length."
     },
     {
       "path": "packages/bim-pack-structural/src/fabrication/third-party/app/bend.js",

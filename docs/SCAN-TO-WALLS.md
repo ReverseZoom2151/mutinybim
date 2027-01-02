@@ -71,6 +71,20 @@ reads: { levels: true, pointClouds: ["showcase-scan"] }, // or pointClouds: true
   only one face, `thickness` is null and the side is the person's to choose.
   The confidence score combines face count, line fit and overlap. A high
   score does not establish the identity or accuracy of the proposed wall.
+- `building.fitWalls(ctx, cut, { exterior: { outline, thickness } })`: a scan
+  from inside sees only each facade's inner face. Give the slab's outline in
+  plan (either winding, such as a floor's `outline` from
+  `building.fitHorizontalPlanes`) and the wall thickness the person states.
+  Each one-face candidate along an outline edge (parallel within 5 degrees,
+  within `tolerance`, default 100 mm, and along it for half its length)
+  becomes a two-face wall on the outer side of the seen face, marked
+  `exterior: true` and `thicknessSource: "stated"`. A wall the scan saw both
+  faces of is left as it is. The scan does not measure the stated thickness:
+  check it with `building.scanDeviation` where the outer faces were scanned
+  too. The worked example is `scan-exterior-walls`, and sheet G-976 shows it.
+  The method is adapted from Cloud2BIM (MIT, Zbirovský and Nežerka,
+  *Automation in Construction* 177, 2025, 106303); `COPIED_CODE.md` says what
+  changed.
 - `building.fitHorizontalPlanes(ctx, spec)`: candidate floor, ceiling and
   horizontal slab planes sorted by elevation ascending, with fitted elevation,
   RMS residual, point count, 2D footprint `bounds` and `outline` (ready for

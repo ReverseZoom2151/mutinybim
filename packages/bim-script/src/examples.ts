@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "scan-exterior-walls",
+    title: "Exterior walls from a scan's inner faces",
+    builds: "Four exterior walls 200 mm thick (a stated thickness) fitted to the inner faces of the Showcase's synthetic room scan, as a scanner inside the room sees it, using the slab outline to find the outer side. The partition the scan saw both faces of keeps its measured thickness. Each exterior wall is checked against the whole scan's outer faces, as printed on G-976.",
+    topics: ["point cloud", "scan to model", "exterior walls", "facade", "slab outline", "wall thickness", "fit walls", "existing conditions", "Cloud2BIM"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",

@@ -3,6 +3,8 @@ import {
   ceilingSlope,
   compareScanToSurfaces,
   constructionStages,
+  exteriorWallFits,
+  exteriorWallsProblem,
   fitHorizontalPlaneCandidates,
   fitWallCandidates,
   fitWallOpeningCandidates,
@@ -24,6 +26,8 @@ import {
   wallBodyProfile,
   type AsBuiltReason,
   type BimElement,
+  type ExteriorWallFit,
+  type WallFit,
   type Ceiling,
   type HorizontalPlaneRole,
   type InstallStatus,
@@ -117,6 +121,27 @@ export interface WallCandidate {
   /** 0 to 1. Not a decision: the person reviews every candidate. */
   readonly confidence: number;
   readonly pointCount: number;
+  /** Set only on a one-face facade `exterior` paired with the offset slab outline: `faces` is then 2 and `from`/`to` lie on the centre line. */
+  readonly exterior?: true;
+  /** "stated": `thickness` is the person's `exterior.thickness`, not measured; the scan saw the inner face only. */
+  readonly thicknessSource?: "stated";
+  /** Index of the outline edge the seen face paired with (from outline point `outlineEdge` to the next). */
+  readonly outlineEdge?: number;
+  /** How far the seen face's middle sits outside that outline edge, mm (negative: inside). */
+  readonly outlineOffsetMm?: number;
+}
+
+/**
+ * Exterior walls from a slab outline: a scan from inside sees only each facade's inner face. Each one-face candidate
+ * lying along an edge of `outline` becomes a two-face exterior wall `thickness` thick, on the outer side of that face.
+ */
+export interface FitWallsExteriorSpec {
+  /** The slab's outline in plan, a closed polygon in either winding (`building.fitHorizontalPlanes`' `outline` fits). */
+  readonly outline: readonly { readonly x: Measure; readonly y: Measure }[];
+  /** The exterior walls' thickness, as the person states it: the scan does not measure it. */
+  readonly thickness: Measure;
+  /** How far a seen face may sit from an outline edge and still pair with it (default 100 mm). */
+  readonly tolerance?: Measure;
 }
 
 export interface FitWallsSpec {
@@ -129,6 +154,8 @@ export interface FitWallsSpec {
   readonly faceTolerance?: Measure;
   /** A gap along a face longer than this splits it, a door for example (default 250 mm). */
   readonly gap?: Measure;
+  /** Pair one-face facades with the slab outline offset by a stated thickness. Left out, nothing changes. */
+  readonly exterior?: FitWallsExteriorSpec;
 }
 
 export interface ScanDeviationSpec {
@@ -156,7 +183,8 @@ export interface ScanDeviationReport {
 
 const OVERLAY_OPTIONS = knownOptionKeys<Parameters<typeof scanOverlay>[1]>({ link: true });
 const SLICE_OPTIONS = knownOptionKeys<Parameters<typeof scanSlice>[1]>({ link: true, at: true, thickness: true, level: true });
-const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true });
+const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true, exterior: true });
+const FIT_EXTERIOR_OPTIONS = knownOptionKeys<FitWallsExteriorSpec>({ outline: true, thickness: true, tolerance: true });
 const DEVIATION_OPTIONS = knownOptionKeys<ScanDeviationSpec>({ link: true, walls: true, tolerance: true, search: true, gap: true });
 
 function lengthMm(m: Measure, what: string): number {
@@ -267,12 +295,38 @@ export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSp
     ...(spec.faceTolerance ? { faceBandMm: opt(spec.faceTolerance, "faceTolerance") } : {}),
     ...(spec.gap ? { gapMm: opt(spec.gap, "gap") } : {}),
   });
-  return fits.map((f) => ({
+  const walls = spec.exterior === undefined ? fits : exteriorWallFits(fits, exteriorOptions(spec.exterior));
+  return walls.map((f) => ({
     from: { x: mmLength(f.start.x), y: mmLength(f.start.y) },
     to: { x: mmLength(f.end.x), y: mmLength(f.end.y) },
     thickness: f.thicknessMm === null ? null : mmLength(f.thicknessMm),
     lengthMm: f.lengthMm, faces: f.faces, residualMm: f.residualMm, confidence: f.confidence, pointCount: f.pointCount,
+    ...(isExterior(f) ? exteriorFields(f) : {}),
   }));
+}
+
+function exteriorOptions(ext: FitWallsExteriorSpec) {
+  if (!ext || typeof ext !== "object") throw new ScriptRunError("building.fitWalls exterior takes { outline, thickness }: the slab outline and the thickness the person states.");
+  assertKnownOptions(ext, FIT_EXTERIOR_OPTIONS, "building.fitWalls exterior");
+  const given: unknown = ext.outline;
+  if (!Array.isArray(given)) throw new ScriptRunError("building.fitWalls exterior.outline is a list of { x, y } plan points, such as a floor's outline from building.fitHorizontalPlanes.");
+  if (ext.thickness === undefined) throw new ScriptRunError("building.fitWalls exterior.thickness is the thickness the person states, such as units.mm(300): the scan does not measure it.");
+  const options = {
+    outline: ext.outline.map((p: { readonly x: Measure; readonly y: Measure } | undefined, i) => ({ x: lengthMm(p?.x as Measure, `exterior.outline[${i}].x`), y: lengthMm(p?.y as Measure, `exterior.outline[${i}].y`) })),
+    thicknessMm: lengthMm(ext.thickness, "exterior.thickness"),
+    ...(ext.tolerance === undefined ? {} : { toleranceMm: lengthMm(ext.tolerance, "exterior.tolerance") }),
+  };
+  const problem = exteriorWallsProblem(options);
+  if (problem) throw new ScriptRunError(`building.fitWalls: ${problem}`);
+  return options;
+}
+
+function isExterior(f: WallFit | ExteriorWallFit): f is ExteriorWallFit {
+  return (f as Partial<ExteriorWallFit>).exterior === true;
+}
+
+function exteriorFields(f: ExteriorWallFit) {
+  return { exterior: f.exterior, thicknessSource: f.thicknessSource, outlineEdge: f.outlineEdge, outlineOffsetMm: f.outlineOffsetMm };
 }
 
 /**
