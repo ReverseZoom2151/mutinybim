@@ -354,7 +354,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "structural.proposeHouseFraming",
-    summary: "Propose wood framing for a whole house from the lumber you state; changes nothing. floors: joistSize, spacing, maxSpan (the longest joist to accept, your own number), plies at openings and a girder to use where walls are too far apart. roofs: rafterSize, spacing, ridge (a beam with postSize and maxPostSpacing, or a board with ties), hipSize, valleySize or valleyPlateSize where roofs cross. walls: studSize, studSpacing, plates, headers, and others: how to class the walls nothing is found to stand on. It finds the walls and beams whose tops meet the framing, tries the arrangements with the same readers that draw and check framing, and returns an item per floor, group of crossing roofs and wall: action (frame: complete and ready; keep: framed already, left alone; manual: the closest attempt and what it lacks; leave: not wood framing), because (joist direction and the ones not chosen, interior walls taken as bearing, where posts go and which need a footing, what stands on each wall), findings and supports. only, except and levels narrow it. Nothing is sized and no span table is read: carry the loads with structural.gravityTransfer, then design the members.",
+    summary: "Propose wood framing for a whole house from the lumber you state; changes nothing. floors: joistSize, spacing, maxSpan (the longest joist to accept, your own number), plies at openings and a girder to use where walls are too far apart. roofs: rafterSize, spacing, ridge (a beam with postSize and maxPostSpacing, or a board with ties), hipSize, valleySize or valleyPlateSize where roofs cross. walls: studSize, studSpacing, plates, headers, and others: how to class the walls nothing is found to stand on. A wall under a floor or roof with no settled framing is \"manual\", with possibleLoads: frame that first, name the wall in bearing, or include it yourself. It finds the walls and beams whose tops meet the framing, tries the arrangements with the same readers that draw and check framing, and returns an item per floor, group of crossing roofs and wall: action (frame: complete and ready; keep: framed already, left alone; manual: the closest attempt and what it lacks; leave: not wood framing), because (joist direction and the ones not chosen, interior walls taken as bearing, where posts go and which need a footing, what stands on each wall), findings and supports. only, except and levels narrow it. Nothing is sized and no span table is read: carry the loads with structural.gravityTransfer, then design the members.",
     topics: ["structural", "wood", "house", "whole house", "setup", "automatic framing", "propose", "bearing wall", "joist direction", "girder", "ridge", "valley", "residential", "idempotent"],
     signature: "proposeHouseFraming(ctx: ScriptContext, spec: ProposeHouseFramingSpec): readonly HouseFramingItem[]",
     example: kitExampleSource("residential-house-setup"),
@@ -1667,6 +1667,14 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     topics: ["thermal", "CFD playback", "velocity frames", "airflow animation"],
     searchPhrases: ["CFD playback", "velocity frames", "airflow animation", "time varying CFD", "play airflow", "velocity vectors", "scrub CFD", "openfoam time series", "vector playback", "airflow samples", "3D airflow", "orbit CFD", "3D velocity arrows"],
     signature: 'importVelocityFrames(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", grid: { x0Mm: number, y0Mm: number, dxMm: number, dyMm: number, nx: number, ny: number, zMm: number[] }, frames: { seconds: number, vectors: ([number, number, number] | null)[] }[], printFrame: number, printLayer: number, watchedIds?: string[], replacesRunId?: string }): void',
+    example: kitExampleSource("sampled-airflow"),
+  },
+  {
+    name: "thermal.attachTemperatureCloud",
+    summary: "Show dynamic 3D temperature clouds and airflow arrows together in Thermal & loads → Airflow playback → Show in 3D. Attach external temperature samples once to a current thermal.importVelocityFrames plan with reads: { all: true }. Match its runId and every frame time in seconds. Give three increasing arrays of absolute cell boundaries (X,Y,Z in mm, 2–129 edges per axis) covering the arrows and within the floor and ceiling. Give 260–340 K or null per cell, X fastest, then Y then Z. Use one fixed air mask and at most 32768 samples across all frames. Read view.props.velocityPlayback.temperatureCloud for the saved samples. A new velocity run clears the volume. Printed arrows stay unchanged. This import does not run or certify CFD.",
+    topics: ["thermal", "temperature clouds", "airflow playback", "3D CFD"],
+    searchPhrases: ["temperature clouds", "combined airflow", "dynamic temperature cloud", "3D air temperatures", "temperature and airflow", "CFD temperature playback", "thermal volume"],
+    signature: 'attachTemperatureCloud(ctx: ScriptContext, viewId: string, spec: { runId: string, edgesMm: [number[], number[], number[]], frames: { seconds: number, temperaturesK: (number | null)[] }[] }): void',
     example: kitExampleSource("sampled-airflow"),
   },
   {
@@ -5894,7 +5902,7 @@ export interface ApplyHouseFramingOptions { readonly include?: readonly string[]
 export interface HouseFramingItem {
   readonly key: string; readonly kind: "floor" | "roof" | "wall"; readonly elementIds: readonly string[]; readonly action: "frame" | "keep" | "manual" | "leave"; readonly framingId: string | null;
   readonly because: readonly string[]; readonly findings: readonly { readonly severity: "error" | "warning" | "info"; readonly code: string; readonly message: string }[];
-  readonly supports: readonly string[]; readonly members: number; readonly values: Readonly<Record<string, string | number>> | null;
+  readonly supports: readonly string[]; readonly possibleLoads?: readonly string[]; readonly members: number; readonly values: Readonly<Record<string, string | number>> | null;
 }
 export interface SlopedMemberDesignInfo extends WoodMemberCheckInfo { readonly framing: string; readonly memberKey: string; readonly sloped: true; readonly missing: readonly string[]; readonly notes: readonly string[] }
 export interface PathMemberDesignInfo extends WoodMemberCheckInfo { readonly framing: string; readonly memberKey: string; readonly path: true; readonly missing: readonly string[]; readonly notes: readonly string[] }
@@ -16091,6 +16099,88 @@ export interface WheelLoadReport {
   axles: readonly WheelLoadInfo[];
   total: MeasureRange;
 }
+/** The lowest and the highest, as plain shares of a load: [0.45, 0.55]. */
+export type ShareRange = readonly [low: number, high: number];
+/** The most a tire pushes along the ground over the load on it: before it slips, and once it slides or spins. Each is taken as you state it, even if spinning is the higher one. Leave one out if nobody measured it, and what rests on it is not_proven. */
+export interface HillGrip { holding?: ShareRange; spinning?: ShareRange }
+export interface HillTrailerSpec {
+  /** All of it, load included: a mass or a force. */
+  weight: MeasureRange;
+  /** Its center of mass, on its center line: how far from the hitch, and how high above the ground. */
+  center: { fromHitch: MeasureRange; up: MeasureRange };
+  /** One or two axles, by distance from the hitch, nearest first. Its wheels only roll: no brakes. */
+  axles: readonly Measure[];
+  /** Left wheel to right wheel, on a cross slope. */
+  track?: Measure;
+  /** Rolling drag of its wheels over the load on them, with snow, mud or sand pushed aside. */
+  drag: ShareRange;
+  /** Push down on the vehicle at the hitch. Two axles only: one axle settles it, and on a slope it can lift. */
+  down?: MeasureRange;
+  /** Where the vehicle holds it, in the vehicle part's own frame, on its center line. */
+  hitch: PlaceRange;
+  /** On a cross slope: whether its wheels slide sideways. */
+  grip?: HillGrip;
+}
+export interface HillTowSpec {
+  /** A placed part with wheels that turn, modeled level, or its id. */
+  part: string | { readonly id: string };
+  /**
+   * Its two axles, and every wheel that stands on the ground, by the id of its piece in the part's model. Each is drawn
+   * round about its axle, and nothing else on the part reaches the ground.
+   */
+  axles: readonly { id: string; wheels: readonly string[] }[];
+  /** All of it, load and driver included: a mass or a force. */
+  weight: MeasureRange;
+  /** Its center of mass, load included. */
+  center: PlaceRange;
+  /** grade rises ahead and crossSlope rises to the left, both rise over run in plan. Below zero the rear is uphill, so up means backing up. */
+  ground: { grade: Measure; crossSlope: Measure };
+  /** Rolling drag of its wheels over the load on them, with snow, mud or sand pushed aside. */
+  drag: ShareRange;
+  /** Which axles drive. Both only when locked together. lighterSide is for an open differential: the lighter wheel's part of the axle's load, at most 0.5. Left out, the two share by load. */
+  drives: { axles: readonly string[]; between?: "locked"; lighterSide?: ShareRange };
+  /** Which axles brake. Both only when locked, or braked in step with load. */
+  brakes: { axles: readonly string[]; between?: "locked" };
+  grip: {
+    /** before_drag: the whole push of the tire, as a wheel torque test gives it. after_drag: what was left once drag was off, as a pull at the hitch gives it. */
+    counts: "before_drag" | "after_drag";
+    /** after_drag only: what that test had lost to drag, over the load on its own driven wheels. */
+    lostInTest?: ShareRange;
+    /** By axle id. */
+    axles: Readonly<Record<string, HillGrip>>;
+  };
+  tow?: HillTrailerSpec;
+}
+/** met: it works in every case of what was declared. short: in none. not_proven: in some, or a grip wasn't stated. */
+export type HillVerdict = "met" | "short" | "not_proven";
+export interface HillMoveReport {
+  verdict: HillVerdict;
+  /** What the driving or braked wheels need, as the stated grip counts it. Null when a wheel may lift or it may tip. */
+  gripNeeded: ShareRange | null;
+  /** What the other axles and "the tow" need, to not slide sideways. Empty when nothing pushes it sideways: no cross slope, and its weight on the center line. */
+  sideGripNeeded: Readonly<Record<string, ShareRange>>;
+  /** What those wheels must put on the ground along the slope, every other wheel's drag included. */
+  force: MeasureRange | null;
+  axleLoads: Readonly<Record<string, MeasureRange>> | null;
+  /** On the vehicle. along is above zero when the tow pulls away from it, and below when it shoves. down below zero lifts. */
+  hitch: { along: MeasureRange; down: MeasureRange } | null;
+  towAxleLoads: readonly MeasureRange[] | null;
+  /** Whether every wheel stays down and nothing tips sideways. */
+  stands: "yes" | "maybe" | "no";
+  reasons: readonly string[];
+}
+/** sureUpTo: every slope from level to this one works. Null when level isn't sure. sureNotAt: the gentlest slope found past it that is sure not to work, if any up to 100%. */
+export interface HillSlopeReport { sureUpTo: Measure | null; sureNotAt: Measure | null }
+export interface HillTowReport {
+  partId: string;
+  forwardDeg: number;
+  up: HillMoveReport;
+  hold: HillMoveReport;
+  /** driven: whether drag beats the slope, so the driving wheels must push it down, the grip that needs, and what the other axles and the tow then need to not slide sideways. */
+  down: HillMoveReport & { driven: { needed: "yes" | "maybe" | "no"; gripNeeded: ShareRange | null; sideGripNeeded: Readonly<Record<string, ShareRange>> } };
+  slopes: { up: HillSlopeReport; hold: HillSlopeReport; down: HillSlopeReport };
+  spinning: { climbs: HillVerdict; holds: HillVerdict; stopsSlide: HillVerdict; outcome: "keeps climbing" | "sits and spins" | "slides back, brakes stop it" | "slides away" | "not proven" };
+}
 type TrailerHitchVerdict = "within_declared_limit" | "outside_declared_limit" | "not_proven";
 export interface TrailerHitchInput {
   /** Hitch to axle, or to the front axle when there is a second joint. */
@@ -16210,6 +16300,40 @@ export interface MoveAnswer {
   prefix: {distanceMm:number;includesLimit:boolean;limits:readonly {kind:"witness"|"uncertainty";obstacleId:string}[]};
   coverage: {id:string;grade:"exact"|"outer"|"unknown"|"reference";reason:string}[];
   basis: {modelId:string;revision:number;moveKey:string;geometryKey:string;contact:"closed";toleranceMm:0};
+}
+/** The model's own axes. A piece that leaves "up" goes in straight down. */
+export type ApartDirection = "up" | "+x" | "+y" | "-x" | "-y";
+export interface ApartTry { readonly direction: ApartDirection; readonly travelMm: number; readonly state: MoveAnswer["state"]; readonly by: readonly string[] }
+/** checks.takeApart input: 1 to 40 placed parts. past: how far past the box round all of them one has to get to count as out (100 mm when left out). A case or roof further off stops nothing unless it's listed: see beyond. */
+export interface TakeApartSpec { readonly pieces: readonly string[]; readonly past?: Measure }
+/** One piece taken off. Pieces of one round were each free with all of that round still there, so within it any order works. It is proven free for travelMm and no further. beyond: the first thing it may meet further on along the same line, and not before atMm. */
+export interface PieceOut { readonly partId: string; readonly round: number; readonly direction: ApartDirection; readonly travelMm: number; readonly beyond: { readonly id: string; readonly atMm: number } | null }
+/** One piece that stayed. carries: something still there rests or is mounted on it, which may be a part that isn't listed. no-straight-way-out: all five ways are proven blocked, by what \`by\` names. not-proven: \`by\` names what can't be ruled out. */
+export interface StuckPiece { readonly partId: string; readonly why: "carries" | "no-straight-way-out" | "not-proven"; readonly by: readonly string[]; readonly tries: readonly ApartTry[]; readonly says: string }
+/** What a piece rests on. held: it is proven to touch a support, and that leads down the same way to something that isn't one of the pieces. not-proven: it may be held that way. unsupported: nothing that can be read holds it. Not a check of strength. on: a recorded support is listed even when it isn't touched. mayTouch: known only by an outline, or overlapping it. below: for one that touches nothing it could rest on, the nearest thing under it, within a metre. */
+export interface PieceSupport {
+  readonly partId: string; readonly state: "held" | "unsupported" | "not-proven";
+  readonly on: readonly { readonly id: string; readonly how: "recorded" | "touches" }[]; readonly mayTouch: readonly string[];
+  readonly below: { readonly id: string; readonly gapMm: number } | null;
+}
+/** checks.fitOrder input: placed parts, first in first. Without a direction all five are tried. */
+export interface FitOrderSpec { readonly order: readonly { readonly partId: string; readonly direction?: ApartDirection }[]; readonly past?: Measure }
+/** why carries: a part that isn't listed is mounted on it, and would have been there before it. */
+export interface FitStep {
+  readonly partId: string; readonly state: "fits" | "refused" | "not-proven" | "not-asked";
+  readonly why: "support-not-in-yet" | "carries" | "no-straight-way-in" | "not-proven" | null; readonly by: readonly string[];
+  readonly direction: ApartDirection | null; readonly landsOn: readonly string[]; readonly tries: readonly ApartTry[];
+}
+/** refusedAt: the step that stopped it, counted from 0. Steps after it aren't asked. refused: ids that can't be used, and why. */
+export interface FitOrderAnswer {
+  readonly state: "fits" | "refused" | "not-proven"; readonly refusedAt: number | null; readonly steps: readonly FitStep[];
+  readonly supports: readonly PieceSupport[]; readonly refused: readonly { readonly id: string; readonly reason: string }[];
+}
+/** An order the geometry allows, for a person to review. order-found: every piece came out, each is held until then, and the order read backwards fits. putBack is that second check. */
+export interface TakeApartAnswer {
+  readonly state: "order-found" | "stuck" | "not-proven"; readonly off: readonly PieceOut[]; readonly stuck: readonly StuckPiece[];
+  readonly supports: readonly PieceSupport[]; readonly putBack: FitOrderAnswer; readonly checks: number; readonly reviewRequired: true;
+  readonly refused: FitOrderAnswer["refused"]; readonly basis: MoveAnswer["basis"];
 }
 /** Read-only candidate for one free placed part; no delivery route or edit. */
 export interface PlacedPartFitSpec {
@@ -33836,6 +33960,8 @@ export interface DesignValueDecisionInput {
   readonly to: "model" | ScenarioOverlay;
 }
 export interface WalkDeckOptions {
+  /** Preview the same report after changing a room's headcount on an isolated copy. */
+  readonly occupancy?: { readonly spaceId: string; readonly people: number };
   /** A captured view or selection. An empty selection must stay empty. */
   readonly ids?: readonly string[];
   readonly discipline?: string;
