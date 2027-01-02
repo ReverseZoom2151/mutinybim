@@ -9,22 +9,22 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`charts.create`](#chartscreate): Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place.
 - [`charts.schedule`](#chartsschedule): The rows of a list schedule as a chart's data, live.
 - [`charts.table`](#chartstable): A small table typed into a chart (24 columns, 2,000 rows), for numbers the model doesn't hold.
-- [`charts.values`](#chartsvalues): What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units, reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it.
+- [`charts.values`](#chartsvalues): What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units (with each point's `size` when a scatter layer sizes them, and `size` for what the sizes mean and the values its legend prints), reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it.
 - [`charts.update`](#chartsupdate): Replaces what a chart shows (data, layers, axes, references), keeping its view, name, size and place on the sheet.
 - [`charts.sources`](#chartssources): Every kind of data a chart can read in this model, add-ons' included, with what there is to pick from each.
 - [`charts.spaces`](#chartsspaces): The axis systems a chart can use in this model (`xy`, and any an add-on brings, such as `mech.psychrometric`), with the sets of fields that place a point on each, and the curves (`guides`) a reference can follow besides `x` and `y`, such as `relative_humidity`.
 
 ## charts.create
 
-Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A layer's name goes in the legend, at the line's end (`named: "end"`) or nowhere (`named: "none"`). For a psychrometric chart set `space: "mech.psychrometric"` and see the psychrometric-chart example. For annual EnergyPlus room temperatures, see annual-comfort-chart. The thermal.annual_comfort source reads the last full year saved with thermal.runEnergyPlus and writeback. Give rooms with id, label and optional initialPercent, plus a whole-number limitF from 32 to 120. Initial percentages print as typed values. For monthly energy, duration, humidity, cost or billing, add annualStudy to the table source params. A matching full-year worker run with writeback links it to thermal.annual_series. See services/thermal-worker/README.md for a worked example. A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.
+Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A layer's name goes in the legend, at the line's end (`named: "end"`) or nowhere (`named: "none"`). A scatter layer's `size` field sizes each point from a number column (people, volume), prints a size legend and keeps every radius between a smallest and a largest; rows with no size or a negative one are left off and counted under the chart, and size never uses colour; see the point-size-chart example. For a psychrometric chart set `space: "mech.psychrometric"` and see the psychrometric-chart example. For annual EnergyPlus room temperatures, see annual-comfort-chart. The thermal.annual_comfort source reads the last full year saved with thermal.runEnergyPlus and writeback. Give rooms with id, label and optional initialPercent, plus a whole-number limitF from 32 to 120. Initial percentages print as typed values. For monthly energy, duration, humidity, cost or billing, add annualStudy to the table source params. A matching full-year worker run with writeback links it to thermal.annual_series. See services/thermal-worker/README.md for a worked example. A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.
 
 ```ts
 create(ctx: ScriptContext, spec: ChartSpec): string
 ```
 
-Topics: chart, graph, plot, bar chart, stacked bar, line chart, scatter, area chart, log scale, reference line, load profile, histogram, sheet, live chart
+Topics: chart, graph, plot, bar chart, stacked bar, line chart, scatter, area chart, log scale, reference line, load profile, histogram, sheet, live chart, point size, bubble chart
 
-Search phrases: annual comfort chart, EnergyPlus annual room temperatures, make a chart, add a graph to a sheet, bar chart from a schedule, plot a schedule, plot a load profile, draw a line graph
+Search phrases: annual comfort chart, EnergyPlus annual room temperatures, make a chart, add a graph to a sheet, bar chart from a schedule, plot a schedule, plot a load profile, draw a line graph, size points by a column
 
 <details><summary>Example script</summary>
 
@@ -291,7 +291,7 @@ export default defineScript({
 
 ## charts.values
 
-What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units, reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it. Give the chart's view id or name. Read-only; declare the kinds it reads.
+What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units (with each point's `size` when a scatter layer sizes them, and `size` for what the sizes mean and the values its legend prints), reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it. Give the chart's view id or name. Read-only; declare the kinds it reads.
 
 ```ts
 values(ctx: ScriptContext, chart: string): ChartValues

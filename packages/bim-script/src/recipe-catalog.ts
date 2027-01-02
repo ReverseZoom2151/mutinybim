@@ -121,6 +121,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Suggest a plant room layout as a script": { stage: "model", packs: ["mechanical"] },
   "Compare two layout options side by side": { stage: "check" },
   "A chart on a sheet": { stage: "document" },
+  "Size scatter points by a column": { stage: "document" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
 /** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */

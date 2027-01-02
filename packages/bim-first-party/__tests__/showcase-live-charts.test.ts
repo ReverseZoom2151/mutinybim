@@ -6,7 +6,7 @@
  */
 import { buildSheetSceneFor, evaluateChart, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { LIVE_CHARTS, LIVE_CHARTS_SHEET, REPEATED_CHART_SHEET } from "../src/seed/showcase-live-charts";
+import { LIVE_CHARTS, LIVE_CHARTS_SHEET, REPEATED_CHART_SHEET, SIZED_POINTS_CHART } from "../src/seed/showcase-live-charts";
 
 describe("Showcase G-032 live charts", () => {
   const model = createShowcaseDemoModel("showcase-live-charts");
@@ -42,6 +42,18 @@ describe("Showcase G-032 live charts", () => {
     const again = bars(REPEATED_CHART_SHEET);
     expect(again.length).toBeGreaterThan(5);
     expect(bars(LIVE_CHARTS_SHEET)).toEqual(expect.arrayContaining(again));
+  });
+
+  it("sizes each room's point by its people on G-033, with a size legend and no ink", () => {
+    const d = drawing(model, SIZED_POINTS_CHART);
+    const points = d.series.flatMap((s) => s.points).filter((p) => p !== null);
+    expect(points.length).toBeGreaterThan(5);
+    expect(points.every((p) => p.size !== undefined && p.size >= 0)).toBe(true);
+    expect(new Set(points.map((p) => p.size)).size).toBeGreaterThan(1);
+    expect(d.size?.label).toBe("OCCUPANTS");
+    expect(d.size?.ticks.length).toBeGreaterThan(0);
+    const scene = buildSheetSceneFor(model, REPEATED_CHART_SHEET, { projectName: "Showcase" });
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text === "Point size: OCCUPANTS")).toBe(true);
   });
 
   it.each([LIVE_CHARTS_SHEET, REPEATED_CHART_SHEET])("fits its sheet: %s", (sheetId) => {

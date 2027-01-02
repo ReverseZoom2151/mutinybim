@@ -82,7 +82,8 @@ const layerSchema = z
     mark: key,
     /**
      * Channel to column: `x`, `y`, `yTo` (a band's other edge), `series`,
-     * `label`, or what the space takes. Bars whose `y` is the category lie down.
+     * `label`, `size` (a scatter point's size, from a number column), or what
+     * the space takes. Bars whose `y` is the category lie down.
      */
     fields: fieldsSchema,
     aggregate: z.enum(CHART_AGGREGATES).optional(),

@@ -6,7 +6,7 @@ import { clipSegment } from "../reference";
 import type { Vec2 } from "../types";
 import { axisPosition, type ChartTick } from "./axis";
 import type { ChartStatus } from "./contract";
-import type { ChartPoint, ChartResult, ChartSeriesDrawn } from "./evaluate";
+import { CHART_POINT_RADIUS_MM, chartPointRadius, type ChartPoint, type ChartResult, type ChartSeriesDrawn, type ChartSizeScale } from "./evaluate";
 import { drawArea, drawPath, drawSymbol, lineInk, seriesInks, type SeriesInk } from "./style";
 
 /** A chart on paper, in mm from `min` with y down. Text keeps its size however small the chart is; marks give way first. */
@@ -183,6 +183,7 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
     }
     foot -= GAP - TICK * 0.4;
   }
+  if (c.size) foot = sizeLegend(out, c.size, min.x, size.x, foot);
 
   const onRight = c.y.side === "right";
   const yWide = Math.min(size.x * 0.35, Math.max(...c.y.ticks.map((t) => wide(t.label, TICK)), 0));
@@ -379,10 +380,15 @@ export function drawChart(result: ChartResult, min: Vec2, size: Vec2): Primitive
     }
     if (mine.kind !== "point") return;
     const shown = paper.filter((p): p is ChartPoint => p !== null && inside(p, lo, hi));
-    if (shown.length > SINGLE_POINTS) densest = Math.max(densest, cloud(out, shown, lo));
+    const scale = c.size;
+    const radius = (p: ChartPoint) => (scale && p.size !== undefined ? chartPointRadius(scale, p.size) : null);
+    // The largest first, so a small point is never hidden under a large one.
+    if (scale && shown.some((p) => p.size !== undefined)) for (const p of shown.toSorted((a, b) => (b.size ?? 0) - (a.size ?? 0))) drawSymbol(out, p, radius(p) ?? SYMBOL_R, mine.ink);
+    else if (shown.length > SINGLE_POINTS) densest = Math.max(densest, cloud(out, shown, lo));
     else for (const p of shown) drawSymbol(out, p, shown.length > 300 ? SYMBOL_R / 2 : SYMBOL_R, mine.ink);
     for (const p of shown) {
-      const mark = { x0: p.x - MARK_R, y0: p.y - MARK_R, x1: p.x + MARK_R, y1: p.y + MARK_R };
+      const r = Math.max(MARK_R, (radius(p) ?? 0) * 0.85);
+      const mark = { x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r };
       busy.box(mark);
       // A name never hides a point. Among hundreds there may be no other place.
       if (shown.length <= 300) taken.push(mark);
@@ -610,6 +616,31 @@ function* backAlong(path: readonly Vec2[], every: number): Generator<Vec2> {
   }
   const only = path[0];
   if (path.length === 1 && only) yield only;
+}
+
+/**
+ * What a point's size means: the column's name, then open circles at round
+ * values with their numbers, in one row under the plot. Returns the new foot.
+ * Only size tells these apart, never ink, so it reads the same in black and white.
+ */
+function sizeLegend(out: Primitive[], scale: ChartSizeScale, left: number, width: number, foot: number): number {
+  if (scale.ticks.length === 0) return foot;
+  const high = Math.max(2 * CHART_POINT_RADIUS_MM.max, TICK);
+  const middle = foot - high / 2;
+  const title = fitTextToWidth(`Point size: ${scale.label}`, TICK, width * 0.45);
+  const items = scale.ticks.map((t) => ({ r: chartPointRadius(scale, t.at), text: t.label }));
+  const across = wide(title, TICK) + items.reduce((n, i) => n + 2.5 + 2 * i.r + 1.2 + wide(i.text, TICK), 0);
+  let x = left + Math.max(1, (width - across) / 2);
+  out.push({ kind: "text", at: { x, y: middle + TICK / 2 }, text: title, size: TICK, anchor: "start" });
+  x += wide(title, TICK);
+  for (const i of items) {
+    x += 2.5 + i.r;
+    drawSymbol(out, { x, y: middle }, i.r, { symbol: "circle", solid: false });
+    x += i.r + 1.2;
+    out.push({ kind: "text", at: { x, y: middle + TICK / 2 }, text: i.text, size: TICK, anchor: "start" });
+    x += wide(i.text, TICK);
+  }
+  return foot - high - GAP;
 }
 
 function drawSwatch(out: Primitive[], s: ChartSeriesDrawn | undefined, ink: SeriesInk | undefined, at: Vec2, width: number, text: string): void {

@@ -34675,7 +34675,10 @@ export interface ChartTableSpec {
 
 export interface ChartLayerSpec {
   readonly mark: ChartMark;
-  /** Channel to column id: \`x\`, \`y\`, \`yTo\` (a band's other edge), \`series\` (one line or bar per value), \`label\`, or what the space takes. */
+  /**
+   * Channel to column id: \`x\`, \`y\`, \`yTo\` (a band's other edge), \`series\` (one line or bar per value), \`label\`,
+   * \`size\` (scatter only: each point's size from a number column, with a size legend), or what the space takes.
+   */
   readonly fields: Readonly<Record<string, string>>;
   /** Which of \`sources\` it draws. Leave out with \`data\`. */
   readonly source?: string;
@@ -34740,8 +34743,11 @@ export interface ChartValues {
     readonly layer: string;
     readonly label: string;
     readonly mark: ChartMark;
-    readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string } | null)[];
+    /** \`size\`: the point's size value, in \`ChartValues.size.unit\`. */
+    readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string; readonly size?: number } | null)[];
   }[];
+  /** Set when a scatter layer sizes its points: what size stands for, from zero to \`max\`, and the values its legend prints. */
+  readonly size?: { readonly label: string; readonly unit?: string; readonly max: number; readonly legend: readonly number[] };
   readonly references: readonly { readonly axis: "x" | "y"; readonly at: number; readonly label?: string }[];
   /** What prints about the data ("TYPED VALUES", "OUT OF DATE: ..."). Empty: live from the model. */
   readonly statuses: readonly string[];

@@ -57,6 +57,19 @@ A body of water is a basin floor with a slab of water over it whose top is the w
 
 Uses: `building.floor`, `building.walls`, `rendering.materials`, `rendering.setMaterial`, `rendering.realisticView`, `documents.planView`
 
+## Size scatter points by a column
+
+Task: chart
+
+A scatter chart whose point size shows a third number from the model, such as the people in each room or its volume, with a size legend that says what the sizes mean.
+
+1. Make a schedule with the columns to chart, then charts.create with a scatter layer: fields x and y place the point, and size names a number column.
+2. Every radius stays between a smallest and a largest, and a point's area grows in step with its value, so zero still shows. Only size changes, never ink, so a black and white print reads the same.
+3. A row with no size or a negative one is left off and counted in the note under the chart. Size is refused on marks other than scatter, on a text column, with aggregate, and on a quantity whose zero doesn't mean none (a temperature).
+4. Read it back with charts.values: each point's size in the legend's unit, and size for the label, unit, top value and legend values.
+
+Uses: `documents.schedule`, `charts.schedule`, `charts.create`, `charts.values`, `documents.place`
+
 ## Choose an elbow for one turn
 
 Task: duct routing

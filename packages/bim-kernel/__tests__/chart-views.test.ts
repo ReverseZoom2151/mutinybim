@@ -485,7 +485,7 @@ describe("what a chart refuses, in words", () => {
     ["a column that is gone", bar({ x: "level", y: "cost" }), /column "cost".*no longer has/],
     ["two text axes", bar({ x: "level", y: "part" }), /must be a number/],
     ["a mark from a newer version", chart({ sources: [LOADS], layers: [{ mark: "violin", fields: { x: "level", y: "load" } }] }), /"violin".*Update/],
-    ["an unknown field", bar({ x: "level", y: "load", size: "load" }), /"size"/],
+    ["an unknown field", bar({ x: "level", y: "load", width: "load" }), /"width"/],
     ["a source from a missing add-on", chart({ sources: [{ id: "t", source: "acme.runs" }], layers: [{ mark: "line", fields: { x: "a", y: "b" } }] }), /No add-on installed here has the "acme.runs" chart source/],
   ])("%s", (_name, def, words) => expect(why(def)).toMatch(words));
 
@@ -680,6 +680,15 @@ describe("sources and axes from an add-on, with no kernel edit", () => {
       expect(d.series[0]?.points).toEqual([{ x: 0.5, y: 400 }, { x: 1, y: 300 }, null]);
       expect(d.notes).toEqual(["Air at sea level", "1 point is off the chart"]);
       expect(evaluateChart(emptyModel(), def).reads).toEqual({ ids: ["run-A"] });
+    });
+  });
+
+  it("sizes scatter points on the add-on's axes too (#5280)", () => {
+    withPackSet(set, () => {
+      const d = drawn(chart({ ...def, layers: [{ mark: "scatter", fields: { flow: "q", pressure: "p", size: "p" } }] }));
+      expect(d.series[0]?.points.map((p) => p?.size ?? null)).toEqual([400, 300, null]);
+      expect(d.size?.kind).toBe("pressure");
+      expect(d.notes).toEqual(["Air at sea level", "1 point is off the chart"]);
     });
   });
 

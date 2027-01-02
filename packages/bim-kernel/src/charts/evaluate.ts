@@ -5,7 +5,7 @@ import { missingAddOnWords } from "../organization/setup";
 import { activePackSet, withDefaultModelStatePacks } from "../packs/scope";
 import { clipSegment } from "../reference";
 import type { ModelState, Vec2 } from "../types";
-import { axisPosition, categoryAxis, type ChartAxisScale, isCount, linearAxis, logAxis, timeAxis } from "./axis";
+import { axisPosition, categoryAxis, type ChartAxisScale, type ChartTick, isCount, linearAxis, logAxis, timeAxis } from "./axis";
 import type { ChartChannel, ChartColumn, ChartFrame, ChartGridLine, ChartReads, ChartRows, ChartSource, ChartSourceResult, ChartSpace, ChartSpaceAxis, ChartStatus } from "./contract";
 import { CHART_MARKS, CHART_SIZE_MM, type ChartAggregate, type ChartAxisDefinition, type ChartDefinition, type ChartLayer, type ChartMark, type ChartNamed, type ChartReference, type ChartStyle } from "./definition";
 import { chartSource, chartSpace } from "./registry";
@@ -26,6 +26,35 @@ export interface ChartPoint extends Vec2 {
   /** Set when the bar combines rows and some had no value: how many had one, of how many. Its total isn't the whole group's. */
   readonly of?: { readonly have: number; readonly all: number; readonly rowsAre: string };
   readonly elementId?: string;
+  /** A scatter point's size value, SI, from the layer's `size` field. `ChartDrawing.size` turns it into a radius. */
+  readonly size?: number;
+}
+
+/** Radius on paper, mm, of the smallest and largest sized point. Zero gets the smallest, so no point vanishes. */
+export const CHART_POINT_RADIUS_MM = { min: 0.8, max: 3.2 } as const;
+/** Sized points in one chart that can still be told apart, one by one. */
+export const CHART_MAX_SIZED_POINTS = 2000;
+
+/**
+ * How a scatter point's size reads, as an axis does: a quantity from zero to
+ * `max`, and the values its legend shows. Size never stands for a colour.
+ */
+export interface ChartSizeScale {
+  /** With its unit: "Occupants", "Volume (cu ft)". */
+  readonly label: string;
+  readonly kind: Kind;
+  readonly unit?: UnitCode;
+  /** SI. Gets the largest radius; zero gets the smallest. */
+  readonly max: number;
+  /** What the size legend shows, SI, smallest first. Never zero. */
+  readonly ticks: readonly ChartTick[];
+}
+
+/** A sized point's radius on paper, mm. Its area grows in step with its value, so twice the value reads as twice the ink. */
+export function chartPointRadius(scale: ChartSizeScale, value: number): number {
+  const { min, max } = CHART_POINT_RADIUS_MM;
+  const share = scale.max > 0 ? Math.min(1, Math.max(0, value / scale.max)) : 0;
+  return Math.sqrt(min * min + (max * max - min * min) * share);
 }
 
 export interface ChartSeriesDrawn {
@@ -72,6 +101,8 @@ export interface ChartDrawing {
   readonly statuses: readonly ChartStatus[];
   /** Printed under the chart: what the person wrote, what the space rests on, and what was left off. */
   readonly notes: readonly string[];
+  /** Set when a scatter layer sizes its points by a column. Prints as a size legend. */
+  readonly size?: ChartSizeScale;
 }
 
 const outside = (axis: ChartAxisScale, n: number) => n < axis.min - Math.abs(axis.min) * 1e-9 || n > axis.max + Math.abs(axis.max) * 1e-9;
@@ -159,9 +190,10 @@ function readLayer(layer: ChartLayer, space: ChartSpace, rows: ChartRows): Layer
   const position = space.positions.find((set) => set.every((ch) => layer.fields[ch.id] !== undefined));
   if (!position) refuse(`${name} needs ${space.positions.map((set) => set.map((ch) => ch.label.toLowerCase()).join(" and ")).join(", or ")}`);
   if (layer.named === "end" && layer.mark === "bar") refuse(`${name} can't be named at its end. Leave \`named\` out, and the legend names its bars`);
-  const known = new Set([...position.map((ch) => ch.id), "series", "label", ...(layer.mark === "band" ? ["yTo"] : [])]);
+  const known = new Set([...position.map((ch) => ch.id), "series", "label", ...(layer.mark === "band" ? ["yTo"] : []), ...(layer.mark === "scatter" ? ["size"] : [])]);
   const columns: Record<string, ChartColumn> = {};
   for (const [channel, id] of Object.entries(layer.fields)) {
+    if (channel === "size" && layer.mark !== "scatter") refuse(`${name} sets a point size, and only scatter points take one. Draw it as scatter, or leave size out`);
     if (!known.has(channel)) refuse(`${name} sets "${channel}", which ${space.label.toLowerCase()} ${layer.mark} marks don't take`);
     const column = rows.columns.find((c) => c.id === id);
     if (!column) refuse(`${name} reads the column "${id}", which its source no longer has`);
@@ -172,6 +204,10 @@ function readLayer(layer: ChartLayer, space: ChartSpace, rows: ChartRows): Layer
     if (ch.kind && column && !canBe(column, ch.kind)) refuse(`${name}: ${ch.label.toLowerCase()} takes a ${KINDS[ch.kind].label.toLowerCase()}, and ${column.label} isn't one`);
   }
   if (layer.mark === "band" && !columns.yTo) refuse(`${name} is a band, so it needs yTo, its other edge`);
+  if (columns.size) {
+    if (kindOf(columns.size) === null) refuse(`${name}: point size takes a number, and ${columns.size.label} is text`);
+    if (layer.aggregate) refuse(`${name}: points sized by ${columns.size.label} can't be combined. Leave out aggregate, or leave out size`);
+  }
   return { layer, mark: layer.mark, rows, columns, position };
 }
 
@@ -284,6 +320,11 @@ class LeftOff {
   notPositive = 0;
   impossible = 0;
   offChart = 0;
+  /** Rows whose size is below zero, by the size column's name. */
+  private readonly negative = new Map<string, number>();
+  negativeSize(what: string): void {
+    this.negative.set(what, (this.negative.get(what) ?? 0) + 1);
+  }
   /** One row without a value for `what`. Two layers that miss the same one count it once. */
   missing(l: LayerRows, what: string, row: number): void {
     const key = `${l.layer.source} ${what}`;
@@ -297,14 +338,31 @@ class LeftOff {
       ...(this.notPositive ? [`${counted(this.notPositive, "value at or below zero isn't", "values at or below zero aren't")} on the logarithmic axis`] : []),
       ...(this.impossible ? [`${counted(this.impossible, "row has values that can't", "rows have values that can't")} occur together`] : []),
       ...(this.offChart ? [`${counted(this.offChart, "point is", "points are")} off the chart`] : []),
+      ...[...this.negative].map(([what, n]) => `${counted(n, "point isn't", "points aren't")} drawn: ${what} is below zero, and a point's size can't be`),
     ];
   }
+}
+
+/** A row's point size, SI. Null: the layer has no size field. Undefined: the row is left off for it, and counted. */
+function sizeAt(l: LayerRows, row: number, off: LeftOff): number | null | undefined {
+  const column = l.columns.size;
+  if (!column) return null;
+  const n = numberAt(column, row);
+  if (Number.isNaN(n)) {
+    off.missing(l, column.label, row);
+    return undefined;
+  }
+  if (n < 0) {
+    off.negativeSize(column.label);
+    return undefined;
+  }
+  return n;
 }
 
 interface RawSeries {
   readonly l: LayerRows;
   readonly label: string;
-  readonly points: { base: number; value: number; from?: number; label?: string; elementId?: string }[];
+  readonly points: { base: number; value: number; from?: number; label?: string; elementId?: string; size?: number }[];
   /** Bases whose rows had no value: a line breaks there. */
   readonly gaps: number[];
 }
@@ -337,7 +395,9 @@ function rawSeries(l: LayerRows, base: string, value: string, names: { readonly 
         continue;
       }
       const v = numberAt(valueColumn, row);
-      if (!Number.isNaN(v)) points.push({ base: at, value: v, ...extra(l, row) });
+      if (Number.isNaN(v)) continue;
+      const size = sizeAt(l, row, off);
+      if (size !== undefined) points.push({ base: at, value: v, ...(size === null ? {} : { size }), ...extra(l, row) });
     }
     for (const [at, group] of groups) {
       if (group.length > 1 && !layer.aggregate) {
@@ -599,13 +659,15 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
           }
           channels[ch.id] = n;
         }
+        const size = whole ? sizeAt(l, row, off) : null;
+        if (size === undefined) continue;
         const p = whole ? place(channels) : null;
         if (p) last = p.x;
         if (whole && !p) off.impossible++;
         if (p && (p.x < x.min || p.x > x.max || p.y < y.min || p.y > y.max || (inRegion && !inRegion(p)))) {
           off.offChart++;
           points.push({ x: last, point: null });
-        } else points.push({ x: last, point: p ? { ...p, ...extra(l, row) } : null });
+        } else points.push({ x: last, point: p ? { ...p, ...(size === null ? {} : { size }), ...extra(l, row) } : null });
       }
       if (mark === "line" && byX) points.sort((a, b) => (a.x === b.x ? 0 : a.x - b.x));
       series.push({ layerId: layer.id, mark, label: seriesLabel(l, key, layer.id), ...lookOf(layer), points: points.map((p) => p.point) });
@@ -637,6 +699,25 @@ function drawPlaced(def: ChartDefinition, space: ChartSpace, frame: ChartFrame &
     return { axis: id, at, path, unit: ("value" in r.at && r.at.unit !== undefined ? axisUnit(guide.label, guide.kind, r.at.unit) : undefined) ?? displayUnit(guide.kind, displayProfileOf(model)), ...rest };
   });
   return { ...(frame.equalScale ? { equalScale: true } : {}), x, y: { ...y, ...(frame.axes.y.side ? { side: frame.axes.y.side } : {}) }, series, references, barsLieDown: false, barSlots: 0, noValue: [] };
+}
+
+/** One scale for every sized layer: they must measure the same thing, and zero must mean none of it. */
+function sizeScale(layers: readonly LayerRows[], series: readonly ChartSeriesDrawn[], model: ModelState): ChartSizeScale | undefined {
+  const columns = layers.flatMap((l) => l.columns.size ?? []);
+  const [first] = columns;
+  if (!first) return undefined;
+  const kind = kindOf(first) ?? "dimensionless";
+  const other = columns.find((c) => !canBe(c, kind));
+  if (other) refuse(`Point sizes can't mix ${first.label} (${KINDS[kind].label.toLowerCase()}) and ${other.label} (${KINDS[kindOf(other) ?? kind].label.toLowerCase()}). Size every layer by one quantity`);
+  const profile = displayProfileOf(model);
+  if (toSI(0, displayUnit(kind, profile)) !== 0) refuse(`A point's size grows from zero, and zero on ${first.label} doesn't mean none. Put it on an axis instead`);
+  const sizes = series.flatMap((s) => s.points.flatMap((p) => (p?.size === undefined ? [] : [p.size])));
+  if (sizes.length > CHART_MAX_SIZED_POINTS) refuse(`This chart sizes ${sizes.length} points, and more than ${CHART_MAX_SIZED_POINTS} can't be told apart. Filter the source, or leave out size`);
+  const labels = [...new Set(columns.map((c) => c.label))];
+  const axis = linearAxis({ kind, label: labels.length === 1 ? (labels[0] ?? "") : KINDS[kind].label, profile, ...(first.unit ? { unit: first.unit } : {}), min: 0, data: { min: 0, max: Math.max(0, ...sizes) }, target: 3 });
+  const above = axis.ticks.filter((t) => t.at > 0);
+  const ticks = above.length > 3 ? [above[0], above[Math.floor((above.length - 1) / 2)], above[above.length - 1]].flatMap((t) => t ?? []) : above;
+  return { label: axis.label, kind, ...(axis.unit ? { unit: axis.unit } : {}), max: axis.max, ticks };
 }
 
 /** An id with a prefix comes from an add-on; one without is the kernel's, from a newer version. */
@@ -681,6 +762,7 @@ function evaluate(model: ModelState, def: ChartDefinition): ChartResult {
     const notes: string[] = [];
     const { axes } = frame;
     const drawn = axes ? drawPlaced(def, space, { ...frame, axes }, layers, sources, model, off, notes) : drawFitted(def, layers, sources, model, off, notes);
+    const size = sizeScale(layers, drawn.series, model);
     const statuses = [...new Map([...sources.values()].filter((s) => s.status.kind !== "live").map((s) => [JSON.stringify(s.status), s.status])).values()];
     return {
       drawing: {
@@ -691,6 +773,7 @@ function evaluate(model: ModelState, def: ChartDefinition): ChartResult {
         legend: def.legend !== "none" && drawn.series.length > 1 && drawn.series.some((s) => s.named === undefined || s.named === "legend"),
         statuses,
         notes: [...(def.note ? [def.note] : []), ...(frame.notes ?? []), ...new Set([...sources.values()].flatMap((s) => s.notes ?? [])), ...notes, ...off.notes()],
+        ...(size ? { size } : {}),
       },
       reads: mergeReads(reads),
     };

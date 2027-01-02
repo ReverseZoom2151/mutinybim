@@ -44,7 +44,10 @@ export interface ChartTableSpec {
 
 export interface ChartLayerSpec {
   readonly mark: ChartMark;
-  /** Channel to column id: `x`, `y`, `yTo` (a band's other edge), `series` (one line or bar per value), `label`, or what the space takes. */
+  /**
+   * Channel to column id: `x`, `y`, `yTo` (a band's other edge), `series` (one line or bar per value), `label`,
+   * `size` (scatter only: each point's size from a number column, with a size legend), or what the space takes.
+   */
   readonly fields: Readonly<Record<string, string>>;
   /** Which of `sources` it draws. Leave out with `data`. */
   readonly source?: string;
@@ -112,8 +115,11 @@ export interface ChartValues {
     readonly layer: string;
     readonly label: string;
     readonly mark: ChartMark;
-    readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string } | null)[];
+    /** `size`: the point's size value, in `ChartValues.size.unit`. */
+    readonly points: readonly ({ readonly x: number; readonly y: number; readonly from?: number; readonly label?: string; readonly elementId?: string; readonly size?: number } | null)[];
   }[];
+  /** Set when a scatter layer sizes its points: what size stands for, from zero to `max`, and the values its legend prints. */
+  readonly size?: { readonly label: string; readonly unit?: string; readonly max: number; readonly legend: readonly number[] };
   readonly references: readonly { readonly axis: string; readonly at: number; readonly label?: string }[];
   /** What prints about the data ("TYPED VALUES", "OUT OF DATE: ..."). Empty: live from the model. */
   readonly statuses: readonly string[];
@@ -235,6 +241,8 @@ export const charts = {
       const x = shown(d.x);
       const y = shown(d.y);
       const along = d.barsLieDown ? x : y;
+      const unit = d.size?.unit;
+      const sized = (n: number) => (unit ? fromSI(n, unit) : n);
       return {
         x: axisValues(d.x),
         y: axisValues(d.y),
@@ -242,8 +250,9 @@ export const charts = {
           layer: s.layerId,
           label: s.label,
           mark: s.mark,
-          points: s.points.map((p) => p && { x: x(p.x), y: y(p.y), ...(p.from === undefined ? {} : { from: along(p.from) }), ...(p.label ? { label: p.label } : {}), ...(p.elementId ? { elementId: p.elementId } : {}) }),
+          points: s.points.map((p) => p && { x: x(p.x), y: y(p.y), ...(p.from === undefined ? {} : { from: along(p.from) }), ...(p.label ? { label: p.label } : {}), ...(p.elementId ? { elementId: p.elementId } : {}), ...(p.size === undefined ? {} : { size: sized(p.size) }) }),
         })),
+        ...(d.size ? { size: { label: d.size.label, ...(d.size.unit ? { unit: d.size.unit } : {}), max: sized(d.size.max), legend: d.size.ticks.map((t) => sized(t.at)) } } : {}),
         references: d.references.map((r) => ({ axis: r.axis, at: r.path ? (r.unit ? fromSI(r.at, r.unit) : r.at) : (r.axis === "x" ? x : y)(r.at), ...(r.label ? { label: r.label } : {}) })),
         statuses: d.statuses.flatMap((s) => chartStatusText(s) ?? []),
         notes: d.notes,

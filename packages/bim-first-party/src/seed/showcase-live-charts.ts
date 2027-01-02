@@ -5,6 +5,8 @@ export const LIVE_CHARTS_SHEET = "sheet-g032-charts";
 /** A second sheet that shows one of the same charts again. */
 export const REPEATED_CHART_SHEET = "sheet-g033-chart-again";
 export const LIVE_CHARTS = { area: "view-g032-area", people: "view-g032-people", density: "view-g032-density", profile: "view-g032-profile" } as const;
+/** On G-033: each room as a point along its area, sized by the people in it (#5280). */
+export const SIZED_POINTS_CHART = "view-g033-sized-points";
 /** Hour of day, sensible and latent cooling, MBH. Made up. */
 const PROFILE = [[0, 30, 8], [3, 28, 8], [6, 34, 10], [9, 72, 24], [12, 110, 36], [15, 138, 40], [18, 96, 30], [21, 48, 14], [24, 30, 8]];
 
@@ -58,10 +60,18 @@ export function showcaseLiveCharts(): readonly Command[] {
     { type: "create_sheet", sheetId: REPEATED_CHART_SHEET, number: "G-033", name: "ONE CHART ON TWO SHEETS", discipline: "general", group: "Coordination", sortOrder: 817 },
     { type: "place_viewport", viewportId: "vp-g033-area", sheetId: REPEATED_CHART_SHEET, viewId: LIVE_CHARTS.area, center: { x: 210, y: 145 } },
     {
+      type: "create_view", viewId: SIZED_POINTS_CHART, name: "Room area by use, sized by people", viewType: "chart",
+      props: { discipline: "general", chart: { v: 1, space: "xy", size, sources: [rooms], axes: { x: { label: "Room area" }, y: { label: "Use" } }, layers: [{ id: "rooms", source: "rooms", mark: "scatter", fields: { y: "space_use", x: "area", size: "occupants" } }] } },
+    },
+    { type: "place_viewport", viewportId: "vp-g033-sized-points", sheetId: REPEATED_CHART_SHEET, viewId: SIZED_POINTS_CHART, center: { x: 605, y: 145 } },
+    {
       type: "create_text_note", itemId: "note-g033-charts", ownerId: REPEATED_CHART_SHEET, at: { x: 25, y: 300 }, width: 380,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: ONE CHART ON TWO SHEETS", bold: true }] },
         { runs: [{ text: "This is the Room area by use chart from G-032, not a copy. Change it once and both sheets change." }] },
+        { runs: [{ text: "SHOWCASE: POINT SIZE FROM A COLUMN", bold: true }] },
+        { runs: [{ text: "The chart on the right puts each room along its area, and sizes its point by the people in it. The legend under it says what the sizes mean. Size is the only thing that changes, so it prints the same in black and white." }] },
+        { runs: [{ text: "A room with no occupant count is left off and counted in the note under the chart. Scripts set the same with fields.size in charts.create; see the point-size-chart example." }] },
       ],
     },
   ];

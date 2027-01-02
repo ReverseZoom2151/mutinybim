@@ -12240,11 +12240,11 @@ export default defineScript({
   },
   {
     name: "charts.create",
-    summary: "Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A layer's name goes in the legend, at the line's end (`named: \"end\"`) or nowhere (`named: \"none\"`). For a psychrometric chart set `space: \"mech.psychrometric\"` and see the psychrometric-chart example. For annual EnergyPlus room temperatures, see annual-comfort-chart. The thermal.annual_comfort source reads the last full year saved with thermal.runEnergyPlus and writeback. Give rooms with id, label and optional initialPercent, plus a whole-number limitF from 32 to 120. Initial percentages print as typed values. For monthly energy, duration, humidity, cost or billing, add annualStudy to the table source params. A matching full-year worker run with writeback links it to thermal.annual_series. See services/thermal-worker/README.md for a worked example. A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.",
+    summary: "Adds a graph as a view that redraws when what it reads changes, on screen, in the PDF and in renders; returns the view id, to put on a sheet with documents.place. Give it `data` (or several named `sources`), and layers that say which column goes on `x`, `y` and `series`. Marks: line, step, bar, area, band, scatter. Bars lie down when `y` is the text column. Scales: linear, log, category, time (hours). `references` draw a set value or one read from a column across the chart. Rows that share a place need `aggregate`. Bars print their numbers while there are 24 or fewer (`values` decides otherwise). A layer's name goes in the legend, at the line's end (`named: \"end\"`) or nowhere (`named: \"none\"`). A scatter layer's `size` field sizes each point from a number column (people, volume), prints a size legend and keeps every radius between a smallest and a largest; rows with no size or a negative one are left off and counted under the chart, and size never uses colour; see the point-size-chart example. For a psychrometric chart set `space: \"mech.psychrometric\"` and see the psychrometric-chart example. For annual EnergyPlus room temperatures, see annual-comfort-chart. The thermal.annual_comfort source reads the last full year saved with thermal.runEnergyPlus and writeback. Give rooms with id, label and optional initialPercent, plus a whole-number limitF from 32 to 120. Initial percentages print as typed values. For monthly energy, duration, humidity, cost or billing, add annualStudy to the table source params. A matching full-year worker run with writeback links it to thermal.annual_series. See services/thermal-worker/README.md for a worked example. A chart that can't be drawn is refused in words. Never draw a graph with lines or detail items: they don't follow the model.",
     signature: "create(ctx: ScriptContext, spec: ChartSpec): string",
     example: kitExampleSource("live-charts"),
-    searchPhrases: ["annual comfort chart", "EnergyPlus annual room temperatures", "make a chart", "add a graph to a sheet", "bar chart from a schedule", "plot a schedule", "plot a load profile", "draw a line graph"],
-    topics: ["chart", "graph", "plot", "bar chart", "stacked bar", "line chart", "scatter", "area chart", "log scale", "reference line", "load profile", "histogram", "sheet", "live chart"],
+    searchPhrases: ["annual comfort chart", "EnergyPlus annual room temperatures", "make a chart", "add a graph to a sheet", "bar chart from a schedule", "plot a schedule", "plot a load profile", "draw a line graph", "size points by a column"],
+    topics: ["chart", "graph", "plot", "bar chart", "stacked bar", "line chart", "scatter", "area chart", "log scale", "reference line", "load profile", "histogram", "sheet", "live chart", "point size", "bubble chart"],
   },
   {
     name: "charts.schedule",
@@ -12262,7 +12262,7 @@ export default defineScript({
   },
   {
     name: "charts.values",
-    summary: "What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units, reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it. Give the chart's view id or name. Read-only; declare the kinds it reads.",
+    summary: "What a chart prints, as numbers: each axis with its label, unit and ends, every series' points in those units (with each point's `size` when a scatter layer sizes them, and `size` for what the sizes mean and the values its legend prints), reference values, the words about its data (TYPED VALUES, OUT OF DATE) and the notes under it. Give the chart's view id or name. Read-only; declare the kinds it reads.",
     signature: "values(ctx: ScriptContext, chart: string): ChartValues",
     example: kitExampleSource("live-charts"),
     topics: ["chart", "read a chart", "chart values", "check a chart"],
@@ -12914,6 +12914,20 @@ const authoredRecipes = defineRecipes([
     uses: ["building.floor", "building.walls", "rendering.materials", "rendering.setMaterial", "rendering.realisticView", "documents.planView"],
     topics: ["water", "water material", "pool", "swimming pool", "pool basin", "fountain", "pond", "retention basin", "detention pond", "water line", "amenity deck", "refraction", "water hatch"],
     example: kitExampleSource("water-features"),
+  },
+  {
+    name: "Size scatter points by a column",
+    task: "chart",
+    summary: "A scatter chart whose point size shows a third number from the model, such as the people in each room or its volume, with a size legend that says what the sizes mean.",
+    steps: [
+      "Make a schedule with the columns to chart, then charts.create with a scatter layer: fields x and y place the point, and size names a number column.",
+      "Every radius stays between a smallest and a largest, and a point's area grows in step with its value, so zero still shows. Only size changes, never ink, so a black and white print reads the same.",
+      "A row with no size or a negative one is left off and counted in the note under the chart. Size is refused on marks other than scatter, on a text column, with aggregate, and on a quantity whose zero doesn't mean none (a temperature).",
+      "Read it back with charts.values: each point's size in the legend's unit, and size for the label, unit, top value and legend values.",
+    ],
+    uses: ["documents.schedule", "charts.schedule", "charts.create", "charts.values", "documents.place"],
+    topics: ["point size", "bubble chart", "scatter size", "size legend", "size by column", "chart"],
+    example: kitExampleSource("point-size-chart"),
   },
   {
     name: "Choose an elbow for one turn",
