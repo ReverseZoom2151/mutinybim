@@ -7,14 +7,18 @@
  * - Zero network egress: only local file paths and local OS/fixture engines are accepted.
  * - Zero shell interpolation: dynamic arguments (image path, crop bounds, language tag)
  *   are passed exclusively through structured environment variables to `execFile`.
+ * - No inherited keys (#3510): the helper's environment is `buildHelperEnv`'s allow-list
+ *   plus only the `MUTINY_OCR_*` variables it reads. If that environment cannot be built,
+ *   nothing starts.
  * - Missing OCR language packs degrade explicitly with `fallbackReason: "ocr_pack_unavailable"`
  *   instead of throwing unhandled exceptions.
  * - Every OCR text payload is wrapped via `wrapUntrustedOcrText` (`trusted: false`,
  *   `isProofOfAction: false`, `localOnly: true`).
  */
 
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { z } from "zod";
+import { buildHelperEnv, type HelperEnvResult, type HelperRefusal } from "./helper-launch";
 import {
   fallbackReasonSchema,
   untrustedOcrObservationSchema,
@@ -691,27 +695,94 @@ export interface LocalProcessRunOutput {
 
 export type LocalProcessRunner = (input: LocalProcessRunInput) => Promise<LocalProcessRunOutput>;
 
-const defaultLocalProcessRunner: LocalProcessRunner = (input) =>
-  new Promise<LocalProcessRunOutput>((resolve, reject) => {
-    execFile(
-      input.executable,
-      [...input.args],
-      {
-        env: { ...process.env, ...input.env },
-        timeout: input.timeoutMs,
-        maxBuffer: 4 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        if (error !== null && typeof error.code !== "number") {
-          reject(error);
-          return;
-        }
-        const exitCode = error !== null && typeof error.code === "number" ? error.code : 0;
-        resolve({ stdout, stderr, exitCode });
-      },
-    );
-  });
+/** The only variables the OCR helper is given on top of the allow-list. */
+const OCR_ENV_NAME = /^MUTINY_OCR_[A-Z0-9_]+$/;
+
+/**
+ * The OCR helper's whole environment: `buildHelperEnv`'s allow-list and telemetry-off variables, plus the
+ * `MUTINY_OCR_*` variables the script reads. Any other name, or a value with a NUL, is a refusal, and so is any
+ * refusal from `buildHelperEnv`. There is no fallback to the parent's environment.
+ */
+export function buildOcrHelperEnv(
+  parent: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  ocrEnv: Readonly<Record<string, string>>,
+): HelperEnvResult {
+  const built = buildHelperEnv(parent, platform);
+  if (built.outcome === "refuse") return built;
+  const env: Record<string, string> = { ...built.env };
+  for (const [name, value] of Object.entries(ocrEnv)) {
+    if (!OCR_ENV_NAME.test(name)) {
+      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.name", detail: "The OCR helper takes only MUTINY_OCR_* variables." };
+    }
+    if (typeof value !== "string" || value.includes("\0")) {
+      return { outcome: "refuse", reason: "helper_env_refused", ruleId: "ocr.env.value", detail: `The variable ${name} is not a string without NUL characters.` };
+    }
+    env[name] = value;
+  }
+  return { outcome: "allow", env: Object.freeze(env), passed: Object.freeze(Object.keys(env).sort()) };
+}
+
+/** Thrown, before anything starts, when the OCR helper's environment cannot be built. */
+export class OcrHelperRefusedError extends Error {
+  readonly reason: HelperRefusal["reason"];
+  readonly ruleId: string;
+  constructor(refusal: HelperRefusal) {
+    super(`The OCR helper was not started (${refusal.reason}, ${refusal.ruleId}): ${refusal.detail}`);
+    this.name = "OcrHelperRefusedError";
+    this.reason = refusal.reason;
+    this.ruleId = refusal.ruleId;
+  }
+}
+
+/** The part of `execFile` the runner uses. */
+export type LocalExecFile = (
+  file: string,
+  args: string[],
+  options: { readonly env: Readonly<Record<string, string>>; readonly timeout: number; readonly maxBuffer: number; readonly windowsHide: true },
+  callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+) => unknown;
+
+export interface LocalProcessRunnerDeps {
+  /** Defaults to `node:child_process` `execFile`. Tests pass a fake so no process starts. */
+  readonly execFile?: LocalExecFile | undefined;
+  /** The parent environment the allow-list reads. Defaults to `process.env`. */
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+}
+
+/** A runner that starts the helper with `buildOcrHelperEnv`'s environment, and starts nothing when that is refused. */
+export function createLocalProcessRunner(deps: LocalProcessRunnerDeps = {}): LocalProcessRunner {
+  const run: LocalExecFile = deps.execFile ?? ((file, args, options, callback) => execFile(file, args, { ...options, env: { ...options.env } }, callback));
+  return (input) =>
+    new Promise<LocalProcessRunOutput>((resolve, reject) => {
+      const built = buildOcrHelperEnv(deps.env ?? process.env, deps.platform ?? process.platform, input.env);
+      if (built.outcome === "refuse") {
+        reject(new OcrHelperRefusedError(built));
+        return;
+      }
+      run(
+        input.executable,
+        [...input.args],
+        {
+          env: built.env,
+          timeout: input.timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          if (error !== null && typeof error.code !== "number") {
+            reject(error);
+            return;
+          }
+          const exitCode = error !== null && typeof error.code === "number" ? error.code : 0;
+          resolve({ stdout, stderr, exitCode });
+        },
+      );
+    });
+}
+
+const defaultLocalProcessRunner: LocalProcessRunner = createLocalProcessRunner();
 
 export interface WindowsMediaOcrAdapterOptions {
   readonly runner?: LocalProcessRunner | undefined;
