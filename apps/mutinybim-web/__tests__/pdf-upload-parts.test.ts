@@ -182,3 +182,99 @@ test("PDF permission binds exact owner, model, connection and preview until publ
   expect(saved).toBe(0);
   expect(prompts).toBe(4);
 });
+
+test("project approval follows current Main only for the owner and is rechecked during storage", async () => {
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  let enabled = true, revoke = false, saves = 0;
+  let access: "owner" | "edit" = "owner";
+  const uploads = pdfUploads({
+    standing: (_user, _grant, _model, project) => project ? "project" : undefined,
+    allow: () => true,
+    async save(_user, _model, _name, _bytes, authorized) {
+      expect(await authorized()).toBe(true);
+      if (revoke) enabled = false;
+      if (!await authorized()) return null;
+      saves++;
+      return { id: "00000000-0000-4000-8000-000000000052" };
+    },
+  });
+  let prompts = 0;
+  const open = uploads({
+    ...session, projectId: "local", access: async () => access, revision: async () => 42,
+    projectUploads: async (model, revision) => model === "demo" && revision === 42 && enabled,
+    approvals: { mode: "elicitation", async decide() { prompts++; return { approved: false, declined: true, message: "No" }; } },
+  });
+  const run = async (model = "demo") => {
+    const result = await open("bim_run_script", {
+      model_id: model, branch: "main", script: { key: "host.pdf-upload", version: "1" }, values: encode(pdf, pdf.length),
+    }, {});
+    return JSON.parse(result?.content[0]?.text ?? "{}") as { standingApproval?: boolean; apply_with: { args: object } };
+  };
+  const apply = (preview: { apply_with: { args: object } }) => open("bim_apply_output", preview.apply_with.args, {});
+  const first = await run();
+  expect(first).toMatchObject({ standingApproval: true, approvalSource: "project" });
+  expect((await apply(first))?.content[0]?.text).toContain('"status":"saved"');
+  await apply(await run());
+  expect(saves).toBe(2);
+  expect(prompts).toBe(0);
+  await apply(await run("other"));
+  access = "edit";
+  await apply(await run());
+  expect(prompts).toBe(2);
+  access = "owner";
+  const pending = await run();
+  enabled = false;
+  expect((await apply(pending))?.isError).toBe(true);
+  enabled = true;
+  revoke = true;
+  expect((await apply(await run()))?.isError).toBe(true);
+  expect(prompts).toBe(2);
+  expect(saves).toBe(2);
+});
+
+test("a pending PDF approval is scoped to the original preview and needs an exact approved retry", async () => {
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  const url = "https://example.test/approvals/sample";
+  const uploads = pdfUploads({
+    allow: () => true,
+    async save() {
+      saved++;
+      return { id: "00000000-0000-4000-8000-000000000052" };
+    },
+  });
+  let saved = 0, approved = false, canEdit = true, revokeWhileWaiting = false;
+  const open = (runId: string, grantId = session.grantId) => uploads({
+    ...session, runId, grantId, projectId: "local",
+    access: async () => canEdit ? "owner" as const : null, revision: async () => 3,
+    approvals: {
+      mode: "elicitation",
+      async decide() {
+        if (revokeWhileWaiting) canEdit = false;
+        return approved ? { approved: true, by: "person" } : { approved: false, message: "waiting", pendingApprovalUrl: url };
+      },
+    },
+  });
+  const preview = await open("source")("bim_run_script", {
+    model_id: "demo", branch: "main", script: { key: "host.pdf-upload", version: "1" }, values: encode(pdf, pdf.length),
+  }, {});
+  const { apply_with: { args } } = JSON.parse(preview?.content[0]?.text ?? "{}") as { apply_with: { args: object } };
+  const apply = (grant?: string) => open("reconnected", grant)("bim_apply_output", args, {});
+  expect(await apply()).toMatchObject({
+    isError: false,
+    structuredContent: { status: "pending", waiting_for: "approval", approval_url: url, nothing_changed: true },
+  });
+  const unauthorized = await apply("other");
+  expect(unauthorized?.isError).toBe(true);
+  expect(JSON.stringify(unauthorized)).not.toContain(url);
+  revokeWhileWaiting = true;
+  const revoked = await apply();
+  expect(revoked?.isError).toBe(true);
+  expect(JSON.stringify(revoked)).not.toContain(url);
+  expect(saved).toBe(0);
+  canEdit = true;
+  revokeWhileWaiting = false;
+  approved = true;
+  expect((await apply())?.content[0]?.text).toContain('"status":"saved"');
+  expect((await apply())?.isError).toBe(true);
+  expect(saved).toBe(1);
+});

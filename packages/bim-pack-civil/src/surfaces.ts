@@ -787,6 +787,8 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
   kind: GRADING_SURFACE_KIND,
   label: "Grading surface",
   nature: "physical",
+  // The mesh locates the ground. Its display prisms are not material quantities.
+  hasBody: () => false,
   play: {
     fields: [],
     blank: { name: "Ground" },

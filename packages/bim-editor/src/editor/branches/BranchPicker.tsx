@@ -68,6 +68,9 @@ export function approvalRuleWords(state: BranchListState, onBranch: boolean): st
   if (state.status === 'loading' || state.status === 'unavailable' || (state.status === 'ready' && state.refreshing)) return null
   const rule = state.status === 'ready' ? state.approvals : undefined
   if (!rule) return `Couldn't check whether assistants ask before each change ${onBranch ? 'here' : 'on branches'}.`
+  if (rule === 'project') {
+    return 'Assistants can work on branches and merge eligible changes into Main. Owner assistants can also add shared PDF, DWG and DXF files unless restricted in Connect. Direct Main edits still ask.'
+  }
   if (rule === 'none_including_merges') {
     return 'Assistants can edit development branches and merge eligible changes into Main without asking. Direct edits to Main still ask.'
   }

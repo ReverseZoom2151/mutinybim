@@ -14,6 +14,7 @@ import { canRepresent } from "./showcases";
 
 import { accessPanel, companyAction, companyInventory, ownerSettingsAction, creationLimit, defaultOwnership, resolveAudience } from "./company-access";
 import { ModelAccessRefusal } from "./model-access-refusal";
+import { confirmedModelAccessAccount, requireOwnedNativeMain } from "./native-main-owner";
 export { ModelAccessRefusal };
 
 type ForkRequest = Extract<ModelAccessRequest, { action: "fork" | "allowFork" | "stopFork" | "forkStatus" | "requestFork" | "cancelForkRequest" | "approveForkRequest" | "declineForkRequest" }>;
@@ -50,20 +51,14 @@ export function modelAccessActions({ linkedProjects, db, creator, modelLimit, re
     const unavailable = new ModelAccessRefusal(403, "Choose a Main model you own.");
     const membership = new ModelAccessRefusal(403, "Check your organization membership before granting access.");
     const stale = new ModelAccessRefusal(409, "Organization access changed. Check status and preview again.");
-    const account = await db.userById(user.id);
-    if (!account?.email_confirmed_at) throw new ModelAccessRefusal(403, "Confirm your email first.");
+    const account = await confirmedModelAccessAccount(db, user.id);
 
     if (action === "linkedProjects") {
       if (apply || modelId !== "new" || !linkedProjects) throw new ModelAccessRefusal(400, "Read linked projects on new.");
       return linkedProjectReport(await linkedProjects(account), origin, request);
     }
 
-    async function owned(id: string) {
-      if (id === "new" || parseBranchModelId(id) || isLinkedAlias(id)) throw unavailable;
-      const access = await db.accessTo(user.id, id);
-      if (access?.access !== "owner" || access.model.id !== id || access.model.is_template) throw unavailable;
-      return access.model;
-    }
+    const owned = (id: string) => requireOwnedNativeMain(db, user.id, id);
 
     if (action === "ownerSettings") {
       if (modelId !== "new") throw new ModelAccessRefusal(400, 'Use model_id "new" for owner settings.');

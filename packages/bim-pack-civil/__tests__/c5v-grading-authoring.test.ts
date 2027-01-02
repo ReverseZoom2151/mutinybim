@@ -188,6 +188,21 @@ function surfaceHasUndirectedEdgeMm(surface: GradingSurface, p1: Vec2, p2: Vec2,
 }
 
 describe("feature lines, stepped offsets, and daylight projection", () => {
+  it("keeps terrain and limits out of material gaps while counting physical linework", () => {
+    const ground = gradingSurfaceRecord(asElementId("eg"), makeRectTin("eg", "Ground", "existing", "ft", 0, 0, 100, 100, 100));
+    expect(GRADING_SURFACE_KIND_ROW.hasBody?.(ground)).toBe(false);
+    const line = (role: FeatureLine["role"]) => featureLineRecord(asElementId("f"), {
+      id: "f", name: role, role, closed: false,
+      vertices: [{ xMm: 0, yMm: 0, elevationMm: 0 }, { xMm: 1000, yMm: 0, elevationMm: 0 }],
+    });
+    for (const role of ["parcel_boundary", "setback_line", "easement_line", "breakline", "daylight", "swept_path"] as const) {
+      expect(FEATURE_LINE_KIND_ROW.hasBody?.(line(role))).toBe(false);
+    }
+    for (const role of ["site_fence", "curb_top", "parking_striping"] as const) {
+      expect(FEATURE_LINE_KIND_ROW.hasBody?.(line(role))).toBe(true);
+    }
+  });
+
   it("resolves explicit, grade-from-previous, interpolated, and surface-relative elevations", () => {
     const eg = makeRectTin("gs-eg", "Existing", "existing", "ft", 0, 0, 100, 100, 100);
     const egEl = gradingSurfaceRecord(asElementId("gs-eg"), eg);

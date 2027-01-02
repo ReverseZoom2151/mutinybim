@@ -98,7 +98,9 @@ const WYE_SWEEP_MM = 2.6;
 
 const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
 
-function deviceCode(name: string): string {
+function deviceCode(node: DiagramNode): string {
+  if (getPlumbingNodeMeta(node)?.deviceKind === "fixture_trap") return "P-TRAP";
+  const name = node.name;
   const n = name.toLowerCase();
   if (n.includes("cleanout")) return "CO";
   if (n.includes("test tee")) return "TT";
@@ -391,7 +393,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
         const floor = -Math.ceil(-midY / ROW) * ROW;
         const clearY = numbers.length > 0 && drain ? Math.min(floor + (opts.compact ? COMPACT_FIXTURE_TEXT_TOP : FIXTURE_TEXT_TOP) + h, Math.max(seg.pa.y, seg.pb.y)) : -Infinity;
         // A cleanout at the head of a short vertical drain has its own centered tag above the joint.
-        const tagHalfWidth = drain && owner.role === "device" && owner.lines.length > 0 ? oneLineTextWidth([{ text: deviceCode(owner.name) }], DEVICE_LABEL_W) / 2 : 0;
+        const tagHalfWidth = drain && owner.role === "device" && owner.lines.length > 0 ? oneLineTextWidth([{ text: deviceCode(owner) }], DEVICE_LABEL_W) / 2 : 0;
         items.push({ shape: "text", at: round({ x: seg.pa.x + tagHalfWidth + 1.0, y: Math.max(midY + h / 2, clearY) }), widthMm: w, lines, nodeId: id, role: "device", mask: true });
       } else {
         const left = Math.min(seg.pa.x, seg.pb.x);
@@ -441,7 +443,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
       const r = 1.3;
       items.push({ shape: "polyline", points: [round({ x: c.x - r, y: c.y }), round({ x: c.x, y: c.y + r }), round({ x: c.x + r, y: c.y }), round({ x: c.x, y: c.y - r })], closed: true, weight: "medium", nodeId: s.id });
       if (s.lines.length > 0) {
-        const lines = [{ text: deviceCode(s.name) }];
+        const lines = [{ text: deviceCode(s) }];
         const h = oneLineTextHeight(lines, DEVICE_LABEL_W);
         // Opposite the pipe's own labels: under a supply line, over a drain.
         items.push({ shape: "text", at: round({ x: c.x - DEVICE_LABEL_W / 2, y: drain ? c.y + r + 0.6 + h : c.y - r - 0.6 }), widthMm: DEVICE_LABEL_W, lines, nodeId: s.id, role: "note", align: "center" });

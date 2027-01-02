@@ -164,6 +164,38 @@ describe("mergeProposalChecks", () => {
     expect(mergeProposalChecks(before, ids).checks.clash.error).toBe(0);
   });
 
+  it("reports a view lost from a changed sheet as a print error in proposal review", () => {
+    const m = new Model();
+    m.ok({ type: "create_sheet", sheetId: "s", number: "M-201", name: "Plan" });
+    m.ok({ type: "create_view", viewId: "plan", name: "Floor", viewType: "floor_plan", props: { level: "Level 1", scale: 48 },
+      crop: { min: { x: 0, y: 0 }, max: { x: 4800, y: 4800 } } });
+    m.ok({ type: "place_viewport", sheetId: "s", viewportId: "vp", viewId: "plan", center: { x: 210, y: 210 } });
+    expect(mergeProposalChecks(m.head, ["s"]).checks.sheet.error).toBe(0);
+    const elements = { ...m.head.elements };
+    delete elements.plan;
+    const report = mergeProposalChecks({ ...m.head, elements }, ["s"]);
+    expect(report.top).toContainEqual(expect.objectContaining({
+      rule: "missing_view", check: "sheet", sheet: "M-201", severity: "error", elementIds: ["s", "plan", "vp"],
+    }));
+
+    // Only the view id changed. The surviving sheet or its placement must
+    // still bring this error into the proposal, even on an older sheet.
+    const sheet = elements.s!;
+    if (sheet.kind !== "sheet") throw new Error("expected the plan sheet");
+    const { partition: _zone, ...unpartitioned } = sheet;
+    for (const source of [elements, { ...elements, s: { ...sheet, viewIds: [] } }, { ...elements, s: unpartitioned }]) {
+      const head = { ...m.head, elements: source };
+      const checks = mergeProposalChecks(head, ["plan"]);
+      expect(checks).toMatchObject({ checked: 0, removed: 1, sheets: ["M-201"], checks: { sheet: { error: 1 } } });
+      expect(checks.top).toContainEqual(expect.objectContaining({ rule: "missing_view", sheet: "M-201" }));
+      expect(checks.words).toContain("1 sheet finding");
+      expect(checks.words).toContain("1 removed element");
+      const capped = mergeProposalChecks(head, ["plan"], { maxSheets: 0 });
+      expect(capped.complete).toBe(false);
+      expect(capped.words).toContain("Proofed 0 of 1");
+    }
+  });
+
   it("proofs the owning sheet once when only a viewport moves off the page", async () => {
     const m = new Model();
     for (const sheetId of ["first", "other"]) {

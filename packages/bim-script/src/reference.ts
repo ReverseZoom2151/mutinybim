@@ -3504,7 +3504,7 @@ export interface MovedRunLabel {
   readonly result: "placed" | "nudged" | "outside_crop" | "not_printed";
 }
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "missing_view" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
 export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
   readonly source?: "generated" | "typed" | "nominal"; readonly viewId?: string; readonly dense?: boolean;
@@ -7938,8 +7938,8 @@ export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly 
 export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source; ours on a whole element also keeps the target's copy of an element without a conflict (e.g. one locked on the target: a locked_on_target conflict). A single group may keep explicit target ids, up to ${MAX_MERGE_INTO_CHOICES} total choices including ordinary entries. */
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly (BranchRebaseResolution | { readonly choose: "ours"; readonly elementIds: readonly string[] })[]; readonly includeIds?: readonly string[]; readonly closeSource?: boolean }
-/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. "none_including_merges" also covers explicit proposals and approvals from the active development branch into Main subject to merge access and protection rules. Direct Main edits still ask. */
-export type BranchApprovals = "each_step" | "none" | "none_including_merges";
+/** branches.approvals / branches.setApprovals: "each_step" (default) asks for approval. "none" allows unattended agent work on verified development branches, including comments with pictures on their own pull requests. "none_including_merges" also covers explicit proposals and approvals from the active development branch into Main subject to merge access and protection rules. "project" also allows new shared PDF, DWG and DXF files from owner assistants unless restricted in Connect. Direct Main edits still ask. */
+export type BranchApprovals = "each_step" | "none" | "none_including_merges" | "project";
 export interface BranchApprovalsSpec { readonly approvals: BranchApprovals }
 /** branches.reviewRules / branches.setReviewRules (#4417): independent rule on Main listing source branch names or glob patterns (* and ?) allowed to submit and update merge reviews automatically without a separate confirmation. Empty on unconfigured models (ask every time). Never allows unattended edits or approves/lands a merge. */
 export interface BranchReviewRules { readonly autoSubmitBranches: readonly string[]; readonly autoCreateBranches?: readonly string[] }
@@ -14713,6 +14713,8 @@ export interface PartDriveSpec {
   readonly turnDegPerSec: number;
   /** It turns where it stands, as tracks do. Default: it steers only while it rolls. */
   readonly turnsInPlace?: boolean;
+  /** Seated bicycle. W cruises, Shift+W sprints to topSpeed, X holds a wheelie and F hops. Omit standing, onFoot, forks and extra controls. */
+  readonly cycle?: boolean;
   /** False: it only goes forward. Default: it reverses, at half its top speed. */
   readonly reverses?: boolean;
   /** Joints that extra keys move, each between its parameter's own min and max. \`perSecond\` is a length, or a plain number of degrees for an angle. \`keys\` raise and lower it. Default: R and F, then T and G, Y and H. */
@@ -14721,8 +14723,8 @@ export interface PartDriveSpec {
   readonly rolled?: string;
   /** An angle parameter it sets to how far it is steered: its max at full left, 0 straight ahead, its min at full right. */
   readonly steered?: string;
-  /** What each of the driver's hands holds while they drive: the sides of a wheel, a pair of levers. Fixed sizes, in the part's own frame as drawn. They go with the body the seat is on. */
-  readonly grips?: { readonly left?: PartGripSpec; readonly right?: PartGripSpec };
+  /** What each of the driver's hands holds while they drive: the sides of a wheel, a pair of levers. Fixed sizes, in the part's own frame as drawn. Each goes with its named body or the body the seat is on. */
+  readonly grips?: { readonly left?: PartGripSpec & { readonly body?: string }; readonly right?: PartGripSpec & { readonly body?: string } };
 }
 /** Letters a walk leaves free, by the key's place on the keyboard. */
 export type DriveKey = "R" | "F" | "T" | "G" | "U" | "J" | "I" | "K" | "O" | "L" | "Z" | "X" | "V" | "B" | "Y" | "N";

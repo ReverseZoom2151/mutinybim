@@ -14,6 +14,7 @@ import { printPdf, type PdfPrintJob } from "../scripts/print-pdf";
 import { renderScriptRequests } from "../scripts/render-images";
 import { savedDrawingsHere, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type SetDrawing, type SheetDigestsDrawing, type SheetPdfDrawing, type ViewPdfDrawing } from "./saved-drawings";
 import { readInsideSavedJson } from "./saved-json";
+import { previewPlacedPdf } from "./pdf-preview";
 import { solidEngineFor } from "./solid-engine";
 
 /**
@@ -182,7 +183,7 @@ async function draw(): Promise<void> {
   if ("pictures" in task) {
     for (const [index, request] of task.pictures.entries()) {
       try {
-        const [image] = await renderScriptRequests(model, [request], { ...task.fonts, backgrounds: task.backgrounds, linked3d });
+        const [image] = await renderScriptRequests(model, [request], { ...task.fonts, backgrounds: task.backgrounds, linked3d }, previewPlacedPdf);
         await answer(image ? { image, index } : { index });
       } catch (err) {
         await answer({ index, refused: words(err) });

@@ -207,17 +207,22 @@ export class AssistantPermissions {
     return new Map(rows.map(row => [z.string().parse(row.model_id), { version: z.uuid().parse(row.version), enabled: row.enabled === 1 }]));
   }
 
-  readonly standingPdf = (user: string, grant: string, model: string): string | undefined => {
-    const row = this.db.prepare("SELECT version FROM pdf_choices WHERE user=? AND grant_id=? AND model_id=? AND enabled=1").get(user, grant, model);
-    return row ? z.uuid().parse(row.version) : undefined;
+  readonly standingPdf = (user: string, grant: string, model: string, project = false, cad = false): string | undefined => {
+    const row = this.db.prepare("SELECT version, enabled FROM pdf_choices WHERE user=? AND grant_id=? AND model_id=?").get(user, grant, model);
+    // A connection-specific "ask" overrides project inheritance, even after re-enabling the project rule.
+    if (!row) return project ? "project" : undefined;
+    if (row.enabled !== 1) return undefined;
+    // A standalone grant is for PDFs only. CAD must independently qualify under Main.
+    if (cad) return project ? "project" : undefined;
+    return z.uuid().parse(row.version);
   };
 
   // Keep a version even when disabled. A stale tab cannot restore a revoked
   // grant and a subsequent opt-in cannot resurrect an older preview.
   savePdfChoice(user: string, grant: string, model: string, previous: string, enabled: boolean): boolean {
-    if (previous === "initial") return enabled && this.db.prepare(
-      "INSERT OR IGNORE INTO pdf_choices(user, grant_id, model_id, version, enabled) VALUES (?,?,?,?,1)",
-    ).run(user, grant, model, randomUUID()).changes === 1;
+    if (previous === "initial") return this.db.prepare(
+      "INSERT OR IGNORE INTO pdf_choices(user, grant_id, model_id, version, enabled) VALUES (?,?,?,?,?)",
+    ).run(user, grant, model, randomUUID(), Number(enabled)).changes === 1;
     return this.db.prepare(
       "UPDATE pdf_choices SET version=?, enabled=? WHERE user=? AND grant_id=? AND model_id=? AND version=? AND enabled<>?",
     ).run(randomUUID(), Number(enabled), user, grant, model, previous, Number(enabled)).changes === 1;

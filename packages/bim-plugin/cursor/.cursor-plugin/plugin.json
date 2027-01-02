@@ -4,8 +4,7 @@
   "version": "1.0.0",
   "description": "MutinyBIM core MCP server (/mcp) + @permitzip/bim-script scripting kit. All non-core per-pack MCP servers and tool families are deprecated in favor of the core MCP server + scripting.",
   "author": {
-    "name": "PermitZIP",
-    "url": "https://permitzip.com"
+    "name": "PermitZIP"
   },
   "license": "Apache-2.0",
   "keywords": [

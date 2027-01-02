@@ -38,6 +38,7 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.agent_tool",
         "kernel.block_table",
         "kernel.chart_kind",
+        "kernel.chart_source",
         "kernel.command",
         "kernel.connection_field",
         "kernel.connection_quantity_check",

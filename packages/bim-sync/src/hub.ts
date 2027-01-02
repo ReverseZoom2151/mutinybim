@@ -8,6 +8,8 @@ import {
   elementKindTable,
   elementValues,
   inProcessModel,
+  prepareInProcessModel,
+  timedSteps,
   beamDepthScale,
   isListFilter,
   isServerOnlyCommand,
@@ -151,16 +153,19 @@ const PAUSE_TURNS = 5;
 const PAUSE_TURN_MS = 5;
 /** Set during that pause. One for the process: all its models share one thread. */
 let pausing: Promise<void> | null = null;
+function nextTurn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof setImmediate === "function") setImmediate(resolve);
+    else setTimeout(resolve, 0);
+  });
+}
 async function pauseTurns(slow: boolean): Promise<void> {
   if (slow) {
     for (let turn = 0; turn < PAUSE_TURNS; turn++) await new Promise<void>((resolve) => setTimeout(resolve, PAUSE_TURN_MS));
   } else {
     // A cached copy can be quick by itself. Yield once between large welcomes
     // so a burst of cache hits cannot monopolize the event loop.
-    await new Promise<void>((resolve) => {
-      if (typeof setImmediate === "function") setImmediate(resolve);
-      else setTimeout(resolve, 0);
-    });
+    await nextTurn();
   }
   pausing = null;
 }
@@ -1410,6 +1415,7 @@ export class SyncHub {
   private async sendWelcome(conn: HubConnection, authorizeStarted: number, { join = false, recovery = false } = {}): Promise<void> {
     const headStarted = performance.now();
     let head: ModelState | undefined;
+    let prepared = false;
     let copyGeneration: string | undefined;
     this.awaitingWelcome.add(conn.id);
     try {
@@ -1447,6 +1453,23 @@ export class SyncHub {
         if (pausing) {
           attempt--;
           continue;
+        }
+        // On a first whole read, checking and freezing thousands of records can take longer than writing the copy.
+        // Yield only for new records. After any pause read the head again, even if no commit was announced.
+        if (!prepared && join && conn.inProcess && !this.interests.has(conn.id)) {
+          const count = elementCount(snapshot.model.elements);
+          if (count >= LARGE_COPY_RECORDS) {
+            const steps = timedSteps("check records for a whole model", count, prepareInProcessModel(snapshot.model));
+            for (const _step of steps) {
+              prepared = true;
+              await nextTurn();
+              if (this.connections.get(conn.id) !== conn || !this.principals.has(conn.id)) return;
+            }
+            if (prepared) {
+              attempt--;
+              continue;
+            }
+          }
         }
         head = snapshot.model;
         copyGeneration = snapshot.copyGeneration;

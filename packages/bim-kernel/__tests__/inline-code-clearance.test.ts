@@ -7,6 +7,7 @@ import {
   modelToPaper,
   paperToModel,
   planAutoPartMarks,
+  sheetProof,
   tagLeaderTarget,
   withUpgradePolicy,
   type Command,
@@ -179,6 +180,42 @@ it("moves V away from a visible end-load designator but does not reserve a hidde
   const hidden = read(apply(m, { type: "set_view_properties", viewId: "v", props: { hiddenElementIds: [lp.id] } }));
   expect(hidden.scene.primitives.some((p) => p.source?.elementId === lp.id)).toBe(false);
   expect(hidden.codes[0]!.at).toEqual(hidden.center);
+});
+
+it.each([
+  ["sanitary", "cast_iron", 4, "SAN", -600],
+  // The first clear spot is past the left crop. Both sizes still fit inside.
+  ["sanitary", "cast_iron", 4, "SAN", -2750],
+  ["domestic_cold_water", "copper", 0.5, "CW", -600],
+  ["domestic_cold_water", "copper", 1.5, "CW", -600],
+] as const)("moves the %s size clear of both codes on two parallel runs (%s, %s in, %s at x=%s mm)", (kind, material, inches, code, neighbourX) => {
+  const empty: ModelState = { modelId: "parallel", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
+  let m = apply(empty, { type: "create_level", levelId: "level", name: "Level 1", elevationMm: 0 });
+  for (const x of [neighbourX, 0]) {
+    m = apply(m, {
+      type: "route_run", domain: "pipe", levelId: "level", idPrefix: x === 0 ? "trunk" : "next", elevationMm: -430,
+      system: { id: "sys", kind }, size: { shape: "pipe", nominalMm: inches * 25.4, material },
+      points: [{ x, y: -435 }, { x, y: 435 }],
+    });
+  }
+  m = apply(m, {
+    type: "create_view", viewId: "v", name: "Plan", viewType: "floor_plan",
+    crop: { min: { x: -3000, y: -3000 }, max: { x: 3000, y: 3000 } },
+    props: { level: "Level 1", scale: 32, cropView: true, viewBottomMm: -762, detailLevel: "coarse" },
+  });
+  m = apply(m, { type: "create_sheet", sheetId: "s", number: "P-101", name: "Plan" });
+  m = apply(m, { type: "place_viewport", viewportId: "vp", sheetId: "s", viewId: "v", center: { x: 300, y: 200 } });
+
+  // At 1:32 the service codes compete with the first row of size candidates.
+  // Keep all four labels at full height and their interactive targets in sync.
+  const { scene, view, frame } = read(m);
+  const labels = scene.primitives.filter((p): p is Text => p.kind === "text");
+  expect(labels.filter(t => t.text === code)).toHaveLength(2);
+  expect(labels.filter(t => t.text !== code).map(t => t.size)).toEqual([2.4, 2.4]);
+  const hits = planAutoPartMarks(m, view, frame);
+  expect(scene.tags).toHaveLength(2);
+  for (const tag of scene.tags) expect(hits.some(hit => hit.at.x === tag.at.x && hit.at.y === tag.at.y)).toBe(true);
+  expect(sheetProof(m, "s").findings.filter(f => f.kind === "collision" || f.kind === "tight")).toEqual([]);
 });
 
 it("agrees on printed and interactive size positions after a code moves", () => {

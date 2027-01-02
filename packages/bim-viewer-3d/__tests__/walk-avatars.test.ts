@@ -407,6 +407,24 @@ describe("a low-poly worker", () => {
   });
 
   const STILL: FigureStep = { seconds: 1 / 60, movedM: 0, pitch: 0, eyeHeightM: 1.65, crouched: false, airborne: false, seated: false, reach: 0 };
+  it("follows both cranks around and back, holds a stopped pedal and returns to the ground", () => {
+    const figure = new PersonFigure({ name: "Ann", color: new THREE.Color("teal") });
+    for (const phase of [0, Math.PI / 2, Math.PI, Math.PI, 2 * Math.PI, -Math.PI / 2]) {
+      figure.step({ ...STILL, seated: true, cycle: { yaw: 0, pitch: 0, phase } });
+      for (const side of [-1, 1]) {
+        const boot = figure.root.getObjectByName(side === 1 ? "Right boot" : "Left boot");
+        const at = boot?.getWorldPosition(new THREE.Vector3());
+        const angle = 42 * Math.PI / 180 - phase;
+        expect(at?.x).toBeCloseTo(side * 0.12, 3);
+        expect(at?.y).toBeCloseTo(1.65 - 0.78 - 0.56 + 0.09 + side * 0.15 * Math.sin(angle), 3);
+        expect(at?.z).toBeCloseTo(-0.04 - side * 0.15 * Math.cos(angle), 3);
+      }
+    }
+    for (let i = 0; i < 90; ++i) figure.step(STILL);
+    expect(figure.touches.length).toBeGreaterThan(0);
+    figure.dispose();
+  });
+
   /** Every point that goes with a joint, in the frame of another. */
   const pointsOf = (figure: PersonFigure, joint: string, within: THREE.Object3D = figure.root) => {
     const way = (figure.root.getObjectByName(within.name) ?? figure.root).matrixWorld.clone().invert();

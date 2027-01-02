@@ -344,6 +344,50 @@ describe("bim-script linked-IFC clash detection", () => {
     expect(result.report?.find(r => r.label === "local")?.value).toBe(0);
   });
 
+  it("clears pipes and fittings in the empty corner of a closed L slab while keeping real and uncertain overlaps", async () => {
+    // Counterclockwise plan. The 1 m strips along the south and east are solid.
+    const plan = [[0,0], [6000,0], [6000,6000], [5000,6000], [5000,1000], [0,1000]];
+    const vertices = [0, 600].flatMap(z => plan.map(p => [...p,z]));
+    const caps = [[0,1,4], [0,4,5], [1,2,4], [2,3,4]];
+    const faces = [
+      ...caps.flatMap(([a,b,c]) => [c,b,a,a!+6,b!+6,c!+6]),
+      ...plan.flatMap((_,i) => { const j = (i + 1) % 6; return [i,j,j+6, i,j+6,i+6]; }),
+    ].flatMap(i => vertices[i!]!);
+    const linkedSources: LinkedSurfaceSource[] = [{ modelId: "shell", label: "Test", elements: [
+      { globalId: "closed", name: "Deck", kind: "slab", ifcClass: "IfcSlab", box: [0,0,0,6000,6000,600], trianglesMm: faces },
+      { globalId: "open", name: "Missing face", kind: "slab", ifcClass: "IfcSlab", box: [0,0,0,6000,6000,600], trianglesMm: faces.slice(9) },
+      { globalId: "wider", name: "Inconsistent bounds", kind: "slab", ifcClass: "IfcSlab", box: [0,0,0,6100,6000,600], trianglesMm: faces },
+    ] }];
+    const script = defineScript({
+      kind: "layout", reads: { all: true, linked: true }, parameters: {},
+      run(ctx) {
+        const { mm } = units;
+        for (const [id, y] of [["empty", 3000], ["solid", 400]] as const) {
+          routes.along(ctx, {
+            id, level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: mm(300),
+            system: { id: "water", kind: "domestic_cold_water", name: "Water" },
+            points: [{ x: mm(600), y: mm(y) }, { x: mm(2500), y: mm(y) }, { x: mm(2500), y: mm(y + 1500) }],
+          });
+        }
+        const options = { types: ["hard"], scope: "all" } as const;
+        ctx.report("full", checks.clashes(ctx, options));
+        ctx.report("compact", checks.clashReport(ctx, { ...options, detail: "compact" }).findings);
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), script.manifest.reads, [], serverProtocol().features, {}, { linkedSources }));
+    const result = await runScript(script, { slice, values: {}, scriptHash: "linked-deck-corner" });
+    if (result.kind !== "edits") throw new Error("Expected a preview");
+    for (const label of ["full", "compact"]) {
+      const rows = result.report?.find(r => r.label === label)?.value as readonly CompactClashFinding[];
+      const ids = (id: string) => rows.filter(f => f.linked?.[0]?.globalId === id).map(f => f.elementIds[0]).sort();
+      expect(ids("open")).toHaveLength(6);
+      expect(ids("wider")).toEqual(ids("open"));
+      expect(ids("closed")).toEqual(ids("open").filter(id => id?.startsWith("solid-")));
+      expect(ids("closed")).toHaveLength(3);
+      expect(rows.find(f => f.linked?.[0]?.globalId === "closed" && f.elementIds[0] === "solid-s2")?.message).toMatch(/mesh face/);
+    }
+  });
+
   it("checks the swept service against linked deck faces, including drops, lateral offsets and bounds-only links", async () => {
     // Two pitched faces at z = 1500 + x/4 over a 4 m square. The same bounding
     // box also covers a low duct and a high drop that both miss the slope.

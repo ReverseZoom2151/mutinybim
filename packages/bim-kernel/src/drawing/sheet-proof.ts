@@ -46,6 +46,7 @@
  *   other that they could not all be put in order (`paint-order.ts`).
  * - `moved_label_off_view`: a run's own label that a person moved doesn't
  *   print, because it or its entire run is outside the view's crop.
+ * - `missing_view`: a sheet or viewport names a view that is gone and cannot print.
  * - `viewport_overhang`: a viewport's printed frame runs past the sheet's
  *   drawing area (inside the border, left of the title block), the same rule
  *   and words as the warning an edit gets (`frameOverhang`).
@@ -91,7 +92,16 @@ import { calloutHead, HEAD_RADIUS_MM } from "../annotation/callouts";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, printedIntersection, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, movedRunLabels, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
 
-export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+export type SheetProofKind = "collision" | "tight" | "label_off_host" | "value_mismatch" | "part_mark_omitted" | "unit_leak" | "title_block_overflow" | "missing_view" | "viewport_overhang" | "viewport_overlap" | "schedule_overflow" | "note_overhang" | "faces_unordered" | "moved_label_off_view";
+
+/** Both one-sheet and set proofs start with all the same finding kinds. */
+export function emptySheetProofCounts(): Record<SheetProofKind, number> {
+  return {
+    collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0,
+    title_block_overflow: 0, missing_view: 0, viewport_overhang: 0, viewport_overlap: 0,
+    schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0,
+  };
+}
 
 /** Where an imperial string on a metric sheet came from. */
 export type UnitLeakSource = "generated" | "typed" | "nominal";
@@ -483,6 +493,21 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
   const sheetItems = printedSheetItems(model, sheet, scene);
   const area = sheetDrawingBounds(sheet);
+  if (!opts.labelsOnly) {
+    // sheetViewports skips missing views when printing. Check the original references too:
+    // a legacy sheet can retain the id after losing both the viewport and its view.
+    const placements = new Map((index.viewportsBySheet.get(sheet.id) ?? []).map(vp => [vp.viewId, vp]));
+    for (const viewId of new Set([...sheet.viewIds, ...placements.keys()])) {
+      const view = model.elements[viewId];
+      if (view?.kind === "view" && !view.deleted) continue;
+      const vp = placements.get(viewId);
+      findings.push({
+        kind: "missing_view", viewId, ids: vp ? [sheet.id, viewId, vp.id] : [sheet.id, viewId],
+        at: round(vp?.center ?? area.min),
+        message: `Sheet ${sheet.number} refers to missing view ${viewId}. It will not print. Restore the view or remove the reference before issue.`,
+      });
+    }
+  }
   const overhangs = opts.labelsOnly ? [] : sheetViewportOverhangs(model, sheetId);
   // A frame already reported by Print Proof needs no second warning for its contents.
   const pastBorder = new Set(overhangs.filter(o => !o.at).map(o => o.viewportId));
@@ -738,7 +763,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     }
   }
 
-  const counts: Record<SheetProofKind, number> = { collision: 0, tight: 0, label_off_host: 0, value_mismatch: 0, part_mark_omitted: 0, unit_leak: 0, title_block_overflow: 0, viewport_overhang: 0, viewport_overlap: 0, schedule_overflow: 0, note_overhang: 0, faces_unordered: 0, moved_label_off_view: 0 };
+  const counts = emptySheetProofCounts();
   for (const f of findings) counts[f.kind] += 1;
   return { sheetId, sheetNumber: sheet.number, findings, counts, crowdedLabels: crowded.size, views, ...(opts.callouts ? { callouts } : {}) };
 }

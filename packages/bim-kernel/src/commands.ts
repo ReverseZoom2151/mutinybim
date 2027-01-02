@@ -31,6 +31,7 @@ export const BRANCH_APPROVALS_ON_MAIN_ONLY = "The branch approval rule is set on
 export function branchApprovalsWords(rule: BranchApprovals): string {
   const branchWork = "allow unattended agent edits, deletes, merges and rebases on eligible development branches";
   switch (rule) {
+    case "project": return `${branchApprovalsWords("none_including_merges")}, plus new shared PDF, DWG and DXF uploads from the owner’s hosted assistants on all branches using owner storage unless restricted in Connect`;
     case "none_including_merges": return `${branchWork}, including proposing and approving merges into Main subject to branch protections`;
     case "none": return branchWork;
     case "each_step": return "ask a person to approve each agent step";
@@ -128,7 +129,7 @@ const editStepOptions = strictCommands([
   }),
   z.object({
     type: z.literal("set_branch_approvals"),
-    approvals: branchApprovalsSchema.describe("each_step asks for approval. none allows unattended development branch work. none_including_merges also covers proposals and approvals into Main subject to merge protections."),
+    approvals: branchApprovalsSchema.describe("each_step asks for approval. none allows unattended development branch work. none_including_merges also covers proposals and approvals into Main subject to merge protections. project also allows owner assistants to add shared PDFs."),
     expected: branchApprovalsSchema.describe("The rule in force now (each_step on a model that never set it)"),
   }),
   z.object({

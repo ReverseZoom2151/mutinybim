@@ -19,6 +19,7 @@ import {
   type ModelState,
   type Primitive,
 } from "../src";
+import { estimateTextWidthMm } from "../src/drawing/table-blocks";
 import { drawChart } from "../src/charts/layout";
 
 type Cell = string | number | null;
@@ -142,6 +143,28 @@ describe("point size on scatter charts", () => {
       const legend = circles(out).filter((c) => !c.solid);
       expect(legend.length).toBe(drawn(sized(ROWS, [SCATTER])).size?.ticks.length);
       expect(out.some((p) => p.kind === "text" && p.text.startsWith("Point size: VOLUME"))).toBe(true);
+    });
+
+    it("wraps the complete size key on a narrow sheet", () => {
+      const def = sized([["A", 1, 1, 1], ["B", 2, 2, 100]], [SCATTER]);
+      const out = drawChart(evaluateChart(model, def), { x: 10, y: 0 }, { x: 40, y: 150 });
+      const ticks = drawn(def).size?.ticks ?? [];
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const tick of ticks) {
+        expect(out.some(p => p.kind === "text" && p.text === tick.label && p.at.y > 100 &&
+          p.at.x >= 10 && p.at.x + estimateTextWidthMm(p.text, p.size, false) <= 50)).toBe(true);
+      }
+    });
+
+    it("paints larger points first even when the large series comes last", () => {
+      const out = paper(sized([["A", 1, 1, 1], ["B", 1, 1, 100]], [{ mark: "scatter", fields: { ...SCATTER.fields, series: "room" } }]));
+      const marks = out.flatMap(p => {
+        if (p.kind !== "fill" || !p.points.every(q => q.x > 45 && q.x < 160 && q.y > 20 && q.y < 90)) return [];
+        const xs = p.points.map(q => q.x);
+        return [Math.max(...xs) - Math.min(...xs)];
+      });
+      expect(marks).toHaveLength(2);
+      expect(marks[0]).toBeGreaterThan(marks[1] ?? 0);
     });
 
     it("tells sizes apart without ink: nothing it prints carries a color", () => {

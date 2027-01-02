@@ -320,6 +320,25 @@ describe("a point's name", () => {
 });
 
 describe("a typed column whose unit several kinds share", () => {
+  it("uses the explicit size quantity even when ambiguous watts come first", () => {
+    const set = PackSet.create([definePack({ id: "acme", version: "1.0.0", kernel: "^1.0.0", name: "Acme" }, [contribute(CHART_SOURCE_POINT, [defineChartSource({
+      id: "acme.heat", label: "Heat", params: z.strictObject({}),
+      read: () => ({ rowCount: 2, columns: [
+        { id: "n", label: "N", values: { type: "quantity", kind: "dimensionless", values: Float64Array.of(1, 2) } },
+        { id: "heat", label: "Heat", values: { type: "quantity", kind: "thermal_power", values: Float64Array.of(40, 50) } },
+      ], status: { kind: "live" }, reads: {} }),
+    })])])]);
+    const typed = { mark: "scatter", source: "typed", fields: { x: "n", y: "n", size: "watts" } };
+    const model = { mark: "scatter", source: "t", fields: { x: "n", y: "n", size: "heat" } };
+    for (const layers of [[typed, model], [model, typed]]) {
+      const def = chart({
+        sources: [{ id: "t", source: "acme.heat", params: {} }, { ...table([{ id: "n", label: "N" }, { id: "watts", label: "Watts", unit: "W" }], [[1, 45], [2, 60]]), id: "typed" }],
+        layers,
+      });
+      expect(withPackSet(set, () => drawn(def)).size?.kind).toBe("thermal_power");
+    }
+  });
+
   it("goes on one axis with a column that says its kind, and stands for a channel that asks for it", () => {
     const set = PackSet.create([definePack({ id: "acme", version: "1.0.0", kernel: "^1.0.0", name: "Acme" }, [contribute(CHART_SOURCE_POINT, [defineChartSource({
       id: "acme.shares", label: "Shares", params: z.strictObject({}),

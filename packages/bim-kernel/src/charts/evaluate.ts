@@ -159,6 +159,15 @@ function textAt(c: ChartColumn, row: number): string | null {
 
 const numberAt = (c: ChartColumn, row: number): number => (c.values.type === "quantity" ? (c.values.values[row] ?? Number.NaN) : Number.NaN);
 const kindOf = (c: ChartColumn): Kind | null => (c.values.type === "quantity" ? c.values.kind : null);
+/** An explicit quantity wins over an ambiguous unit (e.g. thermal vs electric W). */
+function declaredKind(columns: readonly ChartColumn[]): Kind | undefined {
+  for (const column of columns) {
+    const kind = kindOf(column);
+    if (kind && !column.kindFromUnit) return kind;
+  }
+  return undefined;
+}
+
 /** Whether a column can stand for this kind: its own, or one its unit also measures when the kind was only read off the unit. */
 const canBe = (c: ChartColumn, kind: Kind): boolean => kindOf(c) === kind || (c.kindFromUnit === true && c.unit !== undefined && kindOf(c) !== null && kindsOfUnit(c.unit).includes(kind));
 
@@ -260,7 +269,7 @@ function axisSubject(name: string, columns: readonly ChartColumn[], def: ChartAx
   const labels = [...new Set(columns.map((c) => c.label))];
   const category = def?.scale === "category" || columns.some((c) => kindOf(c) === null);
   // A column that says its kind decides for the ones that were only given a unit.
-  const said = columns.flatMap((c) => (c.kindFromUnit ? [] : (kindOf(c) ?? [])))[0];
+  const said = declaredKind(columns);
   const kinds = [...new Set(columns.flatMap((c) => (said && canBe(c, said) ? said : (kindOf(c) ?? []))))];
   if (category) {
     if (def?.scale && def.scale !== "category") refuse(`The ${name} axis can't be ${def.scale}: ${columns.find((c) => kindOf(c) === null)?.label ?? "it"} is text`);
@@ -706,7 +715,7 @@ function sizeScale(layers: readonly LayerRows[], series: readonly ChartSeriesDra
   const columns = layers.flatMap((l) => l.columns.size ?? []);
   const [first] = columns;
   if (!first) return undefined;
-  const kind = kindOf(first) ?? "dimensionless";
+  const kind = declaredKind(columns) ?? kindOf(first) ?? "dimensionless";
   const other = columns.find((c) => !canBe(c, kind));
   if (other) refuse(`Point sizes can't mix ${first.label} (${KINDS[kind].label.toLowerCase()}) and ${other.label} (${KINDS[kindOf(other) ?? kind].label.toLowerCase()}). Size every layer by one quantity`);
   const profile = displayProfileOf(model);
