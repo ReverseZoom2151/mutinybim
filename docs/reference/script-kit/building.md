@@ -67,7 +67,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.structuralWall`](#buildingstructuralwall): A structural concrete wall (class `struct.wall`; `kind: "stem"` makes it a stem wall) not tied to a footing.
 - [`building.alignWall`](#buildingalignwall): Moves an existing structural wall across its footing: `align` center, left or right (that face flush with the footing's edge), or `offset`, any distance from the footing's centerline (positive to the left of the footing's direction, negative to the right) that keeps the whole wall over the footing.
 - [`building.setWallSupport`](#buildingsetwallsupport): Stands an existing wall on a footing, or frees it. `footing` is the footing's id, or `null` to free the wall: it stays exactly where it is and records no footing. `associative` (default true) sets the base to the footing's top and keeps following it; `false` keeps the wall's elevation and only records the footing.
-- [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
+- [`building.scanLinks`](#buildingscanlinks): The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest, its `format` (`las`, or an `xyz`, `pts` or `csv` text file of one point a row) and version (the LAS version, or `text`), the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing.
 - [`building.scanOverlay`](#buildingscanoverlay): Reads a linked point cloud for a 3D overlay as flat x, y, z triples in `pointsMm`, in model millimetres.
 - [`building.scanSlice`](#buildingscanslice): A horizontal cut through a linked point cloud's sample: the points within half of `thickness` (default 50 mm, at most 2 m) of `at`, measured above `level` when given, else above the model's zero.
 - [`building.fitWalls`](#buildingfitwalls): Straight wall candidates fitted to a `building.scanSlice` cut, longest first.
@@ -3052,26 +3052,56 @@ export default defineScript({
 
 ## building.scanLinks
 
-The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. The local demo links the Showcase's synthetic scan as `showcase-scan`.
+The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest, its `format` (`las`, or an `xyz`, `pts` or `csv` text file of one point a row) and version (the LAS version, or `text`), the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. A text file carries no unit or coordinate system, so its unit is always the stated one, and its columns are x, y, z first unless the link states them. A text file with a row that isn't a point is refused whole, never half read. The local demo links the Showcase's synthetic scan as `showcase-scan` (LAS, metres) and `showcase-scan-xyz` (XYZ text, millimetres).
 
 ```ts
 scanLinks(ctx: ScriptContext): readonly ScanLinkRead[]
 ```
 
-Topics: point cloud, scan, scan to model, LAS, linked reference, survey, existing conditions, units, coordinate system
+Topics: point cloud, scan, scan to model, LAS, XYZ, PTS, CSV, text point cloud, linked reference, survey, existing conditions, units, coordinate system
 
-Search phrases: link a point cloud, read a laser scan, what scans are linked, point cloud units
+Search phrases: link a point cloud, read a laser scan, what scans are linked, point cloud units, xyz point cloud, csv point cloud, pts file, ascii point cloud
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+/** Scan to walls from a text point cloud: fit walls to a linked XYZ file in stated millimetres, and check the LAS file of the same room agrees. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, pointClouds: true },
-  parameters: {},
-  run(ctx) {
-    ctx.report("Linked scans", building.scanLinks(ctx).map((s) => ({ link: s.link, units: s.units, basis: s.basis.kind, crs: s.crs.wkt ?? "none cited", points: s.pointCount, sample: s.samplePoints })));
+  // The host checks each linked file against its digest and sends a bounded sample with the run: the script opens no file.
+  reads: { levels: true, pointClouds: ["showcase-scan-xyz", "showcase-scan"] },
+  parameters: { place: { type: "boolean", label: "Place the walls both faces were seen for", default: true } },
+  run(ctx, { place }) {
+    const scans = building.scanLinks(ctx);
+    const text = scans.find((s) => s.format !== "las");
+    if (!text) {
+      ctx.report("Scan to walls from text", "This host links no text point cloud named showcase-scan-xyz to the model.");
+      return;
+    }
+    // A text file says nothing about its unit: the unit and placement are what the person stated when linking it.
+    ctx.report("Linked scans", scans.map((s) => ({
+      link: s.link, format: s.format, version: s.version, units: s.units, synthetic: s.synthetic,
+      points: s.pointCount, sample: s.samplePoints, spacingMm: units.in_(s.sampleSpacing, "mm"),
+    })));
+    const level = building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const fit = (link: string) => building.fitWalls(ctx, building.scanSlice(ctx, { link, level, at: units.m(1.2), thickness: units.mm(100) }), { minLength: units.m(0.6), maxThickness: units.mm(400) });
+    const candidates = fit(text.link);
+    const las = scans.find((s) => s.format === "las");
+    ctx.report("Wall candidates at 1.2 m", {
+      fromText: candidates.length,
+      fromLas: las ? fit(las.link).length : "no LAS link for this room",
+      walls: candidates.map((c, i) => ({ no: i + 1, lengthMm: c.lengthMm, thicknessMm: c.thickness ? Math.round(units.in_(c.thickness, "mm")) : "one face seen", confidence: c.confidence })),
+    });
+    if (!place) return;
+    ctx.note({ publicNote: "Walls fitted to the linked XYZ scan, placed where the scan saw both faces." });
+    const accepted = candidates.filter((c) => c.thickness !== null && c.confidence >= 0.5);
+    const walls = accepted.map((c, i) => building.wall(ctx, {
+      id: `scan-text-wall-${i + 1}`, level, from: c.from, to: c.to, thickness: c.thickness!, height: units.m(2.7), label: "Fitted to the XYZ scan",
+    }));
+    const deviation = building.scanDeviation(ctx, { link: text.link, walls, tolerance: units.mm(10) });
+    ctx.label(`Place ${walls.length} walls fitted to the linked XYZ scan; ${deviation.beyond} beyond 10 mm`);
   },
 });
 ```

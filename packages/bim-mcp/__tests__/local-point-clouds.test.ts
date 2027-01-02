@@ -12,11 +12,30 @@ import { demoPointCloudLinks, localPointClouds } from "../src/local";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 
-it("sends the Showcase's synthetic scan, saying it is made up", async () => {
+it("sends the Showcase's synthetic scan as LAS and as XYZ text, saying it is made up", async () => {
   const provider = localPointClouds(demoPointCloudLinks(REPO_ROOT));
   const got = await provider({}, "p", "m", true);
-  expect(got.clouds.map((c) => [c.linkId, c.pointCount, c.synthetic])).toEqual([["showcase-scan", 16915, true]]);
+  expect(got.clouds.map((c) => [c.linkId, c.format, c.units, c.pointCount, c.synthetic])).toEqual([
+    ["showcase-scan", "las", "m", 16915, true],
+    ["showcase-scan-xyz", "xyz", "mm", 16915, true],
+  ]);
   expect(got.note).toMatch(/synthetic/);
+  // A text link gets the same bounded sample as the LAS file of the same points.
+  expect(got.clouds[1]!.points.length).toBe(got.clouds[0]!.points.length);
+});
+
+it("reads a text link only when its bytes match the digest, like a LAS link", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "scan-text-"));
+  try {
+    const demo = demoPointCloudLinks(REPO_ROOT)[1]!;
+    const file = path.join(dir, "room.xyz");
+    writeFileSync(file, readFileSync(demo.file, "utf8").replace("\n", "\r\n"));
+    const got = await localPointClouds([{ ...demo, file }])({}, "p", "m", ["showcase-scan-xyz"]);
+    expect(got.clouds).toEqual([]);
+    expect(got.note).toMatch(/no longer matches the digest/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it("rechecks a same-size replacement before reusing a decoded scan and recovers when restored", async () => {

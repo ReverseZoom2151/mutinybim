@@ -3401,11 +3401,11 @@ export default defineScript({
   },
   {
     name: "building.scanLinks",
-    summary: "The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest and LAS version, the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. The local demo links the Showcase's synthetic scan as `showcase-scan`.",
+    summary: "The point clouds the host links to the model, without their points: link id, label, the file's `sha384:` digest, its `format` (`las`, or an `xyz`, `pts` or `csv` text file of one point a row) and version (the LAS version, or `text`), the `units` and `basis` (placement) the person stated when linking it, any coordinate system records the file carries (cited with the WKT text, never interpreted: no unit, datum or transformation is read from them), `synthetic` for a made-up demo cloud, the file's point count and the run's sample size and spacing. Scripts never open a file: declare `reads: { pointClouds: true }` (or the link ids) and the host checks each file against its digest and sends a bounded sample (at most 60,000 points) with the run. A text file carries no unit or coordinate system, so its unit is always the stated one, and its columns are x, y, z first unless the link states them. A text file with a row that isn't a point is refused whole, never half read. The local demo links the Showcase's synthetic scan as `showcase-scan` (LAS, metres) and `showcase-scan-xyz` (XYZ text, millimetres).",
     signature: "scanLinks(ctx: ScriptContext): readonly ScanLinkRead[]",
-    example: layout(`    ctx.report("Linked scans", building.scanLinks(ctx).map((s) => ({ link: s.link, units: s.units, basis: s.basis.kind, crs: s.crs.wkt ?? "none cited", points: s.pointCount, sample: s.samplePoints })));`, '{ levels: true, pointClouds: true }'),
-    topics: ["point cloud", "scan", "scan to model", "LAS", "linked reference", "survey", "existing conditions", "units", "coordinate system"],
-    searchPhrases: ["link a point cloud", "read a laser scan", "what scans are linked", "point cloud units"],
+    example: kitExampleSource("scan-text-to-walls"),
+    topics: ["point cloud", "scan", "scan to model", "LAS", "XYZ", "PTS", "CSV", "text point cloud", "linked reference", "survey", "existing conditions", "units", "coordinate system"],
+    searchPhrases: ["link a point cloud", "read a laser scan", "what scans are linked", "point cloud units", "xyz point cloud", "csv point cloud", "pts file", "ascii point cloud"],
   },
   {
     name: "building.scanOverlay",

@@ -5062,6 +5062,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["point cloud", "scan to model", "fit walls", "deviation", "LAS", "existing conditions", "renovation"],
   },
   {
+    name: "scan-text-to-walls",
+    title: "Scan to walls from an XYZ text point cloud",
+    builds: "Six walls fitted to the Showcase's synthetic room scan linked as an XYZ text file in stated millimetres, cut at 1.2 m. Reports both links' formats, units and samples, and that the LAS file of the same room gives the same number of wall candidates. G-928 prints the same comparison.",
+    topics: ["point cloud", "scan to model", "XYZ", "PTS", "CSV", "text point cloud", "ASCII point cloud", "fit walls", "stated units", "existing conditions"],
+  },
+  {
     name: "roof-opening",
     title: "Typed roof with a courtyard and a curb opening",
     builds: "Draws a sloping roof with a courtyard through it, cuts an opening for a rooftop curb and an L-shaped chase with building.roofOpening, closes a wrong cut with building.removeOpening, and changes the roof's assembly from R1 to R2. The three openings stay.",

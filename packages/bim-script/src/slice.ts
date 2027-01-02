@@ -746,9 +746,9 @@ const scanCloudSchema = z.looseObject({
   linkId: z.string().min(1).max(64),
   label: z.string().max(200),
   digest: z.string().regex(/^sha384:[0-9a-f]{96}$/),
-  format: z.literal("las"),
+  format: z.enum(["las", "xyz", "pts", "csv"]),
   version: z.string().max(10),
-  pointFormat: z.number().int().min(0).max(10),
+  pointFormat: z.number().int().min(0).max(10).nullable(),
   units: z.enum(["m", "mm", "ft", "us_ft"]),
   basis: z.union([
     z.looseObject({ kind: z.literal("file_origin") }),

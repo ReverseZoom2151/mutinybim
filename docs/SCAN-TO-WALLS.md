@@ -10,7 +10,8 @@ shows it on sheet G-928.
 A link is kept by the host, like a linked IFC model. The model stores no
 points. A link names:
 
-- the file, by its `sha384:` digest;
+- the file, by its `sha384:` digest, and its format: `las`, `xyz`, `pts` or
+  `csv`;
 - the unit the person states: `m`, `mm`, `ft` or `us_ft`;
 - how the cloud sits in the model: the file's own origin, or a stated
   translation (mm) and rotation (degrees about z);
@@ -24,10 +25,40 @@ model's origin is refused: state a translation.
 
 ## The file
 
-This slice reads uncompressed LAS 1.2 to 1.4, point formats 0 to 10, up to
-250 MB and 10 million points. LAZ (compressed) is refused. No new dependency
-is added. A run gets a bounded sample: at most 60,000 points, thinned on a
-voxel grid that starts at 20 mm and doubles until the sample fits.
+Mutiny reads uncompressed LAS 1.2 to 1.4, point formats 0 to 10, and text
+point clouds of one point a row: XYZ, PTS and CSV. Every format has the same
+limits, 250 MB and 10 million points. LAZ (compressed) is refused. No new
+dependency is added. A run gets a bounded sample: at most 60,000 points,
+thinned on a voxel grid that starts at 20 mm and doubles until the sample
+fits.
+
+### Text files
+
+A text file has no header, unit, scale or coordinate system, so less is read
+from it:
+
+- The unit is always the one stated. The numbers are read as written, in that
+  unit.
+- x, y and z are the first three columns. The link can state other columns,
+  counted from 0: `columns: { xyz: [3, 2, 1] }`. It can also state red, green
+  and blue columns, as whole numbers from 0 to 255:
+  `columns: { xyz: [0, 1, 2], rgb: [3, 4, 5] }`. Other columns are not read.
+- Only PTS has a fixed layout. A PTS file starts with its point count, and may
+  repeat a count before each further scan. The counts must add up to the rows.
+  A PTS row of seven columns is x y z, intensity, then red, green and blue.
+  Intensity is not read.
+- XYZ and PTS rows split on spaces, tabs or commas. A CSV file splits on the
+  first comma, semicolon or tab in its first row.
+- Blank lines and lines starting `#` or `//` are skipped. An XYZ or CSV file
+  can have one heading row before the first point. Its names are not read, so
+  columns stay x, y, z first unless the link states them.
+- Numbers use a decimal point. `1,5` is refused, not read as 1.5.
+
+A row that isn't a point refuses the whole file, with its line number: too
+few columns, a value that isn't a number, a colour outside 0 to 255, or a row
+over 1,024 characters. So does a file with a zero byte (it isn't text), no
+point rows, or a PTS count that doesn't match its rows. A file that reads
+wrong is never half read.
 
 ## Compare a local LAS file in 3D
 
@@ -100,9 +131,13 @@ Walls are placed through the normal check, preview and approval.
 
 ## On this computer
 
-The local tool server links the Showcase's synthetic room scan
-(`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) to every
-model it serves. A host passes its own links with `createLocalHost({
+The local tool server links the Showcase's synthetic room scan to every
+model it serves, twice: as LAS in metres (`showcase-scan`,
+`packages/bim-script/examples/fixtures/scan-room-synthetic.las`) and as XYZ
+text in millimetres (`showcase-scan-xyz`, `scan-room-synthetic.xyz` in the
+same folder). Sheet G-928 reads both and fits the same six walls to each. Run
+`npm run example -- scan-text-to-walls` to place the walls from the text
+file. A host passes its own links with `createLocalHost({
 pointClouds })`. Set `target: { projectId, modelId }` on each custom file
 link. Other models, including working copies with different IDs, cannot
 read the file through this provider. An empty list links none.
@@ -112,9 +147,10 @@ read the file through this provider. An empty list links none.
 | Source | Today | What is kept |
 | --- | --- | --- |
 | Uncompressed LAS 1.2 to 1.4 | Linked, read by scripts | Digest, stated unit and placement, cited coordinate records, sample spacing |
+| XYZ, PTS or CSV text | Linked, read by scripts | Digest, stated unit, placement and columns, sample spacing |
 | Vector plan (PDF, DWG or DXF) | Linked behind the model with `documents.linkCad`. `documents.checkUnderlayAlignment` compares placed walls with it | Its lines, layers and stated scale. A person or a script still places each wall |
 | A captured or photogrammetry mesh | Not linked and not measured | An imported mesh can be a part's shape. It is not a survey |
-| Gaussian splats, photos | Not read | Process them outside and link the points as LAS |
+| Gaussian splats, photos | Not read | Process them outside and link the points as LAS or text |
 
 A replaced file no longer matches its digest and is refused until it is linked
 again. The file's own accuracy is never known here: `residualMm`, the sample
@@ -127,6 +163,7 @@ one and names a source with rights to use it.
 
 - Showing the points in plan, section or on a printed sheet.
 - A stored deviation record on each placed wall.
-- LAZ, E57, PLY and CSV files.
+- LAZ, E57 and PLY files.
+- Text point clouds in the live 3D preview. It reads LAS files only.
 - Saving or sharing the local preview as a persistent host link.
 - Curved walls, slabs, columns and openings.

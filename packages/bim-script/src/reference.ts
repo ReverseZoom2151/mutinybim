@@ -8383,7 +8383,8 @@ export interface ScanLinkRead {
   readonly label: string;
   /** sha384:<hex>, checked by the host before it read the file. */
   readonly digest: string;
-  readonly format: "las";
+  /** las, or a text file of one point a row: xyz, pts or csv. */
+  readonly format: "las" | "xyz" | "pts" | "csv";
   readonly version: string;
   readonly units: ScanUnit;
   readonly basis: ScanBasis;

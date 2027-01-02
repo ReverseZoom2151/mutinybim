@@ -35,6 +35,7 @@ import {
   type ScanCompareSurfaceInput,
   type ScanCompareWallInput,
   type ScanCrsCitation,
+  type ScanFormat,
   type ScanUnit,
   type Slab,
   type Tilt,
@@ -67,7 +68,9 @@ export interface ScanLinkRead {
   readonly label: string;
   /** The file's content digest (`sha384:<hex>`), checked by the host before it read the file. */
   readonly digest: string;
-  readonly format: "las";
+  /** `las`, or a text file: `xyz`, `pts` or `csv`. */
+  readonly format: ScanFormat;
+  /** The LAS version, or "text". */
   readonly version: string;
   /** The unit and placement the person stated when linking it. Never read from the file. */
   readonly units: ScanUnit;
